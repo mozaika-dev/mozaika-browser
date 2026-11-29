@@ -1,0 +1,262 @@
+{
+  "branches": {
+    "zen-browser/surfer": "main",
+    "zen-browser/desktop": "dev",
+    "yokoffing/Betterfox": "main",
+    "mozilla/policy-templates": "master",
+    "mozilla-firefox/firefox": "main"
+  },
+  "downloaded": [
+    {
+      "file": "fork-build-and-surfer/surfer-README.md",
+      "url": "https://raw.githubusercontent.com/zen-browser/surfer/main/README.md",
+      "bytes": 1137
+    },
+    {
+      "file": "fork-build-and-surfer/surfer-patches.sh",
+      "url": "https://raw.githubusercontent.com/zen-browser/surfer/main/patches.sh",
+      "bytes": 1645
+    },
+    {
+      "file": "fork-build-and-surfer/zen-desktop-surfer.json",
+      "url": "https://raw.githubusercontent.com/zen-browser/desktop/dev/surfer.json",
+      "bytes": 1330
+    },
+    {
+      "file": "fork-build-and-surfer/zen-desktop-contribute.md",
+      "url": "https://raw.githubusercontent.com/zen-browser/desktop/dev/docs/contribute.md",
+      "bytes": 1366
+    },
+    {
+      "file": "fork-build-and-surfer/zen-mozconfig-common.mozconfig",
+      "url": "https://raw.githubusercontent.com/zen-browser/desktop/dev/configs/common/mozconfig",
+      "bytes": 2964
+    },
+    {
+      "file": "fork-build-and-surfer/zen-mozconfig-windows.mozconfig",
+      "url": "https://raw.githubusercontent.com/zen-browser/desktop/dev/configs/windows/mozconfig",
+      "bytes": 1953
+    },
+    {
+      "file": "fork-build-and-surfer/mozilla-build-overview.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/build/docs/build-overview.md",
+      "bytes": 5594
+    },
+    {
+      "file": "fork-build-and-surfer/mozilla-mozbuild-files.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/build/docs/mozbuild-files.md",
+      "bytes": 7742
+    },
+    {
+      "file": "fork-build-and-surfer/mozilla-jar-manifests.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/build/docs/jar-manifests.md",
+      "bytes": 8706
+    },
+    {
+      "file": "fork-build-and-surfer/mozilla-chrome-registration.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/build/docs/chrome-registration.md",
+      "bytes": 12959
+    },
+    {
+      "file": "fork-build-and-surfer/mozilla-mozconfigs.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/build/docs/mozconfigs.md",
+      "bytes": 1503
+    },
+    {
+      "file": "fork-build-and-surfer/mozilla-branding.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/branding/docs/index.md",
+      "bytes": 688
+    },
+    {
+      "file": "fork-build-and-surfer/mozilla-desktop-launcher.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/app/desktop-launcher/docs/index.md",
+      "bytes": 3275
+    },
+    {
+      "file": "fork-build-and-surfer/mozilla-install-layout.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/app/installation_dir_layout/docs/index.md",
+      "bytes": 3192
+    },
+    {
+      "file": "performance-and-fluidity/mozilla-frontend-best-practices.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/docs/performance/bestpractices.md",
+      "bytes": 28155
+    },
+    {
+      "file": "performance-and-fluidity/mozilla-gpu-performance.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/docs/performance/GPU_performance.md",
+      "bytes": 1924
+    },
+    {
+      "file": "performance-and-fluidity/mozilla-scroll-linked-effects.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/docs/performance/scroll-linked_effects.md",
+      "bytes": 8061
+    },
+    {
+      "file": "performance-and-fluidity/mozilla-gfx-rendering-overview.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/gfx/docs/RenderingOverview.md",
+      "bytes": 17389
+    },
+    {
+      "file": "performance-and-fluidity/mozilla-gfx-async-pan-zoom.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/gfx/docs/AsyncPanZoom.md",
+      "bytes": 49147
+    },
+    {
+      "file": "performance-and-fluidity/mozilla-gfx-silk-vsync.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/gfx/docs/Silk.md",
+      "bytes": 24353
+    },
+    {
+      "file": "performance-and-fluidity/mozilla-tab-async-switcher.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/tabbrowser/docs/async-tab-switcher.md",
+      "bytes": 18370
+    },
+    {
+      "file": "performance-and-fluidity/mozilla-tab-lazy-browsers.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/tabbrowser/docs/lazy-browsers.md",
+      "bytes": 11459
+    },
+    {
+      "file": "performance-and-fluidity/mozilla-tab-unloading.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/tabbrowser/docs/tab-unloading.md",
+      "bytes": 2844
+    },
+    {
+      "file": "performance-and-fluidity/zen-smoothscroll.yaml",
+      "url": "https://raw.githubusercontent.com/zen-browser/desktop/dev/prefs/fastfox/smoothscroll.yaml",
+      "bytes": 1410
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-design-tokens.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/toolkit/themes/shared/design-system/docs/README.design-tokens.stories.md",
+      "bytes": 28652
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-reusable-widgets.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/storybook/docs/README.reusable-widgets.stories.md",
+      "bytes": 9726
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-typography.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/storybook/docs/README.typography.stories.md",
+      "bytes": 10365
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-xul-and-html.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/storybook/docs/README.xul-and-html.stories.md",
+      "bytes": 4522
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-tabbrowser-gbrowser.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/tabbrowser/docs/gbrowser.md",
+      "bytes": 1693
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-tabbrowser-events.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/tabbrowser/docs/tab-events.md",
+      "bytes": 16645
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-sidebar.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/sidebar/docs/index.md",
+      "bytes": 6594
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-customizableui.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/customizableui/docs/customizableui.md",
+      "bytes": 419
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-panelmultiview.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/customizableui/docs/panelmultiview.md",
+      "bytes": 5219
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-jsactors.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/dom/docs/ipc/jsactors.md",
+      "bytes": 25735
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-shadow-dom.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/dom/docs/handling_shadowDOM.md",
+      "bytes": 18431
+    },
+    {
+      "file": "gecko-ui-and-acorn/mozilla-xray-vision.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/dom/docs/scriptSecurity/xray_vision.md",
+      "bytes": 15400
+    },
+    {
+      "file": "privacy-and-defaults/betterfox-README.md",
+      "url": "https://raw.githubusercontent.com/yokoffing/Betterfox/main/README.md",
+      "bytes": 10937
+    },
+    {
+      "file": "privacy-and-defaults/betterfox-Fastfox.js",
+      "url": "https://raw.githubusercontent.com/yokoffing/Betterfox/main/Fastfox.js",
+      "bytes": 29156
+    },
+    {
+      "file": "privacy-and-defaults/betterfox-Smoothfox.js",
+      "url": "https://raw.githubusercontent.com/yokoffing/Betterfox/main/Smoothfox.js",
+      "bytes": 5386
+    },
+    {
+      "file": "privacy-and-defaults/betterfox-Securefox.js",
+      "url": "https://raw.githubusercontent.com/yokoffing/Betterfox/main/Securefox.js",
+      "bytes": 104063
+    },
+    {
+      "file": "privacy-and-defaults/betterfox-Peskyfox.js",
+      "url": "https://raw.githubusercontent.com/yokoffing/Betterfox/main/Peskyfox.js",
+      "bytes": 33793
+    },
+    {
+      "file": "privacy-and-defaults/betterfox-zen-user.js",
+      "url": "https://raw.githubusercontent.com/yokoffing/Betterfox/main/zen/user.js",
+      "bytes": 9941
+    },
+    {
+      "file": "privacy-and-defaults/zen-prefs-README.md",
+      "url": "https://raw.githubusercontent.com/zen-browser/desktop/dev/prefs/README.md",
+      "bytes": 453
+    },
+    {
+      "file": "privacy-and-defaults/zen-compact-mode-prefs.yaml",
+      "url": "https://raw.githubusercontent.com/zen-browser/desktop/dev/prefs/zen/compact-mode.yaml",
+      "bytes": 1212
+    },
+    {
+      "file": "privacy-and-defaults/zen-split-view-prefs.yaml",
+      "url": "https://raw.githubusercontent.com/zen-browser/desktop/dev/prefs/zen/split-view.yaml",
+      "bytes": 600
+    },
+    {
+      "file": "privacy-and-defaults/zen-theme-prefs.yaml",
+      "url": "https://raw.githubusercontent.com/zen-browser/desktop/dev/prefs/zen/theme.yaml",
+      "bytes": 1220
+    },
+    {
+      "file": "privacy-and-defaults/mozilla-policy-templates.md",
+      "url": "https://raw.githubusercontent.com/mozilla/policy-templates/master/docs/index.md",
+      "bytes": 228223
+    },
+    {
+      "file": "privacy-and-defaults/mozilla-enterprisepolicies.md",
+      "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/enterprisepolicies/docs/index.md",
+      "bytes": 4818
+    },
+    {
+      "file": "fork-build-and-surfer/surfer-cmds.ts",
+      "url": "https://raw.githubusercontent.com/zen-browser/surfer/main/src/cmds.ts",
+      "bytes": 5569
+    },
+    {
+      "file": "fork-build-and-surfer/surfer-types.d.ts",
+      "url": "https://raw.githubusercontent.com/zen-browser/surfer/main/src/types.d.ts",
+      "bytes": 905
+    }
+  ],
+  "failed": []
+}

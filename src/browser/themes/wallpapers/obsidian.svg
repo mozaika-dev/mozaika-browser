@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="100%" height="100%">
+  <defs>
+    <radialGradient id="obsidianGrad" cx="50%" cy="50%" r="70%">
+      <stop offset="0%" stop-color="#181820"/>
+      <stop offset="60%" stop-color="#0f0f13"/>
+      <stop offset="100%" stop-color="#070709"/>
+    </radialGradient>
+    <radialGradient id="obsidianViolet" cx="30%" cy="40%" r="40%">
+      <stop offset="0%" stop-color="#312e81" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#070709" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#obsidianGrad)"/>
+  <rect width="100%" height="100%" fill="url(#obsidianViolet)"/>
+</svg>

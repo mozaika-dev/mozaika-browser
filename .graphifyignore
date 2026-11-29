@@ -1,0 +1,16 @@
+# Ignore binary runtimes, profiles, backups, and temporary scratch artifacts
+.runtime/
+.dev-profile/
+backup-theme-feature/
+scratch/
+dist/
+engine/
+objdir*/
+.surfer/
+docs/
+*.exe
+*.res
+*.ico
+*.png
+*.log
+*.omni.ja
