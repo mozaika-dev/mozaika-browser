@@ -54,7 +54,6 @@ Grab the latest build from the [**Releases**](https://github.com/mozaika-dev/moz
 
 | Shortcut | Action |
 | --- | --- |
-| `Alt + V` | Split current tab into Split View |
 | `Alt + U` | Unsplit active Split View |
 | `Alt + F` | Toggle Split View fullscreen |
 | `Alt + W` | Open Tabs & Spaces Overview |
