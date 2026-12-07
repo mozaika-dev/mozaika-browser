@@ -1,61 +1,139 @@
-# Mozaika Browser
+<div align="center">
+  <img src="branding/mozaika-128.png" alt="Mozaika Browser" width="88" height="88" />
+  <h1>Mozaika Browser</h1>
+  <p>
+    An experimental Firefox/Gecko fork with spatial tiling, workspaces, Material You theming, and a customizable home screen.
+  </p>
+  <p>
+    <a href="https://github.com/mozaika-dev/mozaika-browser/releases"><strong>Download (Windows x64)</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/mozaika-dev/mozaika-browser/issues"><strong>Report a Bug</strong></a>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/platform-Windows%20x64-1a1d24?style=flat-square" alt="Windows x64" />
+    <img src="https://img.shields.io/badge/engine-Firefox%20%2F%20Gecko-1a1d24?style=flat-square" alt="Firefox Gecko" />
+    <img src="https://img.shields.io/badge/status-experimental%20%2F%20buggy-3d2226?style=flat-square" alt="Experimental" />
+    <img src="https://img.shields.io/badge/license-MPL--2.0-1a1d24?style=flat-square" alt="MPL-2.0" />
+  </p>
+</div>
 
-**Mozaika** is a custom 2D spatial, tiling, and privacy-first desktop browser built on Firefox/Gecko.
+> [!WARNING]
+> **Read before downloading:** Mozaika is **vibe-coded using Google Antigravity and Gemini models** as a personal experimental fork.
+>
+> **It has a lot of bugs**, rough edges, and things that can break between updates. Treat it as a fun project to test and play around with — not a rock-solid daily driver yet. Back up any bookmarks, passwords, or important data before using it, and feel free to open an issue when something breaks.
 
-## Features
+---
 
-- **Foldable 2D Open Canvas & Split View:** Tile up to 4 tabs dynamically, drag-and-drop split snap zones, manual split ratio resizing, bottom-right active split controls, and full-screen split cycling.
-- **4-Direction Dock & Rail Mode:** Switch between `Left`, `Right`, `Top`, and `Bottom` navigation/tab rail orientations with auto-hide floating overlay or push-down modes.
-- **Essentials & Workspaces (Spaces):** Pinned app dock with dormant/boot/hibernate lifecycle, unlimited app drawer, folder organization, and isolated workspace switching.
-- **Material You Dynamic Engine:** Wallpaper-driven or custom adaptive color tokens across browser chrome, settings (`about:preferences#mozaika`), and the custom Mozaika Home (`about:newtab`) widget dashboard.
-- **Privacy & Performance First:** Betterfox-inspired fast/privacy defaults (`mozaika-speed-privacy.js`), deterministic fingerprint protection (Farbling), and native enterprise policy defaults.
-- **Native Windows Launcher & Installer:** Zero-UAC Win32 C++ launcher (`mozaika.exe`), Portable ZIP packager, and per-user Windows x64 Setup installer (`Mozaika-Setup-x64.exe`).
+## Download & Install (Windows x64)
 
-## Project Structure
+Grab the latest build from the [**Releases**](https://github.com/mozaika-dev/mozaika-browser/releases) page:
 
-```text
-mozaika/
-├── branding/        # App icons (.ico, .png, .svg) and wordmarks
-├── configs/         # Mozconfig and Surfer platform build configs
-├── dev-loader/      # AutoConfig dev-loader & isolated launch scripts
-├── docs/            # Upstream Gecko, Acorn, Surfer & Betterfox references
-├── graphify-out/    # Codebase knowledge graph
-├── src/
-│   ├── browser/     # Core Mozaika chrome, modules, themes, and preferences
-│   ├── installer/   # Native Win32 Setup installer & PowerShell finish/uninstall scripts
-│   └── launcher/    # Native Win32 mozaika.exe launcher & manifest
-├── tests/           # Automated test suite
-└── tools/           # Build, icon patching, chrome omnijar & Windows packagers
-```
+| Package | File | Notes |
+| --- | --- | --- |
+| **Per-User Installer** | `Mozaika-Setup-x64.exe` | Installs to `%LOCALAPPDATA%\Mozaika` without admin/UAC prompts, adds Desktop & Start Menu shortcuts, and launches the first-run setup wizard. |
+| **Portable ZIP** | `Mozaika-Windows-x64-Portable.zip` | Unzip anywhere and run `mozaika.exe`. Profile data stays self-contained in `.\profile`. |
 
-## Development
+> [!NOTE]
+> Release binaries are not code-signed yet, so Windows SmartScreen may show an "Unknown publisher" warning on first run (**More info → Run anyway**).
 
-### Prerequisites (Windows)
-- Node.js (LTS) & npm
-- Python 3
-- MinGW-w64 (`g++` & `windres`) for building `mozaika.exe` and `Mozaika-Setup-x64.exe`
-- 7-Zip (`7z.exe`) for Windows distribution packaging
-- Firefox Developer Edition runtime placed in `.runtime/firefox-dev/` (or initialized via Surfer)
+---
 
-### Useful Scripts
+## What's Different From Stock Firefox
+
+- **Spatial Split View:** Tile up to 4 tabs in the same window with drag-and-drop snap zones, resizable split gutters, and fullscreen split cycling.
+- **Spaces, Folders & Essentials:** Keep separate workspaces with isolated tabs, organize tabs into collapsible folders, and pin frequently used apps to the Essentials dock & drawer.
+- **4-Side Tab Bar & Icon Rail:** Place tabs on the **Left**, **Right**, **Top**, or **Bottom** in full sidebar, compact auto-hide, or collapsed icon rail mode with hover-to-expand.
+- **Tabs & Spaces Overview (`Alt+W`):** Full-screen `Win+Tab`-style overview for switching across open tabs, tab groups (with sleeping tabs tucked inside a toggle), and spaces.
+- **Mozaika Home (`about:newtab`):** Free-grid start page with movable widgets (Search, Clock, Weather, Notes, Focus Timer, etc.), custom wallpapers, and a built-in snowfall wallpaper effect.
+- **Material You Theming:** Adaptive dark/light palettes derived from your wallpaper or custom seed colors across the browser chrome, Settings (`about:preferences#mozaika`), and First-Run Setup.
+- **Privacy & Debloat Defaults:** Strips stock Firefox telemetry/Pocket/sponsored clutter, applies Betterfox-inspired fast/privacy prefs (`mozaika-speed-privacy.js`), and includes deterministic fingerprint Farbling.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Alt + V` | Split current tab into Split View |
+| `Alt + U` | Unsplit active Split View |
+| `Alt + F` | Toggle Split View fullscreen |
+| `Alt + W` | Open Tabs & Spaces Overview |
+| `Alt + Space` | Open Essentials App Drawer |
+| `Alt + C` | Toggle Compact Mode |
+| `Alt + Click` / `Alt + P` | Peek link in Glance |
+| `Ctrl + Tab` | Visual Tab Switcher |
+
+Most shortcuts can be customized in `about:preferences#mozaika`.
+
+---
+
+## Known Limitations
+
+- **Windows x64 only** right now (no macOS or Linux builds).
+- **Bugs & UI glitches:** Since this is heavily vibe-coded with Antigravity + Gemini models, expect occasional layout quirks, animation hiccups, session edge cases, or broken interactions after Firefox runtime updates.
+- **No auto-updater:** To update, download the newer installer or portable zip from Releases.
+
+---
+
+## Building From Source (Windows)
+
+### Prerequisites
+- **Node.js** (LTS) & npm
+- **Python 3**
+- **MinGW-w64** (`g++` and `windres` on `PATH`) for compiling `mozaika.exe` and `Mozaika-Setup-x64.exe`
+- **7-Zip** (`7z.exe`) for packaging the Windows ZIP and installer
+- **Firefox Developer Edition** runtime in `.runtime/firefox-dev/` (or initialized via Surfer)
+
+### Commands
 
 ```powershell
 # Run automated test suite
 npm test
 
-# Build native mozaika.exe launcher & patch runtime icons
-npm run build:exe
-
-# Launch isolated dev session
+# Launch an isolated dev session with live local chrome files
 npm run dev:isolated
 
 # Package chrome into dist/mozaika-chrome.omni.ja
 npm run pack:chrome
 
-# Build Windows x64 Portable ZIP and Setup Installer under dist/
+# Build native mozaika.exe launcher & patch icons
+npm run build:exe
+
+# Build dist/Mozaika-Windows-x64-Portable.zip and dist/Mozaika-Setup-x64.exe
 npm run package:win
 ```
 
-## License
+### Repository Layout
 
-See [`surfer.json`](./surfer.json) (`MPL-2.0` where applicable to Mozilla/Gecko-derived components).
+```text
+mozaika/
+├── branding/        # Icons (.ico, .png, .svg) and wordmarks
+├── configs/         # Mozconfig and Surfer platform build configs
+├── dev-loader/      # AutoConfig dev-loader & isolated launch scripts
+├── docs/            # Gecko, Acorn, Surfer & Betterfox reference notes
+├── src/
+│   ├── browser/     # Mozaika UI chrome, themes, modules, widgets & settings
+│   ├── installer/   # Native Win32 Material You setup installer & scripts
+│   └── launcher/    # Native Win32 mozaika.exe launcher & manifest
+├── tests/           # Automated test suite
+└── tools/           # Icon, chrome omnijar & Windows release packagers
+```
+
+---
+
+## Reporting Bugs
+
+Found something broken (you probably will)? Open an [Issue](https://github.com/mozaika-dev/mozaika-browser/issues) with:
+- What you were doing when it happened
+- A screenshot or short screen recording if it's visual
+- Your tab bar mode (`Left`/`Right`/`Top`/`Bottom`, Icon Rail vs Sidebar) if it's a UI bug
+
+---
+
+## Credits & License
+
+- Built on **Mozilla Firefox / Gecko**
+- Privacy and performance tuning inspired by **Betterfox**
+- Packaging workflow assisted by **Surfer**
+- Vibe-coded with **Google Antigravity** and **Gemini** models
+- Licensed under **MPL-2.0** where applicable to Mozilla/Gecko-derived components (see [`surfer.json`](./surfer.json)).
