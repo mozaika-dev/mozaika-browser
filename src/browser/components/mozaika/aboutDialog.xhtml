@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>About Mozaika Browser</title>
+  <link rel="stylesheet" href="chrome://global/skin/in-content/common.css" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --mozaika-about-bg: var(--md-sys-color-surface, var(--background-color-canvas, light-dark(#fbf8ff, #131318)));
+      --mozaika-about-card: var(--md-sys-color-surface-container, var(--background-color-box, light-dark(#efedf4, #1f1f25)));
+      --mozaika-about-fg: var(--md-sys-color-on-surface, var(--text-color, light-dark(#1b1b21, #e4e1e9)));
+      --mozaika-about-muted: var(--md-sys-color-on-surface-variant, var(--text-color-deemphasized, light-dark(#46464f, #c8c5d0)));
+      --mozaika-about-accent: var(--md-sys-color-primary, var(--color-accent-primary, light-dark(#545a92, #bdc2ff)));
+      --mozaika-about-on-accent: var(--md-sys-color-on-primary, light-dark(#ffffff, #262b61));
+      --mozaika-about-border: var(--md-sys-color-outline-variant, var(--border-color, light-dark(rgba(27, 27, 33, 0.14), rgba(255, 255, 255, 0.14))));
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--mozaika-about-bg);
+      color: var(--mozaika-about-fg);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .about-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 24px 28px;
+      min-width: 440px;
+      box-sizing: border-box;
+    }
+    .about-hero {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .about-badge {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      display: block;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .version-line {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--mozaika-about-muted);
+    }
+    .info-card {
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--mozaika-about-card);
+      border: 1px solid var(--mozaika-about-border);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--mozaika-about-muted);
+    }
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .actions button {
+      border-radius: 9999px;
+      padding: 8px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid var(--mozaika-about-border);
+      background: var(--mozaika-about-card);
+      color: var(--mozaika-about-fg);
+      cursor: pointer;
+    }
+    .actions button.primary {
+      background: var(--mozaika-about-accent);
+      color: var(--mozaika-about-on-accent);
+      border-color: transparent;
+    }
+  </style>
+</head>
+<body>
+  <main class="about-shell">
+    <header class="about-hero">
+      <img class="about-badge" src="resource://mozaika/branding/mozaika-128.png" alt="Mozaika Browser" />
+      <div>
+        <h1>Mozaika Browser</h1>
+        <p class="version-line">Version 0.1.0 (Gecko 161.0 Core · MPL-2.0)</p>
+      </div>
+    </header>
+    <section class="info-card">
+      Foldable 2D Open Canvas tiling, Material You Acorn theming, deterministic privacy farbling, and lightweight process-free tab hibernation.
+    </section>
+    <footer class="actions">
+      <button type="button" id="mozaika-about-settings">Mozaika Settings</button>
+      <button type="button" id="mozaika-about-close" class="primary">Close</button>
+    </footer>
+  </main>
+  <script>
+    const aboutBadge = document.querySelector(".about-badge");
+    if (aboutBadge) {
+      const dynUri = window.opener?.__mozaikaDynamicTabIconUri || "";
+      if (dynUri) {
+        aboutBadge.src = dynUri;
+      } else {
+        const probe = new Image();
+        probe.onload = () => { aboutBadge.src = probe.src; };
+        probe.src = "resource://mozaika/branding/mozaika-128.png";
+      }
+    }
+    try {
+      const openerRoot = window.opener?.document?.documentElement;
+      if (openerRoot) {
+        const cs = window.opener.getComputedStyle(openerRoot);
+        const tokens = [
+          "--md-sys-color-surface",
+          "--md-sys-color-surface-container",
+          "--md-sys-color-on-surface",
+          "--md-sys-color-on-surface-variant",
+          "--md-sys-color-primary",
+          "--md-sys-color-on-primary",
+          "--md-sys-color-outline-variant",
+        ];
+        for (const t of tokens) {
+          const v = cs.getPropertyValue(t)?.trim();
+          if (v) document.documentElement.style.setProperty(t, v);
+        }
+        const scheme = openerRoot.getAttribute("mozaika-theme");
+        if (scheme === "dark" || scheme === "light") {
+          document.documentElement.style.colorScheme = scheme;
+        }
+      }
+    } catch (_) {}
+    document.getElementById("mozaika-about-settings")?.addEventListener("click", () => {
+      try {
+        window.opener?.gMozaikaPreferences?.openPreferencesPane?.();
+      } catch (_) {}
+      window.close();
+    });
+    document.getElementById("mozaika-about-close")?.addEventListener("click", () => {
+      window.close();
+    });
+  </script>
+</body>
+</html>

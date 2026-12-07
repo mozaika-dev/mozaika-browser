@@ -1,0 +1,5256 @@
+/* ============================================================================
+   Mozaika Android Home Screen — Material You (M3) & Android 17 Tinted Blur CSS
+   Crafted strictly with --md-sys-color-* and --mozaika-* design tokens
+   ============================================================================ */
+
+/* ============================================================================
+   0. Root Material You Defaults, Color-Scheme & Surface Gating Tokens
+   ============================================================================ */
+
+:root {
+  color-scheme: dark;
+
+  --md-sys-color-primary: #bdc2ff;
+  --md-sys-color-on-primary: #262b61;
+  --md-sys-color-primary-container: #3c4279;
+  --md-sys-color-on-primary-container: #e0e0ff;
+
+  --md-sys-color-secondary: #c4c4dd;
+  --md-sys-color-on-secondary: #2d2f42;
+  --md-sys-color-secondary-container: #444559;
+  --md-sys-color-on-secondary-container: #e1e0f9;
+
+  --md-sys-color-tertiary: #e7b9d6;
+  --md-sys-color-on-tertiary: #45263c;
+  --md-sys-color-tertiary-container: #5e3c53;
+  --md-sys-color-on-tertiary-container: #ffd7ef;
+
+  --md-sys-color-surface: #131318;
+  --md-sys-color-surface-dim: #131318;
+  --md-sys-color-surface-bright: #39393f;
+  --md-sys-color-surface-container-lowest: #0e0e13;
+  --md-sys-color-surface-container-low: #1b1b21;
+  --md-sys-color-surface-container: #1f1f25;
+  --md-sys-color-surface-container-high: #2a2a30;
+  --md-sys-color-surface-container-highest: #34343b;
+
+  --md-sys-color-on-surface: #e4e1e9;
+  --md-sys-color-on-surface-variant: #c8c5d0;
+  --md-sys-color-outline: #91909a;
+  --md-sys-color-outline-variant: rgba(255, 255, 255, 0.14);
+  --md-sys-color-shadow: #000000;
+  --md-sys-color-scrim: #000000;
+
+  --mozaika-home-easing: cubic-bezier(0.2, 0, 0, 1);
+  --mozaika-home-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Grid & Icon Sizing Variables */
+  --home-cols: 5;
+  --home-rows: 4;
+  --home-tile-icon-size: 56px;
+  --home-tile-icon-radius: 18px;
+  --home-tile-font-size: 12px;
+
+  /* Blur OFF Defaults: Opaque, High-Clarity Material 3 Tonal Surfaces */
+  --mozaika-home-card-bg: var(--md-sys-color-surface-container);
+  --mozaika-home-card-elevated-bg: var(--md-sys-color-surface-container-high);
+  --mozaika-home-pill-bg: var(--md-sys-color-surface-container-high);
+  --mozaika-home-tile-bg: var(--md-sys-color-surface-container-high);
+  --mozaika-home-modal-bg: var(--md-sys-color-surface-container-high);
+  --mozaika-home-border: var(--md-sys-color-outline-variant);
+  --mozaika-home-backdrop-filter: none;
+  --mozaika-home-shadow: 0 4px 16px rgba(0, 0, 0, 0.24), 0 1px 3px rgba(0, 0, 0, 0.16);
+  --mozaika-home-modal-shadow: 0 22px 58px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.28);
+  --mozaika-home-scrim-color: rgba(0, 0, 0, 0.46);
+  --mozaika-home-label-pill-bg: var(--md-sys-color-surface-container);
+  --mozaika-home-text-scrim: none;
+  --mozaika-home-accent-text: var(--md-sys-color-primary);
+}
+
+:root[mozaika-theme-dark="false"] {
+  color-scheme: light;
+
+  --md-sys-color-primary: #545a92;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #e0e0ff;
+  --md-sys-color-on-primary-container: #3c4279;
+
+  --md-sys-color-secondary: #5c5d72;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #e1e0f9;
+  --md-sys-color-on-secondary-container: #444559;
+
+  --md-sys-color-tertiary: #78536b;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #ffd7ef;
+  --md-sys-color-on-tertiary-container: #5e3c53;
+
+  --md-sys-color-surface: #fbf8ff;
+  --md-sys-color-surface-dim: #dbd9e0;
+  --md-sys-color-surface-bright: #fbf8ff;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f5f2fa;
+  --md-sys-color-surface-container: #efedf4;
+  --md-sys-color-surface-container-high: #eae7ef;
+  --md-sys-color-surface-container-highest: #e4e1e9;
+
+  --md-sys-color-on-surface: #1b1b21;
+  --md-sys-color-on-surface-variant: #46464f;
+  --md-sys-color-outline: #777680;
+  --md-sys-color-outline-variant: rgba(27, 27, 33, 0.16);
+
+  --mozaika-home-shadow: 0 4px 16px rgba(27, 27, 33, 0.09), 0 1px 3px rgba(27, 27, 33, 0.06);
+  --mozaika-home-modal-shadow: 0 22px 58px rgba(27, 27, 33, 0.18), 0 4px 12px rgba(27, 27, 33, 0.08);
+  --mozaika-home-scrim-color: rgba(27, 27, 33, 0.34);
+  --mozaika-home-accent-text: var(--md-sys-color-on-primary-container);
+}
+
+/* Blur ON: Frosted Android 17 Tinted Glass Surfaces (matches Chrome vertical bar & toolbar by default) */
+:root[mozaika-blur-ui="true"] {
+  --mozaika-home-blur-radius: var(--mozaika-blur-radius, 28px);
+  --mozaika-home-blur-saturate: var(--mozaika-blur-saturate, 140%);
+  --mozaika-home-surface-mix: var(--mozaika-blur-surface-mix, 76%);
+  --mozaika-home-floating-mix: var(--mozaika-blur-floating-mix, 82%);
+  --mozaika-home-tint-pct: 14%;
+
+  --mozaika-home-tint-base: color-mix(
+    in srgb,
+    var(--md-sys-color-surface-container, #1f1f25) calc(100% - var(--mozaika-home-tint-pct, 14%)),
+    var(--md-sys-color-primary, #bdc2ff) var(--mozaika-home-tint-pct, 14%)
+  );
+  --mozaika-home-shell-bg: color-mix(
+    in srgb,
+    var(--mozaika-home-tint-base) var(--mozaika-home-surface-mix, 76%),
+    transparent
+  );
+  --mozaika-home-floating-bg: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--md-sys-color-surface-container-high, #2a2a30) calc(100% - var(--mozaika-home-tint-pct, 14%)),
+      var(--md-sys-color-primary, #bdc2ff) var(--mozaika-home-tint-pct, 14%)
+    ) var(--mozaika-home-floating-mix, 82%),
+    transparent
+  );
+
+  --mozaika-home-card-bg: var(--mozaika-home-shell-bg);
+  --mozaika-home-card-elevated-bg: var(--mozaika-home-floating-bg);
+  --mozaika-home-pill-bg: var(--mozaika-home-shell-bg);
+  --mozaika-home-tile-bg: var(--mozaika-home-shell-bg);
+  --mozaika-home-modal-bg: var(--mozaika-home-floating-bg);
+  --mozaika-home-border: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--md-sys-color-primary, #bdc2ff) 28%,
+      var(--md-sys-color-outline-variant)
+    ) 58%,
+    transparent
+  );
+  --mozaika-home-backdrop-filter: blur(var(--mozaika-home-blur-radius, 28px)) saturate(var(--mozaika-home-blur-saturate, 140%));
+  --mozaika-home-label-pill-bg: var(--mozaika-home-shell-bg);
+  --mozaika-home-text-scrim: 0 1px 3px color-mix(in srgb, var(--md-sys-color-surface-container-lowest) 70%, transparent);
+}
+
+:root[mozaika-blur-ui="true"][mozaika-theme-dark="false"] {
+  --mozaika-home-tint-base: color-mix(
+    in srgb,
+    var(--md-sys-color-surface-container, #efedf4) calc(100% - var(--mozaika-home-tint-pct, 14%)),
+    var(--md-sys-color-primary-container, #e0e0ff) var(--mozaika-home-tint-pct, 14%)
+  );
+  --mozaika-home-floating-bg: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--md-sys-color-surface-container-high, #eae7ef) calc(100% - var(--mozaika-home-tint-pct, 14%)),
+      var(--md-sys-color-primary-container, #e0e0ff) var(--mozaika-home-tint-pct, 14%)
+    ) var(--mozaika-home-floating-mix, 86%),
+    transparent
+  );
+  --mozaika-home-label-pill-bg: var(--mozaika-home-shell-bg);
+  --mozaika-home-text-scrim: 0 1px 2px color-mix(in srgb, var(--md-sys-color-surface-container-lowest) 85%, transparent);
+}
+
+/* Strict Blur OFF Override */
+:root:not([mozaika-blur-ui="true"]) #mozaika-home-blur-layer,
+:root:not([mozaika-blur-ui="true"]) .mozaika-home-search-pill,
+:root:not([mozaika-blur-ui="true"]) #mozaika-search-dropdown,
+:root:not([mozaika-blur-ui="true"]) #mozaika-search-engine-menu,
+:root:not([mozaika-blur-ui="true"]) .mozaika-home-action-btn,
+:root:not([mozaika-blur-ui="true"]) #mozaika-home-edit-banner,
+:root:not([mozaika-blur-ui="true"]) .mozaika-home-page-nav,
+:root:not([mozaika-blur-ui="true"]) .mozaika-home-tile-icon-wrap,
+:root:not([mozaika-blur-ui="true"]) .mozaika-folder-preview-grid,
+:root:not([mozaika-blur-ui="true"]) .mozaika-home-widget,
+:root:not([mozaika-blur-ui="true"]) #mozaika-home-page-dots,
+:root:not([mozaika-blur-ui="true"]) #mozaika-folder-modal,
+:root:not([mozaika-blur-ui="true"]) #mozaika-customize-drawer,
+:root:not([mozaika-blur-ui="true"]) #mozaika-widget-settings-modal,
+:root:not([mozaika-blur-ui="true"]) #mozaika-home-context-menu,
+:root:not([mozaika-blur-ui="true"]) #mozaika-home-toast {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Grid Presets & Icon Sizes */
+:root[data-grid-preset="4x4"] {
+  --home-cols: 4;
+  --home-rows: 4;
+}
+:root[data-grid-preset="5x4"] {
+  --home-cols: 5;
+  --home-rows: 4;
+}
+:root[data-grid-preset="6x4"] {
+  --home-cols: 6;
+  --home-rows: 4;
+}
+:root[data-grid-preset="7x5"] {
+  --home-cols: 7;
+  --home-rows: 5;
+}
+
+:root[data-icon-size="small"] {
+  --home-tile-icon-size: 46px;
+  --home-tile-icon-radius: 15px;
+  --home-tile-font-size: 11px;
+}
+:root[data-icon-size="medium"] {
+  --home-tile-icon-size: 56px;
+  --home-tile-icon-radius: 18px;
+  --home-tile-font-size: 12px;
+}
+:root[data-icon-size="large"] {
+  --home-tile-icon-size: 66px;
+  --home-tile-icon-radius: 22px;
+  --home-tile-font-size: 12.5px;
+}
+
+:root[data-grid-preset="7x5"][data-icon-size="large"] {
+  --home-tile-icon-size: 56px;
+  --home-tile-icon-radius: 18px;
+}
+
+:root {
+  --home-min-row-height: 92px;
+  --home-page-pad-y: clamp(6px, 1.1vh, 14px);
+  --home-page-pad-x: clamp(8px, 1.2vw, 18px);
+}
+
+/* ============================================================================
+   1. Base Reset, Wallpaper Backdrop & Contrast Scrim
+   ============================================================================ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+:root[mozaika-blur-ui="true"],
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  color: var(--md-sys-color-on-surface);
+  background-color: var(--md-sys-color-surface) !important;
+  background-image: none !important;
+  -webkit-font-smoothing: antialiased;
+}
+
+#mozaika-home-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: var(--md-sys-color-surface);
+  background-image: var(--mozaika-window-backdrop, var(--mozaika-wallpaper-url, none));
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
+  transition: background-color 220ms ease;
+  contain: strict;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+:root[mozaika-wallpaper="true"] #mozaika-home-backdrop {
+  background-image: none;
+}
+
+#mozaika-home-backdrop-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+  pointer-events: none;
+  user-select: none;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+#mozaika-home-blur-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  contain: strict;
+  transform: translateZ(0);
+}
+
+#mozaika-home-shell {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* ============================================================================
+   2. Top Bar, Persistent Top-Center Search Pill & Live Suggestions Dropdown
+   ============================================================================ */
+
+#mozaika-home-topbar {
+  position: relative;
+  z-index: 30;
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr minmax(260px, 620px) 1fr;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: clamp(12px, 2.8vh, 30px) clamp(14px, 2.4vw, 34px) 6px;
+}
+
+#mozaika-home-edit-banner {
+  grid-column: 1;
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9999px;
+  background-color: var(--mozaika-home-pill-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-shadow);
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.mozaika-home-edit-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--md-sys-color-on-secondary-container);
+  background: var(--md-sys-color-secondary-container);
+  padding: 4px 10px;
+  border-radius: 9999px;
+  white-space: nowrap;
+}
+
+.mozaika-home-banner-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 78%, transparent);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.mozaika-home-banner-btn:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-home-banner-btn.primary {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
+
+.mozaika-home-banner-btn.primary:hover {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 88%, var(--md-sys-color-on-primary));
+  color: var(--md-sys-color-on-primary);
+}
+
+#mozaika-search-mount {
+  grid-column: 2;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  z-index: 35;
+}
+
+.mozaika-search-stack {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#mozaika-search-bottom-slot {
+  display: none;
+}
+
+/* Bottom Search Bar Dock (Page Dots sit above; Suggestions expand upward from bottom pushing bar up) */
+:root[data-search-position="bottom"] #mozaika-home-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(10px, 1.8vh, 18px) clamp(14px, 2.4vw, 34px) 2px;
+  min-height: 46px;
+  pointer-events: none;
+}
+
+:root[data-search-position="bottom"] #mozaika-home-edit-banner,
+:root[data-search-position="bottom"] #mozaika-home-topbar-actions {
+  pointer-events: auto;
+}
+
+:root[data-search-position="bottom"] #mozaika-home-topbar-actions {
+  margin-left: auto;
+}
+
+:root[data-search-position="bottom"] #mozaika-search-bottom-slot {
+  display: block;
+  width: min(620px, calc(100vw - 28px));
+  height: 66px;
+  position: relative;
+  z-index: 45;
+  flex-shrink: 0;
+}
+
+:root[data-search-position="bottom"] #mozaika-search-bottom-slot #mozaika-search-mount {
+  width: 100%;
+  height: 66px;
+  position: relative;
+  z-index: 45;
+}
+
+:root[data-search-position="bottom"] .mozaika-search-stack {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+}
+
+:root[data-search-position="bottom"] #mozaika-search-dropdown {
+  position: static;
+  top: auto;
+  left: auto;
+  right: auto;
+  width: 100%;
+  max-height: min(380px, 52vh);
+}
+
+:root[data-search-position="bottom"] #mozaika-search-engine-menu {
+  top: auto;
+  bottom: calc(100% + 10px);
+}
+
+#mozaika-home-topbar-actions {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: opacity 150ms ease;
+}
+
+:root:has(#mozaika-customize-backdrop:not([hidden])) #mozaika-home-topbar-actions,
+:root:has(#mozaika-customize-backdrop.open) #mozaika-home-topbar-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mozaika-home-action-btn,
+.mozaika-home-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background-color: var(--mozaika-home-pill-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  box-shadow: var(--mozaika-home-shadow);
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 130ms var(--mozaika-home-easing);
+  flex-shrink: 0;
+}
+
+.mozaika-home-action-btn:hover,
+.mozaika-home-icon-btn:hover {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, var(--mozaika-home-border));
+  transform: translateY(-1px);
+}
+
+.mozaika-home-action-btn:active,
+.mozaika-home-icon-btn:active {
+  transform: scale(0.95);
+}
+
+.mozaika-home-action-btn[aria-pressed="true"] {
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
+
+/* Search Pill */
+.mozaika-home-search-pill {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 9999px;
+  background-color: var(--mozaika-home-pill-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-shadow);
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.mozaika-home-search-pill:focus-within {
+  border-color: var(--md-sys-color-primary);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary) 26%, transparent),
+    var(--mozaika-home-modal-shadow);
+}
+
+.mozaika-search-engine-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+#mozaika-search-engine-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+#mozaika-search-engine-btn:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-search-engine-icon-host,
+.mozaika-search-engine-icon-wrap,
+.mozaika-search-engine-option-icon-wrap,
+.mozaika-search-suggestion-favicon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mozaika-search-engine-icon,
+.mozaika-search-engine-option-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.mozaika-search-engine-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.mozaika-search-engine-chevron {
+  display: inline-flex;
+  align-items: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+.mozaika-search-btn-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.mozaika-search-engine-empty {
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+#mozaika-search-engine-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  z-index: 65;
+  min-width: 228px;
+  max-width: min(320px, 85vw);
+  max-height: 290px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px;
+  border-radius: 20px;
+  background-color: var(--mozaika-home-modal-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-modal-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mozaika-search-engine-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mozaika-search-engine-option:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-search-engine-option[aria-selected="true"] {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font-weight: 600;
+}
+
+.mozaika-search-engine-option-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-search-engine-check {
+  width: 15px;
+  height: 15px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--md-sys-color-primary);
+  flex-shrink: 0;
+}
+
+#mozaika-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 400;
+  padding: 0 4px;
+  appearance: none;
+  -moz-appearance: none;
+}
+
+#mozaika-search-input::placeholder {
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.92;
+}
+
+#mozaika-search-input::-moz-search-clear-button {
+  display: none !important;
+  -moz-appearance: none !important;
+}
+
+#mozaika-search-input::-webkit-search-cancel-button,
+#mozaika-search-input::-webkit-search-decoration {
+  display: none !important;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+#mozaika-search-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+#mozaika-search-clear-btn:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+#mozaika-search-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+#mozaika-search-submit-btn:hover {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 88%, var(--md-sys-color-on-primary));
+  transform: scale(1.04);
+}
+
+#mozaika-search-submit-btn:active {
+  transform: scale(0.95);
+}
+
+/* Search Suggestions Dropdown */
+#mozaika-search-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  max-height: min(440px, 58vh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px;
+  border-radius: 24px;
+  background-color: var(--mozaika-home-modal-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-modal-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mozaika-search-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mozaika-search-group-label {
+  padding: 6px 12px 3px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-search-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.mozaika-search-suggestion:hover,
+.mozaika-search-suggestion.active,
+.mozaika-search-suggestion[aria-selected="true"] {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-search-suggestion-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 72%, transparent);
+  color: var(--md-sys-color-primary);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.mozaika-search-suggestion-icon img,
+.mozaika-search-suggestion-favicon,
+.mozaika-search-suggestion-glyph {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.mozaika-search-suggestion-kind {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.mozaika-search-suggestion:hover .mozaika-search-suggestion-kind,
+.mozaika-search-suggestion.active .mozaika-search-suggestion-kind,
+.mozaika-search-suggestion[aria-selected="true"] .mozaika-search-suggestion-kind {
+  background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 14%, transparent);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-search-suggestion-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mozaika-search-suggestion-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-search-suggestion-url {
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--mozaika-home-accent-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-search-suggestion:hover .mozaika-search-suggestion-url,
+.mozaika-search-suggestion.active .mozaika-search-suggestion-url,
+.mozaika-search-suggestion[aria-selected="true"] .mozaika-search-suggestion-url {
+  color: var(--md-sys-color-on-secondary-container);
+  opacity: 0.88;
+}
+
+/* ============================================================================
+   3. Multi-Page Carousel Viewport & Free-Cell Android Grid
+   ============================================================================ */
+
+#mozaika-home-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: clamp(4px, 0.8vh, 12px) clamp(14px, 2.2vw, 36px);
+  overflow: hidden;
+}
+
+.mozaika-home-page-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background-color: var(--mozaika-home-pill-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 150ms ease, background-color 140ms ease, color 140ms ease, transform 140ms var(--mozaika-home-easing);
+}
+
+.mozaika-home-page-nav.prev {
+  left: clamp(6px, 0.8vw, 14px);
+}
+
+.mozaika-home-page-nav.next {
+  right: clamp(6px, 0.8vw, 14px);
+}
+
+.mozaika-home-page-nav:hover:not(:disabled) {
+  opacity: 1;
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  transform: translateY(-50%) scale(1.06);
+}
+
+.mozaika-home-page-nav:disabled {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mozaika-home-page-nav.is-drop-target {
+  opacity: 1;
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  transform: translateY(-50%) scale(1.14);
+  border-color: var(--md-sys-color-primary);
+}
+
+:root:has(#mozaika-customize-backdrop:not([hidden]), #mozaika-folder-backdrop:not([hidden]), #mozaika-widget-settings-backdrop:not([hidden])) .mozaika-home-page-nav {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#mozaika-home-pages-viewport {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+#mozaika-home-pages-track {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  transition: transform 360ms var(--mozaika-home-easing);
+  will-change: transform;
+}
+
+.mozaika-home-page {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  padding: var(--home-page-pad-y, clamp(6px, 1.1vh, 14px)) var(--home-page-pad-x, clamp(8px, 1.2vw, 18px));
+  display: grid;
+  grid-template-columns: repeat(var(--mozaika-grid-cols, var(--home-cols, 5)), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--mozaika-grid-rows, var(--home-rows, 4)), minmax(var(--home-min-row-height, 92px), 1fr));
+  grid-auto-rows: minmax(var(--home-min-row-height, 92px), 1fr);
+  gap: var(--home-grid-gap-y, clamp(8px, 1.3vh, 16px)) var(--home-grid-gap-x, clamp(8px, 1.2vw, 18px));
+  align-items: stretch;
+  justify-items: stretch;
+  position: relative;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.mozaika-home-grid-guides {
+  position: absolute;
+  top: var(--home-page-pad-y, clamp(6px, 1.1vh, 14px));
+  left: var(--home-page-pad-x, clamp(8px, 1.2vw, 18px));
+  right: var(--home-page-pad-x, clamp(8px, 1.2vw, 18px));
+  min-height: calc(100% - var(--home-page-pad-y, clamp(6px, 1.1vh, 14px)) * 2);
+  display: grid;
+  grid-template-columns: repeat(var(--mozaika-grid-cols, var(--home-cols, 5)), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--mozaika-grid-rows, var(--home-rows, 4)), minmax(var(--home-min-row-height, 92px), 1fr));
+  grid-auto-rows: minmax(var(--home-min-row-height, 92px), 1fr);
+  gap: var(--home-grid-gap-y, clamp(8px, 1.3vh, 16px)) var(--home-grid-gap-x, clamp(8px, 1.2vw, 18px));
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+:root[data-edit-mode="true"] .mozaika-home-grid-guides,
+.mozaika-editing .mozaika-home-grid-guides,
+#mozaika-home-pages-viewport[data-dragging="true"] .mozaika-home-grid-guides,
+#mozaika-home-pages-viewport[data-resizing="true"] .mozaika-home-grid-guides {
+  opacity: 1;
+}
+
+.mozaika-home-cell-guide {
+  border-radius: 22px;
+  border: 1px dashed color-mix(in srgb, var(--md-sys-color-on-surface) 16%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container) 14%, transparent);
+}
+
+.mozaika-home-item {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  min-height: 0;
+  grid-column: calc(var(--item-col, 0) + 1) / span var(--item-colspan, 1);
+  grid-row: calc(var(--item-row, 0) + 1) / span var(--item-rowspan, 1);
+  transition: transform 180ms var(--mozaika-home-easing), opacity 160ms ease;
+}
+
+.mozaika-home-item.is-resizing-active {
+  z-index: 6;
+  transition: none;
+}
+
+.mozaika-home-item.is-dragging {
+  opacity: 0.45;
+  transform: scale(0.94);
+}
+
+.mozaika-home-drop-preview {
+  grid-column: var(--item-col, 1) / span var(--item-colspan, 1);
+  grid-row: var(--item-row, 1) / span var(--item-rowspan, 1);
+  border-radius: 24px;
+  border: 2px dashed var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.mozaika-home-drop-preview.is-resize-preview {
+  border-style: solid;
+  border-width: 2px;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
+}
+
+.mozaika-home-drop-preview.is-resize-preview[data-blocked="true"] {
+  border-color: var(--md-sys-color-error, #ef4444);
+  background: color-mix(in srgb, var(--md-sys-color-error, #ef4444) 14%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--md-sys-color-error, #ef4444) 14%, transparent);
+}
+
+/* Edit Mode Affordances */
+:root[data-edit-mode="true"] .mozaika-home-item,
+.mozaika-editing .mozaika-home-item {
+  border-radius: 24px;
+  outline: 1.5px dashed color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent);
+  outline-offset: 2px;
+}
+
+.mozaika-home-item-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 12;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--mozaika-home-shadow);
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+:root[data-edit-mode="true"] .mozaika-home-item-remove,
+.mozaika-editing .mozaika-home-item-remove {
+  display: inline-flex;
+}
+
+.mozaika-home-widget-controls .mozaika-home-item-remove {
+  position: static;
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+}
+
+.mozaika-home-item-remove:hover {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  transform: scale(1.1);
+}
+
+/* ============================================================================
+   4. App Tiles & Closed Android 17 Folder Squircles
+   ============================================================================ */
+
+.mozaika-home-tile,
+.mozaika-home-folder-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: clamp(4px, 0.8vh, 7px);
+  padding: 4px;
+  border-radius: 22px;
+  cursor: pointer;
+  user-select: none;
+  text-align: center;
+  background: transparent;
+  border: none;
+  overflow: hidden;
+}
+
+.mozaika-home-tile:focus-visible,
+.mozaika-home-folder-tile:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+.mozaika-home-tile-icon-wrap,
+.mozaika-folder-preview-grid {
+  position: relative;
+  width: var(--home-effective-icon-size, var(--home-tile-icon-size));
+  height: var(--home-effective-icon-size, var(--home-tile-icon-size));
+  border-radius: var(--home-effective-icon-radius, var(--home-tile-icon-radius));
+  background-color: var(--mozaika-home-tile-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-shadow);
+  transition: transform 160ms var(--mozaika-home-easing), border-color 140ms ease, background-color 140ms ease, box-shadow 160ms ease;
+  flex-shrink: 0;
+}
+
+.mozaika-home-tile-icon-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mozaika-home-tile:hover .mozaika-home-tile-icon-wrap,
+.mozaika-home-folder-tile:hover .mozaika-folder-preview-grid {
+  transform: translateY(-3px) scale(1.04);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 48%, var(--mozaika-home-border));
+}
+
+.mozaika-home-tile:active .mozaika-home-tile-icon-wrap,
+.mozaika-home-folder-tile:active .mozaika-folder-preview-grid {
+  transform: scale(0.94);
+}
+
+.is-folder-target .mozaika-home-tile-icon-wrap,
+.is-folder-target .mozaika-folder-preview-grid {
+  transform: scale(1.12);
+  background-color: var(--md-sys-color-primary-container) !important;
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary) 32%, transparent);
+}
+
+.mozaika-home-tile-icon {
+  width: 58%;
+  height: 58%;
+  object-fit: contain;
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+.mozaika-home-tile-badge,
+.mozaika-home-tile-status {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary);
+  border: 1.5px solid var(--md-sys-color-surface-container);
+}
+
+.mozaika-home-tile-status[data-state="dormant"] {
+  background: var(--md-sys-color-outline);
+  opacity: 0.7;
+}
+
+.mozaika-home-tile-status[data-state="open"] {
+  background: var(--md-sys-color-secondary);
+}
+
+.mozaika-home-tile-status[data-state="active"] {
+  background: var(--md-sys-color-primary);
+}
+
+/* Closed Folder 2x2 Mini-Grid Preview */
+.mozaika-folder-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 4px;
+  padding: 7px;
+  place-items: center;
+}
+
+.mozaika-folder-squircle > .mozaika-folder-preview-grid {
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.mozaika-folder-mini-icon {
+  width: 100%;
+  height: 100%;
+  max-width: 18px;
+  max-height: 18px;
+  border-radius: 5px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+/* High-Contrast Tile Label over Any Wallpaper (Bright Snowy or Dark) */
+.mozaika-home-tile-label {
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: var(--home-effective-font-size, var(--home-tile-font-size));
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--md-sys-color-on-surface);
+  background-color: transparent;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[mozaika-wallpaper="true"] .mozaika-home-tile-label {
+  background-color: var(--mozaika-home-label-pill-bg);
+  text-shadow: var(--mozaika-home-text-scrim);
+}
+
+:root[mozaika-wallpaper="true"]:not([mozaika-blur-ui="true"]) .mozaika-home-tile-label {
+  background-color: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+/* ============================================================================
+   5. Built-In Clock, Weather & Sandboxed Community Widgets
+   ============================================================================ */
+
+.mozaika-home-widget {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  container-name: homewidget;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 24px;
+  overflow: visible;
+  background-color: var(--mozaika-home-card-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-shadow);
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-home-widget[data-resizing="true"] {
+  z-index: 6;
+}
+
+.mozaika-home-widget-controls {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.mozaika-home-widget:hover .mozaika-home-widget-controls,
+.mozaika-home-widget:focus-within .mozaika-home-widget-controls,
+.mozaika-home-widget[data-resizing="true"] .mozaika-home-widget-controls,
+:root[data-edit-mode="true"] .mozaika-home-widget-controls,
+.mozaika-editing .mozaika-home-widget-controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mozaika-home-widget[data-resizing="true"] .mozaika-widget-resize-btn {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
+
+/* Android Material You Resize Frame & 8-Direction Drag Handles */
+.mozaika-widget-resize-frame {
+  position: absolute;
+  inset: -3px;
+  border-radius: 27px;
+  border: 2.5px solid transparent;
+  pointer-events: none;
+  z-index: 16;
+  opacity: 0;
+  transition: opacity 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.mozaika-home-widget[data-resizing="true"] .mozaika-widget-resize-frame,
+.mozaika-home-widget.is-resizing-active .mozaika-widget-resize-frame {
+  opacity: 1;
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent);
+}
+
+.mozaika-widget-resize-badge {
+  position: absolute;
+  top: -12px;
+  left: 16px;
+  padding: 2px 9px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.3;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--md-sys-color-shadow, #000000) 32%, transparent);
+  opacity: 0;
+  transform: translateY(3px);
+  pointer-events: none;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.mozaika-home-widget[data-resizing="true"] .mozaika-widget-resize-badge,
+.mozaika-home-widget.is-resizing-active .mozaika-widget-resize-badge {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.mozaika-widget-resize-handle {
+  position: absolute;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mozaika-home-widget[data-resizing="true"] .mozaika-widget-resize-handle,
+.mozaika-home-widget.is-resizing-active .mozaika-widget-resize-handle {
+  pointer-events: auto;
+}
+
+.mozaika-widget-resize-handle::after {
+  content: "";
+  display: block;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary);
+  border: 2px solid var(--md-sys-color-surface, #ffffff);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--md-sys-color-shadow, #000000) 35%, transparent);
+  transition: transform 130ms var(--mozaika-home-easing), opacity 130ms ease;
+}
+
+.mozaika-widget-resize-handle:hover::after,
+.mozaika-home-widget.is-resizing-active .mozaika-widget-resize-handle::after {
+  transform: scale(1.22);
+}
+
+/* Edge pill handles (Android Pixel / OneUI style centered along edges) */
+.mozaika-widget-resize-handle.handle-n,
+.mozaika-widget-resize-handle.handle-s {
+  left: 24%;
+  right: 24%;
+  height: 18px;
+  cursor: ns-resize;
+}
+
+.mozaika-widget-resize-handle.handle-n {
+  top: -9px;
+}
+
+.mozaika-widget-resize-handle.handle-s {
+  bottom: -9px;
+}
+
+.mozaika-widget-resize-handle.handle-n::after,
+.mozaika-widget-resize-handle.handle-s::after {
+  width: 28px;
+  height: 7px;
+}
+
+.mozaika-widget-resize-handle.handle-e,
+.mozaika-widget-resize-handle.handle-w {
+  top: 24%;
+  bottom: 24%;
+  width: 18px;
+  cursor: ew-resize;
+}
+
+.mozaika-widget-resize-handle.handle-e {
+  right: -9px;
+}
+
+.mozaika-widget-resize-handle.handle-w {
+  left: -9px;
+}
+
+.mozaika-widget-resize-handle.handle-e::after,
+.mozaika-widget-resize-handle.handle-w::after {
+  width: 7px;
+  height: 28px;
+}
+
+/* Corner grip handles (NW, NE, SW, SE) */
+.mozaika-widget-resize-handle.handle-nw,
+.mozaika-widget-resize-handle.handle-ne,
+.mozaika-widget-resize-handle.handle-sw,
+.mozaika-widget-resize-handle.handle-se {
+  width: 18px;
+  height: 18px;
+}
+
+.mozaika-widget-resize-handle.handle-nw {
+  top: -8px;
+  left: -8px;
+  cursor: nwse-resize;
+}
+
+.mozaika-widget-resize-handle.handle-ne {
+  top: -8px;
+  right: -8px;
+  cursor: nesw-resize;
+}
+
+.mozaika-widget-resize-handle.handle-sw {
+  bottom: -8px;
+  left: -8px;
+  cursor: nesw-resize;
+}
+
+.mozaika-widget-resize-handle.handle-se {
+  bottom: -8px;
+  right: -8px;
+  cursor: nwse-resize;
+}
+
+.mozaika-widget-resize-handle.handle-nw::after,
+.mozaika-widget-resize-handle.handle-ne::after,
+.mozaika-widget-resize-handle.handle-sw::after,
+.mozaika-widget-resize-handle.handle-se::after {
+  width: 11px;
+  height: 11px;
+  opacity: 0.55;
+}
+
+.mozaika-home-widget[data-resizing="true"] .mozaika-widget-resize-handle.handle-nw::after,
+.mozaika-home-widget[data-resizing="true"] .mozaika-widget-resize-handle.handle-ne::after,
+.mozaika-home-widget[data-resizing="true"] .mozaika-widget-resize-handle.handle-sw::after,
+.mozaika-home-widget[data-resizing="true"] .mozaika-widget-resize-handle.handle-se::after,
+.mozaika-widget-resize-handle:hover::after {
+  opacity: 1;
+}
+
+.mozaika-widget-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.mozaika-widget-ctrl-btn:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  transform: scale(1.06);
+}
+
+.mozaika-home-widget-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-home-widget-body,
+.mozaika-widget-inner {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+/* Built-In Clock Widget */
+.mozaika-widget-clock {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.mozaika-home-widget.mozaika-widget-clock[data-no-container="true"] {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.mozaika-widget-clock-root {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 18px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mozaika-widget-clock-root[data-size="4x1"],
+.mozaika-widget-clock[data-size="4x1"] .mozaika-widget-clock-root,
+.mozaika-widget-clock-root[data-clock-layout="wide"],
+.mozaika-widget-clock[data-clock-layout="wide"] .mozaika-widget-clock-root {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 24px;
+}
+
+.mozaika-widget-clock-root[data-clock-layout="tiny"],
+.mozaika-widget-clock[data-clock-layout="tiny"] .mozaika-widget-clock-root {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 8px 10px;
+  gap: 4px;
+}
+
+.mozaika-widget-clock-root[data-clock-layout="narrow-tall"],
+.mozaika-widget-clock[data-clock-layout="narrow-tall"] .mozaika-widget-clock-root {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 12px 10px;
+  gap: 8px;
+}
+
+.mozaika-widget-clock-root[data-size="2x2"],
+.mozaika-widget-clock-root[data-size="4x2"],
+.mozaika-widget-clock-root[data-clock-layout="tall"],
+.mozaika-widget-clock-root[data-clock-style="stacked"],
+.mozaika-widget-clock[data-size="2x2"] .mozaika-widget-clock-root,
+.mozaika-widget-clock[data-size="4x2"] .mozaika-widget-clock-root,
+.mozaika-widget-clock[data-clock-layout="tall"] .mozaika-widget-clock-root,
+.mozaika-widget-clock[data-clock-style="stacked"] .mozaika-widget-clock-root {
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 18px 20px;
+}
+
+.mozaika-widget-clock-root[data-show-date="false"],
+.mozaika-widget-clock[data-show-date="false"] .mozaika-widget-clock-root {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.mozaika-widget-clock-root[data-no-container="true"],
+.mozaika-widget-clock[data-no-container="true"] .mozaika-widget-clock-root {
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-align: center;
+  padding: 6px 10px;
+}
+
+.mozaika-widget-clock[data-no-container="true"] .mozaika-clock-meta {
+  justify-content: center;
+}
+
+:root[mozaika-wallpaper="true"] .mozaika-widget-clock[data-no-container="true"] .mozaika-clock-time,
+:root[mozaika-wallpaper="true"] .mozaika-widget-clock[data-no-container="true"] .mozaika-clock-date {
+  text-shadow: 0 2px 14px color-mix(in srgb, var(--md-sys-color-shadow, #000000) 62%, transparent);
+}
+
+.mozaika-clock-main {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mozaika-clock-time {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  font-size: calc(clamp(26px, 3vw, 42px) * var(--mozaika-clock-scale, 1));
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-widget-clock[data-size="4x1"] .mozaika-clock-time,
+.mozaika-widget-clock[data-size="2x2"] .mozaika-clock-time,
+.mozaika-widget-clock[data-size="4x2"] .mozaika-clock-time,
+.mozaika-widget-clock[data-clock-layout="wide"] .mozaika-clock-time,
+.mozaika-widget-clock[data-clock-layout="tall"] .mozaika-clock-time,
+.mozaika-widget-clock[data-no-container="true"]:not([data-clock-layout="tiny"]):not([data-clock-layout="narrow-tall"]) .mozaika-clock-time {
+  font-size: calc(clamp(32px, 3.8vw, 52px) * var(--mozaika-clock-scale, 1));
+}
+
+.mozaika-widget-clock[data-clock-layout="tiny"] .mozaika-clock-main,
+.mozaika-widget-clock[data-clock-layout="narrow-tall"] .mozaika-clock-main {
+  justify-content: center;
+}
+
+.mozaika-widget-clock[data-clock-layout="tiny"] .mozaika-clock-time,
+.mozaika-widget-clock[data-clock-layout="narrow-tall"] .mozaika-clock-time,
+.mozaika-widget-clock[data-clock-layout="tiny"][data-no-container="true"] .mozaika-clock-time,
+.mozaika-widget-clock[data-clock-layout="narrow-tall"][data-no-container="true"] .mozaika-clock-time {
+  font-size: min(22cqi, calc(clamp(16px, 20cqi, 32px) * var(--mozaika-clock-scale, 1)));
+}
+
+.mozaika-clock-colon {
+  color: var(--mozaika-home-accent-text);
+  margin: 0 1px;
+}
+
+.mozaika-clock-seconds,
+.mozaika-clock-ampm {
+  font-size: 0.42em;
+  font-weight: 600;
+  color: var(--mozaika-home-accent-text);
+  margin-left: 4px;
+}
+
+.mozaika-widget-clock[data-clock-layout="tiny"] .mozaika-clock-seconds,
+.mozaika-widget-clock[data-clock-layout="tiny"] .mozaika-clock-ampm {
+  font-size: 0.38em;
+  margin-left: 2px;
+}
+
+.mozaika-clock-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mozaika-clock-date {
+  font-size: calc(12.5px * clamp(0.85, var(--mozaika-clock-scale, 1), 1.35));
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-clock-day-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-widget-clock[data-clock-style="minimal"] .mozaika-clock-day-badge {
+  background: transparent;
+  color: var(--mozaika-home-accent-text);
+  padding: 0;
+}
+
+/* Built-In Weather Widget */
+.mozaika-widget-weather {
+  padding: 0;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mozaika-widget-weather-root {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 18px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mozaika-widget-weather-root[data-size="2x2"],
+.mozaika-widget-weather-root[data-size="4x2"],
+.mozaika-widget-weather-root[data-weather-layout="expanded"] {
+  justify-content: center;
+  gap: 18px;
+  padding: 16px 18px;
+}
+
+.mozaika-widget-weather-root[data-weather-layout="micro"] {
+  justify-content: center;
+  align-items: center;
+  padding: 10px 8px;
+  gap: 4px;
+}
+
+.mozaika-weather-micro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mozaika-weather-micro .mozaika-weather-icon-wrap {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+}
+
+.mozaika-weather-micro .mozaika-weather-temp {
+  font-size: clamp(17px, 16cqi, 24px);
+}
+
+.mozaika-weather-micro .mozaika-weather-city {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-widget-weather-root[data-weather-layout="narrow-tall"] {
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 10px;
+}
+
+.mozaika-widget-weather-root[data-weather-layout="narrow-tall"] .mozaika-weather-top {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+}
+
+.mozaika-widget-weather-root[data-weather-layout="narrow-tall"] .mozaika-weather-city-block {
+  max-width: 100%;
+  align-items: center;
+  text-align: center;
+}
+
+.mozaika-widget-weather-root[data-weather-layout="narrow-tall"] .mozaika-weather-forecast {
+  grid-auto-flow: row;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.mozaika-widget-weather-root[data-weather-layout="narrow-tall"] .mozaika-weather-forecast-item {
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mozaika-widget-weather-root[data-size="4x1"],
+.mozaika-widget-weather-root[data-weather-layout="wide"] {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+}
+
+.mozaika-widget-weather-root[data-size="4x1"] .mozaika-weather-top,
+.mozaika-widget-weather-root[data-weather-layout="wide"] .mozaika-weather-top {
+  flex: 1 1 42%;
+  min-width: 0;
+}
+
+.mozaika-widget-weather-root[data-size="4x1"] .mozaika-weather-forecast,
+.mozaika-widget-weather-root[data-weather-layout="wide"] .mozaika-weather-forecast {
+  flex: 1.25 1 58%;
+  min-width: 0;
+  padding-top: 0;
+  padding-left: 14px;
+  border-top: none;
+  border-left: 1px solid var(--mozaika-home-border);
+}
+
+.mozaika-weather-empty,
+.mozaika-weather-error,
+.mozaika-weather-loading {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-weather-empty-icon {
+  color: var(--md-sys-color-primary);
+  display: inline-flex;
+}
+
+.mozaika-weather-empty-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.mozaika-weather-empty-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-weather-empty-text strong {
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+}
+
+.mozaika-weather-empty-text,
+.mozaika-weather-error-text {
+  font-size: 12.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-weather-setup-btn,
+.mozaika-weather-retry-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  border: none;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+.mozaika-weather-setup-btn:hover,
+.mozaika-weather-retry-btn:hover {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  transform: translateY(-1px);
+}
+
+.mozaika-weather-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mozaika-weather-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  flex-shrink: 0;
+}
+
+.mozaika-weather-svg {
+  width: 24px;
+  height: 24px;
+}
+
+.mozaika-weather-primary {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mozaika-weather-temp {
+  font-size: clamp(22px, 2.3vw, 32px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-weather-condition {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-weather-city-block {
+  min-width: 0;
+  max-width: 48%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+}
+
+.mozaika-weather-city {
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-weather-hilo {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-weather-submeta {
+  max-width: 100%;
+  font-size: 10.5px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.88;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-weather-forecast {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--mozaika-home-border);
+}
+
+.mozaika-weather-forecast-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mozaika-weather-fc-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.mozaika-weather-fc-icon {
+  display: inline-flex;
+  color: var(--md-sys-color-primary);
+}
+
+.mozaika-weather-fc-svg {
+  width: 18px;
+  height: 18px;
+}
+
+.mozaika-weather-fc-temps {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mozaika-weather-fc-temp {
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-weather-fc-low {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-widget-weather-root[data-size="2x2"] .mozaika-weather-fc-low,
+.mozaika-widget-weather-root[data-size="4x1"] .mozaika-weather-fc-low,
+.mozaika-widget-weather-root[data-colspan="1"] .mozaika-weather-fc-low,
+.mozaika-widget-weather-root[data-colspan="2"] .mozaika-weather-fc-low,
+.mozaika-widget-weather-root[data-weather-layout="wide"] .mozaika-weather-fc-low {
+  display: none;
+}
+
+/* Sandboxed Community Widget */
+.mozaika-widget-community {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+iframe.mozaika-widget-sandbox-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+  background: transparent;
+  border-radius: inherit;
+}
+
+.mozaika-widget-sandbox-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-widget-sandbox-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+/* ============================================================================
+   6. Bottom Page Dots Pill
+   ============================================================================ */
+
+#mozaika-home-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 16px clamp(10px, 1.8vh, 20px);
+}
+
+:root[data-search-position="bottom"] #mozaika-home-footer {
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 16px clamp(12px, 2vh, 22px);
+  position: relative;
+  z-index: 40;
+}
+
+#mozaika-home-page-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  background-color: var(--mozaika-home-pill-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-shadow);
+}
+
+.mozaika-home-page-dot {
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  border-radius: 9999px;
+  border: none;
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 34%, transparent);
+  cursor: pointer;
+  transition: width 220ms var(--mozaika-home-easing), background-color 160ms ease, transform 140ms ease;
+}
+
+.mozaika-home-page-dot:hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 60%, transparent);
+}
+
+.mozaika-home-page-dot.active {
+  width: 24px;
+  background: var(--md-sys-color-primary);
+}
+
+.mozaika-home-page-dot.is-drop-target {
+  transform: scale(1.35);
+  background: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary) 32%, transparent);
+}
+
+/* ============================================================================
+   7. Expanded Android 17 Folder Modal
+   ============================================================================ */
+
+.mozaika-home-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--mozaika-home-scrim-color);
+  transition: opacity 180ms ease;
+}
+
+#mozaika-folder-backdrop {
+  display: block;
+  padding: 0;
+  background: color-mix(in srgb, var(--mozaika-home-scrim-color) 72%, transparent);
+  animation: mozaikaFolderBackdropIn 180ms ease both;
+}
+
+#mozaika-folder-backdrop.is-closing {
+  animation: mozaikaFolderBackdropOut 155ms ease both;
+}
+
+#mozaika-folder-backdrop.is-dragging-out {
+  background: color-mix(in srgb, var(--md-sys-color-scrim) 18%, transparent);
+}
+
+#mozaika-folder-modal {
+  position: fixed;
+  left: var(--folder-left, 50%);
+  top: var(--folder-top, 50%);
+  width: min(368px, 92vw);
+  max-height: min(460px, 78vh);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 28px;
+  background-color: var(--mozaika-home-modal-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-modal-shadow);
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  transform-origin: var(--folder-origin-x, 50%) var(--folder-origin-y, 50%);
+  animation: mozaikaFolderPopOpen 260ms var(--mozaika-home-spring) both;
+  will-change: transform, opacity;
+}
+
+#mozaika-folder-modal.is-closing {
+  animation: mozaikaFolderPopClose 155ms var(--mozaika-home-easing) both;
+}
+
+@keyframes mozaikaFolderBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mozaikaFolderBackdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes mozaikaFolderPopOpen {
+  0% {
+    opacity: 0.15;
+    border-radius: 38px;
+    transform: scale(var(--folder-from-scale, 0.24));
+  }
+  70% {
+    opacity: 1;
+    border-radius: 27px;
+    transform: scale(1.025);
+  }
+  100% {
+    opacity: 1;
+    border-radius: 28px;
+    transform: scale(1);
+  }
+}
+
+@keyframes mozaikaFolderPopClose {
+  0% {
+    opacity: 1;
+    border-radius: 28px;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    border-radius: 38px;
+    transform: scale(var(--folder-from-scale, 0.24));
+  }
+}
+
+@keyframes mozaikaFolderTilePop {
+  from {
+    opacity: 0;
+    transform: scale(0.76) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes mozaikaFolderScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.9) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+#mozaika-folder-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+#mozaika-folder-title-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--md-sys-color-on-surface);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  padding: 6px 10px;
+  outline: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+#mozaika-folder-title-input:hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent);
+}
+
+#mozaika-folder-title-input:focus {
+  background: var(--md-sys-color-surface-container-highest);
+  border-color: var(--md-sys-color-primary);
+}
+
+#mozaika-folder-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mozaika-home-modal-btn {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.mozaika-home-modal-btn:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+#mozaika-folder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px;
+}
+
+.mozaika-folder-app-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 6px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 52%, transparent);
+  border: 1px solid transparent;
+  cursor: pointer;
+  min-width: 0;
+  animation: mozaikaFolderTilePop 210ms var(--mozaika-home-spring) calc(35ms + var(--app-idx, 0) * 16ms) both;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms var(--mozaika-home-easing);
+}
+
+.mozaika-folder-app-tile:hover,
+.mozaika-folder-app-tile.is-drop-target {
+  background: var(--md-sys-color-secondary-container);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 38%, transparent);
+  transform: translateY(-2px);
+}
+
+.mozaika-folder-app-icon-wrap {
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--md-sys-color-surface-container-highest);
+  border: 1px solid var(--mozaika-home-border);
+  flex-shrink: 0;
+}
+
+.mozaika-folder-empty-hint {
+  grid-column: 1 / -1;
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-folder-app-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: contain;
+}
+
+.mozaika-folder-app-label {
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-folder-app-tile:hover .mozaika-folder-app-label {
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-folder-app-eject {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.mozaika-folder-app-tile:hover .mozaika-folder-app-eject,
+.mozaika-folder-app-tile:focus-within .mozaika-folder-app-eject {
+  opacity: 1;
+}
+
+.mozaika-folder-app-eject:hover {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+/* ============================================================================
+   8. Customize Drawer & Widget Settings Modal (Material You)
+   ============================================================================ */
+
+#mozaika-customize-backdrop {
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 14px;
+}
+
+#mozaika-customize-drawer {
+  width: min(410px, 94vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border-radius: 28px;
+  background-color: var(--mozaika-home-modal-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-modal-shadow);
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  animation: mozaikaDrawerSlideIn 220ms var(--mozaika-home-easing) both;
+}
+
+@keyframes mozaikaDrawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+#mozaika-drawer-header,
+.mozaika-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+#mozaika-drawer-title,
+.mozaika-modal-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-modal-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mozaika-modal-subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+#mozaika-drawer-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-surface-container-highest);
+  border: 1px solid var(--mozaika-home-border);
+  flex-shrink: 0;
+}
+
+.mozaika-drawer-tab-btn {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.mozaika-drawer-tab-btn:hover:not(.active) {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-drawer-tab-btn.active {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+#mozaika-drawer-body,
+.mozaika-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+
+#mozaika-drawer-panel-library,
+#mozaika-drawer-panel-appearance {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mozaika-drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mozaika-drawer-section-title {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* Android Settings Grouped Card Containers */
+.mozaika-drawer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 20px;
+  overflow: hidden;
+}
+
+.mozaika-drawer-group-item {
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 54%, transparent);
+  border: none;
+  border-radius: 4px;
+  min-width: 0;
+}
+
+.mozaika-drawer-group-item[hidden] {
+  display: none;
+}
+
+.mozaika-drawer-group-item:first-child {
+  border-top-left-radius: 20px;
+  border-top-right-radius: 20px;
+}
+
+.mozaika-drawer-group-item:last-child {
+  border-bottom-left-radius: 20px;
+  border-bottom-right-radius: 20px;
+}
+
+.mozaika-drawer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mozaika-drawer-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mozaika-drawer-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 120px;
+}
+
+.mozaika-drawer-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  line-height: 1.3;
+}
+
+.mozaika-drawer-item-subtitle {
+  font-size: 11.5px;
+  color: var(--md-sys-color-on-surface-variant);
+  line-height: 1.35;
+}
+
+.mozaika-drawer-chip-grid,
+.mozaika-drawer-chip-row,
+.mozaika-size-selector,
+.mozaika-m3-segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mozaika-drawer-segmented-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--mozaika-home-border);
+}
+
+.mozaika-drawer-segmented-full {
+  display: flex;
+  width: 100%;
+}
+
+.mozaika-drawer-segmented-full .mozaika-drawer-seg-option {
+  flex: 1 1 0;
+  text-align: center;
+  justify-content: center;
+}
+
+.mozaika-drawer-chip,
+.mozaika-size-chip,
+.mozaika-m3-seg-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.mozaika-drawer-chip.mozaika-drawer-seg-option {
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  padding: 5px 11px;
+}
+
+.mozaika-drawer-chip:hover:not(.active),
+.mozaika-size-chip:hover:not(.active),
+.mozaika-m3-seg-btn:hover:not(.active) {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 9%, var(--md-sys-color-surface-container-highest));
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-drawer-chip.mozaika-drawer-seg-option:hover:not(.active) {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+}
+
+.mozaika-drawer-chip.active,
+.mozaika-size-chip.active,
+.mozaika-m3-seg-btn.active {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 600;
+  border-color: transparent;
+}
+
+.mozaika-size-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.mozaika-size-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 62%, transparent);
+}
+
+.mozaika-size-step-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-size-step-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mozaika-size-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
+}
+
+.mozaika-size-step-btn:hover {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+  transform: scale(1.06);
+}
+
+.mozaika-size-step-val {
+  min-width: 16px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-size-custom-x {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-drawer-toggle-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 14px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.mozaika-drawer-toggle-btn[aria-pressed="true"] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: transparent;
+}
+
+.mozaika-drawer-slider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-drawer-slider-badge {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-drawer-slider {
+  width: 100%;
+  accent-color: var(--md-sys-color-primary);
+  cursor: pointer;
+}
+
+/* Android Material 3 Switch */
+.mozaika-m3-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.mozaika-m3-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.mozaika-m3-switch-track {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-surface-container-highest);
+  border: 1.5px solid var(--md-sys-color-outline);
+  transition: background-color 160ms ease, border-color 160ms ease;
+  box-sizing: border-box;
+}
+
+.mozaika-m3-switch-thumb {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--md-sys-color-outline);
+  transition: transform 160ms cubic-bezier(0.2, 0, 0, 1), background-color 160ms ease, width 160ms ease, height 160ms ease, top 160ms ease;
+}
+
+.mozaika-m3-switch input:checked + .mozaika-m3-switch-track {
+  background: var(--md-sys-color-primary);
+  border-color: var(--md-sys-color-primary);
+}
+
+.mozaika-m3-switch input:checked + .mozaika-m3-switch-track .mozaika-m3-switch-thumb {
+  width: 18px;
+  height: 18px;
+  top: 2.5px;
+  transform: translateX(17px);
+  background: var(--md-sys-color-on-primary);
+}
+
+/* Android 3-Segment Circular Color Palette Picker */
+.mozaika-theme-wheel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  width: 100%;
+}
+
+.mozaika-theme-wheel-divider {
+  width: 1px;
+  height: 24px;
+  background: var(--mozaika-home-border);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.mozaika-theme-wheel-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+  outline: none;
+  box-shadow: none;
+}
+
+.mozaika-theme-wheel-btn:hover {
+  transform: scale(1.08);
+}
+
+.mozaika-theme-wheel-btn:active {
+  transform: scale(0.95);
+}
+
+.mozaika-theme-wheel-btn:focus-visible {
+  outline: 2px solid var(--md-sys-color-outline);
+  outline-offset: 3px;
+}
+
+.mozaika-theme-wheel-svg {
+  width: 38px;
+  height: 38px;
+  display: block;
+  border-radius: 50%;
+}
+
+.mozaika-theme-custom-circle {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.mozaika-theme-custom-plus {
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+#mozaika-drawer-seed-color {
+  position: fixed;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mozaika-theme-custom-hex-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mozaika-theme-custom-hex-row[hidden] {
+  display: none;
+}
+
+.mozaika-drawer-hex-input {
+  width: 84px;
+  text-align: center;
+  padding: 4px 8px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+}
+
+/* Quiet Palette Style Chips (Zero Neon) */
+.mozaika-drawer-variants-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mozaika-theme-style-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  border: none;
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.mozaika-theme-style-chip:hover:not(.active) {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 9%, var(--md-sys-color-surface-container));
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-theme-style-chip.active {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 600;
+}
+
+/* Solid Color Wallpapers & Custom Upload Strip */
+.mozaika-drawer-solid-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 0;
+  width: 100%;
+}
+
+.mozaika-theme-solid-btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.34);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+  outline: none;
+  box-shadow: none;
+}
+
+.mozaika-theme-solid-btn:hover {
+  transform: scale(1.09);
+}
+
+.mozaika-theme-solid-btn:active {
+  transform: scale(0.95);
+}
+
+.mozaika-theme-solid-btn:focus-visible {
+  outline: 2px solid var(--md-sys-color-outline);
+  outline-offset: 2px;
+}
+
+.mozaika-theme-action-pill {
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 9999px;
+  border: none;
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 140ms ease;
+}
+
+.mozaika-theme-action-pill:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-theme-custom-wp-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container);
+}
+
+.mozaika-theme-custom-wp-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mozaika-theme-custom-wp-select .mozaika-drawer-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-theme-custom-wp-thumb {
+  width: 50px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--mozaika-home-border);
+  flex-shrink: 0;
+}
+
+.mozaika-theme-custom-wp-thumb[hidden] {
+  display: none;
+}
+
+/* Widget & App Library Cards */
+.mozaika-library-widget-list,
+.mozaika-library-app-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mozaika-library-widget-card,
+.mozaika-library-app-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 54%, transparent);
+  border: 1px solid var(--mozaika-home-border);
+  min-width: 0;
+}
+
+.mozaika-library-widget-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
+  min-width: 0;
+}
+
+.mozaika-widget-preview-stage {
+  position: relative;
+  width: 100%;
+  height: 108px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #777) 24%, transparent);
+  container-type: size;
+  min-width: 0;
+}
+
+.mozaika-widget-preview-stage[data-tall="true"] {
+  height: 152px;
+}
+
+.mozaika-widget-preview-card {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: inherit !important;
+  pointer-events: none !important;
+  user-select: none !important;
+}
+
+.mozaika-widget-preview-card .mozaika-widget-clock-root {
+  --mozaika-clock-scale: 0.9 !important;
+  padding: 10px 14px !important;
+}
+
+.mozaika-widget-preview-card .mozaika-widget-weather-root[data-weather-layout="wide"] {
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.mozaika-widget-preview-card .mozaika-widget-weather-root[data-weather-layout="wide"] .mozaika-weather-top {
+  flex: 1 1 52%;
+  gap: 8px;
+}
+
+.mozaika-widget-preview-card .mozaika-widget-weather-root[data-weather-layout="wide"] .mozaika-weather-forecast {
+  flex: 1 1 48%;
+  padding-left: 10px;
+}
+
+.mozaika-library-app-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.mozaika-library-widget-meta,
+.mozaika-library-app-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mozaika-library-widget-title,
+.mozaika-library-app-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-library-widget-desc,
+.mozaika-library-app-url {
+  font-size: 11.5px;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-library-app-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.mozaika-library-app-state {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  flex-shrink: 0;
+}
+
+.mozaika-library-widget-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mozaika-drawer-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mozaika-drawer-section-head .mozaika-drawer-section-title {
+  margin: 0;
+}
+
+.mozaika-add-widget-menu-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 13px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease, transform 120ms ease;
+}
+
+.mozaika-add-widget-menu-btn:hover,
+.mozaika-add-widget-menu-btn.active {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
+
+.mozaika-available-widgets-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 18px;
+  border: 1px solid var(--mozaika-home-border);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 72%, transparent);
+}
+
+.mozaika-available-widget-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mozaika-available-widget-item {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container) 56%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.mozaika-available-widget-item:hover {
+  background: color-mix(in srgb, var(--md-sys-color-secondary-container) 55%, transparent);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent);
+}
+
+.mozaika-available-widget-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px 2px;
+  min-width: 0;
+}
+
+.mozaika-available-widget-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mozaika-available-widget-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-available-widget-desc {
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-available-widget-add-cue {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  flex-shrink: 0;
+}
+
+.mozaika-available-widget-uninstall {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 14px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mozaika-available-widget-uninstall:hover {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+.mozaika-drawer-primary-btn {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 9999px;
+  border: none;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  cursor: pointer;
+  transition: background-color 130ms ease, transform 120ms ease;
+}
+
+.mozaika-drawer-primary-btn:hover {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 88%, var(--md-sys-color-on-primary));
+  transform: translateY(-1px);
+}
+
+.mozaika-import-dropzone-text,
+.mozaika-drawer-empty-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-library-settings-btn,
+.mozaika-library-add-btn,
+.mozaika-library-uninstall-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.mozaika-library-settings-btn:hover,
+.mozaika-library-add-btn:hover {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
+
+.mozaika-library-uninstall-btn {
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-library-uninstall-btn:hover {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+.mozaika-import-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 20px;
+  border: 1.5px dashed var(--md-sys-color-outline);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 38%, transparent);
+  text-align: center;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.mozaika-import-dropzone.is-drop-target {
+  border-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
+  color: var(--md-sys-color-on-surface);
+}
+
+#mozaika-add-shortcut-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mozaika-drawer-input,
+.mozaika-m3-input,
+.mozaika-m3-select {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.mozaika-drawer-input:focus,
+.mozaika-m3-input:focus,
+.mozaika-m3-select:focus {
+  border-color: var(--md-sys-color-primary);
+}
+
+.mozaika-drawer-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+}
+
+/* Widget Settings Modal */
+#mozaika-widget-settings-backdrop {
+  z-index: 86;
+}
+
+#mozaika-widget-settings-modal {
+  width: min(460px, 92vw);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border-radius: 28px;
+  background-color: var(--mozaika-home-modal-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-modal-shadow);
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  animation: mozaikaFolderScaleIn 220ms var(--mozaika-home-spring) both;
+}
+
+.mozaika-modal-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.mozaika-modal-close-btn:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mozaika-settings-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 54%, transparent);
+  border: 1px solid var(--mozaika-home-border);
+}
+
+.mozaika-settings-label-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mozaika-settings-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-settings-desc,
+.mozaika-weather-city-status {
+  font-size: 11.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* Harmonize button-based M3 switch used in Widget Settings Modal */
+#mozaika-widget-settings-modal .mozaika-m3-switch[aria-checked] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 46px;
+  height: 26px;
+  padding: 0;
+  border-radius: 9999px;
+  background-color: var(--md-sys-color-surface-container-highest);
+  border: 1.5px solid var(--md-sys-color-outline);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 180ms var(--mozaika-home-easing), border-color 180ms var(--mozaika-home-easing);
+}
+
+#mozaika-widget-settings-modal .mozaika-m3-switch[aria-checked="true"] {
+  background-color: var(--md-sys-color-primary);
+  border-color: var(--md-sys-color-primary);
+}
+
+#mozaika-widget-settings-modal .mozaika-m3-switch[aria-checked] .mozaika-m3-switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background-color: var(--md-sys-color-outline);
+  transition: transform 180ms var(--mozaika-home-easing), background-color 180ms var(--mozaika-home-easing);
+}
+
+#mozaika-widget-settings-modal .mozaika-m3-switch[aria-checked="true"] .mozaika-m3-switch-thumb {
+  transform: translateX(20px);
+  background-color: var(--md-sys-color-on-primary);
+}
+
+.mozaika-m3-color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mozaika-m3-color {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--mozaika-home-border);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.mozaika-color-value {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-weather-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mozaika-weather-search-row {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mozaika-weather-search-btn,
+.mozaika-weather-autodetect-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mozaika-weather-search-btn:hover,
+.mozaika-weather-autodetect-btn:hover {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
+
+.mozaika-weather-current-loc {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mozaika-home-accent-text);
+}
+
+.mozaika-weather-city-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.mozaika-weather-city-item {
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+}
+
+.mozaika-weather-city-item:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-widget-permissions-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 56%, transparent);
+  border: 1px solid var(--mozaika-home-border);
+}
+
+.mozaika-widget-perm-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--mozaika-home-border);
+}
+
+.mozaika-settings-remove-btn,
+.mozaika-settings-done-btn {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 18px;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.mozaika-settings-remove-btn {
+  border: 1px solid var(--mozaika-home-border);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.mozaika-settings-remove-btn:hover {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+.mozaika-settings-done-btn {
+  border: none;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+.mozaika-settings-done-btn:hover {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 88%, var(--md-sys-color-on-primary));
+}
+
+/* Context Menu & Toast */
+#mozaika-home-context-menu {
+  position: fixed;
+  z-index: 95;
+  min-width: 184px;
+  padding: 6px;
+  border-radius: 18px;
+  background-color: var(--mozaika-home-modal-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-modal-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mozaika-context-menu-item {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mozaika-context-menu-item:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-context-menu-item.danger:hover {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+.mozaika-context-menu-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--mozaika-home-border);
+}
+
+#mozaika-home-toast {
+  position: fixed;
+  bottom: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 98;
+  padding: 10px 18px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 600;
+  background-color: var(--mozaika-home-modal-bg);
+  backdrop-filter: var(--mozaika-home-backdrop-filter);
+  -webkit-backdrop-filter: var(--mozaika-home-backdrop-filter);
+  border: 1px solid var(--mozaika-home-border);
+  box-shadow: var(--mozaika-home-modal-shadow);
+  color: var(--md-sys-color-on-surface);
+}
+
+:root[data-search-position="bottom"] #mozaika-home-toast {
+  top: 24px;
+  bottom: auto;
+}
+
+/* ============================================================================
+   9. Responsive Adjustments & Reduced Motion
+   ============================================================================ */
+
+@container homewidget (max-width: 240px) {
+  .mozaika-widget-clock-root {
+    padding: 10px 12px;
+    gap: 4px;
+  }
+
+  .mozaika-clock-time {
+    font-size: calc(clamp(20px, 15cqi, 32px) * var(--mozaika-clock-scale, 1));
+  }
+
+  .mozaika-clock-date {
+    font-size: 11px;
+  }
+
+  .mozaika-widget-weather-root {
+    padding: 10px 12px;
+    gap: 4px;
+  }
+
+  .mozaika-weather-icon-wrap {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+
+  .mozaika-weather-temp {
+    font-size: clamp(18px, 13cqi, 24px);
+  }
+}
+
+@container homewidget (max-width: 170px) {
+  .mozaika-home-widget-controls {
+    top: 6px;
+    right: 6px;
+    gap: 3px;
+  }
+
+  .mozaika-widget-ctrl-btn,
+  .mozaika-home-widget-controls .mozaika-home-item-remove {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+@media (max-width: 1080px) {
+  :root:not([data-search-position="bottom"]) #mozaika-home-topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+  }
+
+  :root:not([data-search-position="bottom"]) #mozaika-search-mount {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  :root:not([data-search-position="bottom"]) #mozaika-home-topbar-actions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  :root:not([data-search-position="bottom"]) #mozaika-home-edit-banner {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+  }
+}
+
+/* ============================================================================
+ * Built-in Media Player Widget ("builtin:media")
+ * ============================================================================ */
+
+.mozaika-widget-media {
+  padding: 0;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mozaika-widget-media-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 16px;
+  border-radius: inherit;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  color: var(--md-sys-color-on-surface, #f4f4f8);
+}
+
+.mozaika-widget-media-root[data-media-state="idle"][data-idle-behavior="compact-dim"] {
+  opacity: 0.72;
+}
+
+.mozaika-media-backdrop {
+  position: absolute;
+  inset: -14px;
+  background-image: var(--mozaika-media-art-url, none);
+  background-size: cover;
+  background-position: center;
+  filter: blur(22px) saturate(1.25);
+  transform: scale(1.12);
+  opacity: 0;
+  transition: opacity 260ms ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.mozaika-media-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--md-sys-color-surface-container, #1b1c23) 76%, transparent),
+    color-mix(in srgb, var(--md-sys-color-surface-container-low, #121319) 90%, transparent)
+  );
+}
+
+.mozaika-widget-media-root[data-has-art="true"][data-artwork-backdrop="true"] .mozaika-media-backdrop {
+  opacity: 0.94;
+}
+
+.mozaika-media-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mozaika-media-top-row {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mozaika-media-source-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 180px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #777) 35%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-high, #272830) 68%, transparent);
+  color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.78));
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 120ms ease;
+}
+
+.mozaika-media-source-btn:not(:disabled):hover {
+  background: color-mix(in srgb, var(--md-sys-color-secondary-container, #3c3e4d) 82%, transparent);
+}
+
+.mozaika-media-source-btn:disabled {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.mozaika-media-source-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--md-sys-color-outline, #888);
+}
+
+.mozaika-widget-media-root[data-media-state="playing"] .mozaika-media-source-dot {
+  background: var(--md-sys-color-primary, #a8c7fa);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 24%, transparent);
+}
+
+.mozaika-media-source-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.mozaika-media-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.mozaika-media-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-high, #272830) 58%, transparent);
+  color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.8));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.mozaika-media-icon-btn:not(:disabled):hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 14%, transparent);
+  color: var(--md-sys-color-on-surface, #fff);
+}
+
+.mozaika-media-icon-btn.active {
+  background: var(--md-sys-color-tertiary-container, var(--md-sys-color-secondary-container, #444559));
+  color: var(--md-sys-color-on-tertiary-container, var(--md-sys-color-on-secondary-container, #f4f4f8));
+}
+
+.mozaika-media-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mozaika-media-icon-btn .mozaika-media-svg {
+  width: 15px;
+  height: 15px;
+}
+
+.mozaika-media-main {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mozaika-media-hero {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.mozaika-media-art-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #666) 28%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container, #2e3446) 55%, transparent);
+  color: var(--md-sys-color-on-primary-container, #dbe2ff);
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.mozaika-media-art-btn:not(:disabled):hover {
+  transform: scale(1.03);
+}
+
+.mozaika-media-art-btn:disabled {
+  cursor: default;
+}
+
+.mozaika-media-art-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mozaika-media-art-img[hidden] {
+  display: none;
+}
+
+.mozaika-media-art-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.mozaika-media-art-placeholder[hidden] {
+  display: none;
+}
+
+.mozaika-media-art-note {
+  width: 22px;
+  height: 22px;
+}
+
+.mozaika-media-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.mozaika-media-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.24;
+  color: var(--md-sys-color-on-surface, #f6f6fb);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-media-subtitle {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.72));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mozaika-media-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+}
+
+.mozaika-media-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--md-sys-color-on-surface, #f4f4f8);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-radius 220ms cubic-bezier(0.2, 0, 0, 1),
+    transform 120ms ease,
+    opacity 150ms ease;
+}
+
+.mozaika-media-btn:not(:disabled):hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 12%, transparent);
+}
+
+.mozaika-media-btn:not(:disabled):active {
+  transform: scale(0.92);
+}
+
+.mozaika-media-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.mozaika-media-svg {
+  width: 19px;
+  height: 19px;
+  pointer-events: none;
+}
+
+.mozaika-media-btn-play {
+  width: 38px;
+  height: 38px;
+  border-radius: 19px;
+  background: var(--md-sys-color-primary-container, #37436b);
+  color: var(--md-sys-color-on-primary-container, #dce5ff);
+}
+
+.mozaika-widget-media-root[data-media-state="playing"] .mozaika-media-btn-play {
+  border-radius: 13px;
+  background: var(--md-sys-color-primary, #a8c7fa);
+  color: var(--md-sys-color-on-primary, #0b2447);
+}
+
+.mozaika-media-btn-play:not(:disabled):hover {
+  filter: brightness(1.06);
+  background: var(--md-sys-color-primary-container, #37436b);
+}
+
+.mozaika-widget-media-root[data-media-state="playing"] .mozaika-media-btn-play:not(:disabled):hover {
+  background: var(--md-sys-color-primary, #a8c7fa);
+}
+
+.mozaika-media-svg-play {
+  width: 21px;
+  height: 21px;
+}
+
+.mozaika-media-btn-seek {
+  display: none;
+}
+
+.mozaika-media-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  flex: none;
+}
+
+.mozaika-media-progress[hidden] {
+  display: none;
+}
+
+.mozaika-media-scrubber {
+  -moz-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  margin: 0;
+  cursor: pointer;
+  outline: none;
+  background: linear-gradient(
+    to right,
+    var(--md-sys-color-primary, #a8c7fa) 0%,
+    var(--md-sys-color-primary, #a8c7fa) var(--mozaika-media-progress, 0%),
+    color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 18%, transparent) var(--mozaika-media-progress, 0%),
+    color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 18%, transparent) 100%
+  );
+}
+
+.mozaika-media-scrubber:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.mozaika-media-scrubber::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--md-sys-color-surface, #16171d);
+  background: var(--md-sys-color-primary, #a8c7fa);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 120ms ease;
+}
+
+.mozaika-media-scrubber:not(:disabled):hover::-moz-range-thumb {
+  transform: scale(1.18);
+}
+
+.mozaika-media-times {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.7));
+}
+
+/* --- Span Layout Variants --- */
+
+/* Compact 2x1 / 3x1 */
+.mozaika-widget-media-root[data-media-layout="compact"] {
+  padding: 10px 12px;
+}
+
+.mozaika-widget-media-root[data-media-layout="compact"] .mozaika-media-art-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.mozaika-widget-media-root[data-media-layout="compact"] .mozaika-media-controls {
+  gap: 2px;
+}
+
+.mozaika-widget-media-root[data-media-layout="compact"] .mozaika-media-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.mozaika-widget-media-root[data-media-layout="compact"] .mozaika-media-btn-play {
+  width: 34px;
+  height: 34px;
+}
+
+/* Micro 1x1 */
+.mozaika-widget-media-root[data-media-layout="micro"] {
+  padding: 8px;
+}
+
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-content {
+  justify-content: center;
+  gap: 4px;
+}
+
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-main {
+  flex-direction: column-reverse;
+  justify-content: center;
+  gap: 6px;
+}
+
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-art-btn,
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-subtitle,
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-btn-prev,
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-btn-next,
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-progress {
+  display: none;
+}
+
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-hero {
+  flex: 0 0 auto;
+  width: 100%;
+  justify-content: center;
+}
+
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-title {
+  font-size: 11px;
+  text-align: center;
+}
+
+.mozaika-widget-media-root[data-media-layout="micro"] .mozaika-media-btn-play {
+  width: 40px;
+  height: 40px;
+}
+
+/* Narrow-Tall 1x2+ */
+.mozaika-widget-media-root[data-media-layout="narrow-tall"] {
+  padding: 12px 10px;
+}
+
+.mozaika-widget-media-root[data-media-layout="narrow-tall"] .mozaika-media-main {
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+}
+
+.mozaika-widget-media-root[data-media-layout="narrow-tall"] .mozaika-media-hero {
+  flex-direction: column;
+  flex: 0 0 auto;
+  width: 100%;
+  text-align: center;
+  gap: 6px;
+}
+
+.mozaika-widget-media-root[data-media-layout="narrow-tall"] .mozaika-media-info {
+  width: 100%;
+}
+
+.mozaika-widget-media-root[data-media-layout="narrow-tall"] .mozaika-media-controls {
+  gap: 2px;
+}
+
+.mozaika-widget-media-root[data-media-layout="narrow-tall"] .mozaika-media-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.mozaika-widget-media-root[data-media-layout="narrow-tall"] .mozaika-media-btn-play {
+  width: 36px;
+  height: 36px;
+}
+
+/* Wide 4x1+ */
+.mozaika-widget-media-root[data-media-layout="wide"] {
+  padding: 10px 16px;
+}
+
+.mozaika-widget-media-root[data-media-layout="wide"] .mozaika-media-art-btn {
+  width: 46px;
+  height: 46px;
+}
+
+.mozaika-widget-media-root[data-media-layout="wide"] .mozaika-media-title {
+  font-size: 14.5px;
+}
+
+.mozaika-widget-media-root[data-media-layout="wide"] .mozaika-media-btn-play {
+  width: 40px;
+  height: 40px;
+}
+
+/* Expanded 2x2 / 3x2 / 4x2+ */
+.mozaika-widget-media-root[data-media-layout="expanded"] {
+  padding: 14px 18px;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-top-row {
+  display: flex;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-main {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-hero {
+  gap: 14px;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-art-btn {
+  width: 58px;
+  height: 58px;
+  border-radius: 14px;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-title {
+  font-size: 15.5px;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-subtitle {
+  font-size: 12.5px;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-controls {
+  justify-content: space-around;
+  width: 100%;
+  gap: 8px;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-btn-seek {
+  display: inline-flex;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-btn-play {
+  width: 46px;
+  height: 46px;
+  border-radius: 23px;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"][data-media-state="playing"] .mozaika-media-btn-play {
+  border-radius: 16px;
+}
+
+.mozaika-widget-media-root[data-media-layout="expanded"] .mozaika-media-times {
+  display: flex;
+}
+
+/* Suppress seek buttons if expanded card is narrower than 3 cols */
+.mozaika-widget-media-root[data-media-layout="expanded"][data-colspan="2"] .mozaika-media-btn-seek {
+  display: none;
+}
+
+@media (max-width: 980px) {
+  #mozaika-home-topbar {
+    gap: 10px;
+  }
+}
+
+@media (max-width: 580px) {
+  #mozaika-home-topbar {
+    padding: 10px 12px 4px;
+    gap: 8px;
+  }
+
+  .mozaika-home-action-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .mozaika-home-search-pill {
+    min-height: 44px;
+    padding: 4px 6px 4px 8px;
+  }
+
+  :root[data-search-position="bottom"] #mozaika-search-bottom-slot,
+  :root[data-search-position="bottom"] #mozaika-search-bottom-slot #mozaika-search-mount {
+    height: 62px;
+  }
+
+  #mozaika-home-main {
+    padding: 4px 10px;
+  }
+
+  .mozaika-home-page-nav {
+    width: 30px;
+    height: 30px;
+  }
+
+  #mozaika-home-footer {
+    padding: 4px 10px 8px;
+  }
+}
+
+@media (max-height: 760px) {
+  #mozaika-home-topbar {
+    padding-top: 12px;
+    padding-bottom: 4px;
+  }
+
+  .mozaika-home-page {
+    gap: 8px 12px;
+  }
+
+  :root[data-grid-preset="7x5"] {
+    --home-tile-icon-size: 46px;
+    --home-tile-icon-radius: 15px;
+    --home-tile-font-size: 11px;
+  }
+}
+
+@media (max-height: 600px) {
+  #mozaika-home-footer {
+    padding-top: 2px;
+    padding-bottom: 8px;
+  }
+
+  .mozaika-widget-weather-root {
+    padding: 8px 12px;
+    gap: 4px;
+  }
+
+  .mozaika-weather-icon-wrap {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mozaika-home-pages-track,
+  .mozaika-home-item,
+  .mozaika-home-tile-icon-wrap,
+  .mozaika-folder-preview-grid,
+  #mozaika-folder-backdrop,
+  #mozaika-folder-modal,
+  .mozaika-folder-app-tile,
+  #mozaika-customize-drawer,
+  #mozaika-widget-settings-modal,
+  #mozaika-home-launch-window,
+  #mozaika-home-launch-window .mozaika-launch-window-content,
+  #mozaika-home-shell,
+  .mozaika-home-tile-icon-wrap,
+  .mozaika-folder-app-icon,
+  .mozaika-media-backdrop,
+  .mozaika-media-btn,
+  .mozaika-media-art-btn {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+ * Built-in Quick Note Widget ("builtin:note")
+ * ============================================================================ */
+
+.mozaika-widget-note {
+  padding: 0;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mozaika-widget-note-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 14px;
+  border-radius: inherit;
+  color: var(--md-sys-color-on-surface, #f4f4f8);
+}
+
+.mozaika-widget-note-root[data-note-tone="primary"] {
+  background: color-mix(in srgb, var(--md-sys-color-primary-container, #383e69) 52%, transparent);
+}
+
+.mozaika-widget-note-root[data-note-tone="secondary"] {
+  background: color-mix(in srgb, var(--md-sys-color-secondary-container, #424459) 52%, transparent);
+}
+
+.mozaika-widget-note-root[data-note-tone="tertiary"] {
+  background: color-mix(in srgb, var(--md-sys-color-tertiary-container, #5a3c4a) 52%, transparent);
+}
+
+.mozaika-note-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #777) 30%, transparent);
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.mozaika-note-accent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary, #a8c7fa);
+  flex-shrink: 0;
+}
+
+.mozaika-widget-note-root[data-note-tone="tertiary"] .mozaika-note-accent-dot {
+  background: var(--md-sys-color-tertiary, #f2b8b5);
+}
+
+.mozaika-note-title-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--md-sys-color-on-surface, #f4f4f8);
+}
+
+.mozaika-note-title-input::placeholder {
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant, #c4c7c5) 75%, transparent);
+}
+
+.mozaika-note-textarea {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface, #f4f4f8);
+  user-select: text;
+  scrollbar-width: thin;
+}
+
+.mozaika-note-textarea::placeholder {
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant, #c4c7c5) 72%, transparent);
+}
+
+.mozaika-widget-note-root[data-note-font-size="small"] .mozaika-note-textarea {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.mozaika-widget-note-root[data-note-font-size="large"] .mozaika-note-textarea {
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.mozaika-widget-note-root[data-rowspan="1"] {
+  padding: 9px 12px;
+  gap: 5px;
+}
+
+.mozaika-widget-note-root[data-rowspan="1"] .mozaika-note-header {
+  padding-bottom: 4px;
+}
+
+/* ============================================================================
+ * Built-in Tasks / Checklist Widget ("builtin:tasks")
+ * ============================================================================ */
+
+.mozaika-widget-tasks {
+  padding: 0;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mozaika-widget-tasks-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 14px;
+  border-radius: inherit;
+  color: var(--md-sys-color-on-surface, #f4f4f8);
+}
+
+.mozaika-widget-tasks-root[data-tasks-tone="primary"] {
+  background: color-mix(in srgb, var(--md-sys-color-primary-container, #383e69) 52%, transparent);
+}
+
+.mozaika-widget-tasks-root[data-tasks-tone="secondary"] {
+  background: color-mix(in srgb, var(--md-sys-color-secondary-container, #424459) 52%, transparent);
+}
+
+.mozaika-widget-tasks-root[data-tasks-tone="tertiary"] {
+  background: color-mix(in srgb, var(--md-sys-color-tertiary-container, #5a3c4a) 52%, transparent);
+}
+
+.mozaika-tasks-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #777) 30%, transparent);
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.mozaika-tasks-accent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary, #a8c7fa);
+  flex-shrink: 0;
+}
+
+.mozaika-widget-tasks-root[data-tasks-tone="tertiary"] .mozaika-tasks-accent-dot {
+  background: var(--md-sys-color-tertiary, #f2b8b5);
+}
+
+.mozaika-tasks-title-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--md-sys-color-on-surface, #f4f4f8);
+}
+
+.mozaika-tasks-title-input::placeholder {
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant, #c4c7c5) 75%, transparent);
+}
+
+.mozaika-tasks-count {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 18%, transparent);
+  color: var(--md-sys-color-primary, #a8c7fa);
+  flex-shrink: 0;
+}
+
+.mozaika-tasks-clear-btn {
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: none;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #34343b) 72%, transparent);
+  color: var(--md-sys-color-on-surface-variant, #c8c5d0);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mozaika-tasks-clear-btn:hover {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.mozaika-tasks-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-right: 2px;
+  scrollbar-width: thin;
+}
+
+.mozaika-tasks-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant, #c4c7c5) 75%, transparent);
+  padding: 8px 4px;
+}
+
+.mozaika-task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  min-width: 0;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #34343b) 34%, transparent);
+  transition: background-color 120ms ease;
+}
+
+.mozaika-task-row:hover {
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #34343b) 56%, transparent);
+}
+
+.mozaika-task-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1.8px solid color-mix(in srgb, var(--md-sys-color-outline, #91909a) 85%, transparent);
+  background: transparent;
+  color: var(--md-sys-color-on-primary, #1f1f25);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 130ms ease, border-color 130ms ease, transform 120ms ease;
+}
+
+.mozaika-task-check-svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.mozaika-task-row[data-done="true"] .mozaika-task-check {
+  background: var(--md-sys-color-primary, #a8c7fa);
+  border-color: var(--md-sys-color-primary, #a8c7fa);
+}
+
+.mozaika-task-row[data-done="true"] .mozaika-task-check-svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.mozaika-task-text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 1px 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--md-sys-color-on-surface, #f4f4f8);
+  text-overflow: ellipsis;
+}
+
+.mozaika-task-row[data-done="true"] .mozaika-task-text-input {
+  text-decoration: line-through;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant, #c4c7c5) 70%, transparent);
+}
+
+.mozaika-task-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant, #c8c5d0);
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.mozaika-task-row:hover .mozaika-task-delete-btn,
+.mozaika-task-row:focus-within .mozaika-task-delete-btn {
+  opacity: 1;
+}
+
+.mozaika-task-delete-btn:hover {
+  background: color-mix(in srgb, var(--md-sys-color-error, #f2b8b5) 22%, transparent);
+  color: var(--md-sys-color-error, #f2b8b5);
+}
+
+.mozaika-tasks-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #777) 26%, transparent);
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.mozaika-tasks-add-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 5px 9px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, #777) 32%, transparent);
+  outline: none;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #34343b) 42%, transparent);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface, #f4f4f8);
+}
+
+.mozaika-tasks-add-input::placeholder {
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant, #c4c7c5) 75%, transparent);
+}
+
+.mozaika-tasks-add-input:focus {
+  border-color: var(--md-sys-color-primary, #a8c7fa);
+}
+
+.mozaika-tasks-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary, #a8c7fa);
+  color: var(--md-sys-color-on-primary, #1f1f25);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 120ms ease, filter 120ms ease;
+}
+
+.mozaika-tasks-add-btn:hover {
+  transform: scale(1.06);
+  filter: brightness(1.06);
+}
+
+.mozaika-widget-tasks-root[data-rowspan="1"] {
+  padding: 9px 12px;
+  gap: 5px;
+}
+
+.mozaika-widget-tasks-root[data-rowspan="1"] .mozaika-tasks-header {
+  padding-bottom: 4px;
+}
+
+.mozaika-widget-tasks-root[data-rowspan="1"] .mozaika-tasks-add-row {
+  padding-top: 2px;
+}
+
+.mozaika-widget-preview-card .mozaika-widget-tasks-root {
+  padding: 10px 12px;
+  gap: 6px;
+}
+
+/* ============================================================================
+ * Home Tab Launch Choreography (Exact Screen-Space clip-path Morph + Depth)
+ * ============================================================================ */
+
+.mozaika-home-item.is-launching-source .mozaika-home-tile-icon-wrap,
+.mozaika-folder-app-tile.is-launching-source .mozaika-folder-app-icon {
+  opacity: 0 !important;
+  transform: scale(0.92) !important;
+  transition: opacity 50ms ease, transform 50ms ease !important;
+}
+
+:root[data-launching-tab="app"] #mozaika-home-shell,
+:root[data-launching-tab="search"] #mozaika-home-shell {
+  transform-origin: var(--launch-origin-x, 50%) var(--launch-origin-y, 50%);
+  animation: mozaikaHomeShellRecede 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  pointer-events: none;
+  will-change: transform, opacity, filter;
+}
+
+#mozaika-home-launch-window {
+  position: fixed;
+  inset: 0;
+  z-index: 94;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--md-sys-color-surface-container, #1f1f25);
+  background-image: radial-gradient(
+    circle at 50% 44%,
+    color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 18%, transparent),
+    transparent 68%
+  );
+  box-shadow: var(--mozaika-home-modal-shadow);
+  will-change: clip-path, opacity;
+}
+
+.mozaika-launch-progress-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 16%, transparent);
+  overflow: hidden;
+  z-index: 2;
+}
+
+.mozaika-launch-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--md-sys-color-primary, #818cf8);
+  box-shadow: 0 0 10px var(--md-sys-color-primary, #818cf8);
+}
+
+:root[data-launching-tab="app"] .mozaika-launch-progress-bar,
+:root[data-launching-tab="search"] .mozaika-launch-progress-bar {
+  animation: mozaikaLaunchProgressCreep 2.4s cubic-bezier(0.1, 0.6, 0.2, 1) forwards;
+}
+
+:root[data-launching-tab="app"] #mozaika-home-launch-window,
+:root[data-launching-tab="search"] #mozaika-home-launch-window {
+  animation: mozaikaLaunchWindowMorph 250ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mozaika-launch-window-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  will-change: transform, opacity;
+}
+
+:root[data-launching-tab="app"] .mozaika-launch-window-content,
+:root[data-launching-tab="search"] .mozaika-launch-window-content {
+  animation: mozaikaLaunchWindowIconGlide 250ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mozaika-launch-window-icon {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+:root[data-launching-tab="app"] .mozaika-launch-window-icon {
+  animation: mozaikaLaunchIconPulse 1.3s ease-in-out 260ms infinite;
+}
+
+@keyframes mozaikaLaunchProgressCreep {
+  0% {
+    width: 12%;
+  }
+  45% {
+    width: 62%;
+  }
+  100% {
+    width: 84%;
+  }
+}
+
+@keyframes mozaikaLaunchIconPulse {
+  0%,
+  100% {
+    opacity: 0.96;
+  }
+  50% {
+    opacity: 0.68;
+  }
+}
+
+.mozaika-launch-window-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--md-sys-color-on-surface, #e4e1e9);
+  opacity: 0;
+  animation: mozaikaLaunchWindowTitleFade 140ms ease-out 70ms forwards;
+}
+
+:root[data-launching-tab="search"] .mozaika-launch-window-title {
+  display: none;
+}
+
+@keyframes mozaikaLaunchWindowMorph {
+  0% {
+    clip-path: var(--launch-clip-start, inset(42% 46% 42% 46% round 18px));
+    opacity: 0.96;
+  }
+  100% {
+    clip-path: inset(0px 0px 0px 0px round 0px);
+    opacity: 1;
+  }
+}
+
+@keyframes mozaikaLaunchWindowIconGlide {
+  0% {
+    transform: translate3d(var(--launch-icon-dx, 0px), var(--launch-icon-dy, 0px), 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0px, 0px, 0) scale(1.65);
+    opacity: 0.92;
+  }
+}
+
+@keyframes mozaikaLaunchWindowTitleFade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 0.72;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mozaikaHomeShellRecede {
+  from {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  to {
+    opacity: 0.38;
+    transform: scale(0.92);
+    filter: brightness(0.68);
+  }
+}

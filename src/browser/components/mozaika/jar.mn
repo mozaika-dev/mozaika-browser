@@ -1,0 +1,52 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+browser.jar:
+% content mozaika %content/browser/mozaika/ contentaccessible=yes
+% skin mozaika classic/1.0 %skin/classic/browser/mozaika/
+% resource mozaika %content/browser/mozaika/src/ contentaccessible=yes
+% override chrome://browser/content/aboutDialog.xhtml chrome://mozaika/content/aboutDialog.xhtml
+  content/browser/mozaika/aboutDialog.xhtml                                       (aboutDialog.xhtml)
+  content/browser/mozaika/SpatialTableManager.js                                  (../spatial/SpatialTableManager.js)
+  content/browser/mozaika/PinnedTabLock.js                                        (../tabs/PinnedTabLock.js)
+  content/browser/mozaika/CommandPalette.js                                       (../palette/CommandPalette.js)
+  content/browser/mozaika/MozaikaPreferences.js                                   (../preferences/MozaikaPreferences.js)
+  content/browser/mozaika/MozaikaFarblingCore.js                                  (../farbling/MozaikaFarblingCore.js)
+  content/browser/mozaika/src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs   (MozaikaBrowserManager.sys.mjs)
+  content/browser/mozaika/src/browser/components/mozaika/aboutDialog.xhtml               (aboutDialog.xhtml)
+  content/browser/mozaika/src/browser/components/spatial/SpatialTableManager.js          (../spatial/SpatialTableManager.js)
+  content/browser/mozaika/src/browser/components/tabs/PinnedTabLock.js                   (../tabs/PinnedTabLock.js)
+  content/browser/mozaika/src/browser/components/palette/CommandPalette.js               (../palette/CommandPalette.js)
+  content/browser/mozaika/src/browser/components/preferences/MozaikaPreferences.js       (../preferences/MozaikaPreferences.js)
+  content/browser/mozaika/src/browser/components/theme/MaterialYouEngine.sys.mjs         (../theme/MaterialYouEngine.sys.mjs)
+  content/browser/mozaika/src/browser/components/theme/MozaikaThemeManager.sys.mjs       (../theme/MozaikaThemeManager.sys.mjs)
+  content/browser/mozaika/src/browser/components/debloat/MozaikaDebloatManager.sys.mjs   (../debloat/MozaikaDebloatManager.sys.mjs)
+  content/browser/mozaika/src/browser/components/overview/MozaikaBirdsEyeManager.sys.mjs (../overview/MozaikaBirdsEyeManager.sys.mjs)
+  content/browser/mozaika/src/browser/components/media/MozaikaMediaManager.sys.mjs       (../media/MozaikaMediaManager.sys.mjs)
+  content/browser/mozaika/src/browser/components/media/MozaikaMediaTaskbar.sys.mjs       (../media/MozaikaMediaTaskbar.sys.mjs)
+  content/browser/mozaika/src/browser/components/farbling/MozaikaFarblingCore.js         (../farbling/MozaikaFarblingCore.js)
+  content/browser/mozaika/src/browser/components/farbling/MozaikaFarblingParent.sys.mjs  (../farbling/MozaikaFarblingParent.sys.mjs)
+  content/browser/mozaika/src/browser/components/farbling/MozaikaFarblingChild.sys.mjs   (../farbling/MozaikaFarblingChild.sys.mjs)
+  content/browser/mozaika/src/browser/components/newtab/MozaikaHomeWidgetHost.sys.mjs    (../newtab/MozaikaHomeWidgetHost.sys.mjs)
+  content/browser/mozaika/src/browser/components/newtab/MozaikaNewTabParent.sys.mjs      (../newtab/MozaikaNewTabParent.sys.mjs)
+  content/browser/mozaika/src/browser/components/newtab/MozaikaNewTabChild.sys.mjs       (../newtab/MozaikaNewTabChild.sys.mjs)
+  content/browser/mozaika/src/browser/components/newtab/mozaika-about-newtab-process.js  (../newtab/mozaika-about-newtab-process.js)
+  content/browser/mozaika/src/browser/components/newtab/mozaika-home.html                (../newtab/mozaika-home.html)
+  content/browser/mozaika/src/browser/components/newtab/mozaika-home.css                 (../newtab/mozaika-home.css)
+  content/browser/mozaika/src/browser/components/newtab/mozaika-home.mjs                 (../newtab/mozaika-home.mjs)
+  content/browser/mozaika/src/browser/components/newtab/mozaika-search.mjs               (../newtab/mozaika-search.mjs)
+  content/browser/mozaika/src/browser/components/newtab/mozaika-widgets.mjs              (../newtab/mozaika-widgets.mjs)
+  content/browser/mozaika/src/browser/components/newtab/sample-widgets/mozaika-focus-timer/index.html    (../newtab/sample-widgets/mozaika-focus-timer/index.html)
+  content/browser/mozaika/src/browser/components/newtab/sample-widgets/mozaika-focus-timer/manifest.json (../newtab/sample-widgets/mozaika-focus-timer/manifest.json)
+  content/browser/mozaika/src/browser/themes/shared/mozaika.css                          (../../themes/shared/mozaika.css)
+  content/browser/mozaika/src/browser/themes/shared/icons/media-player.svg               (../../themes/shared/icons/media-player.svg)
+  content/browser/mozaika/src/browser/themes/shared/icons/overview.svg                   (../../themes/shared/icons/overview.svg)
+  content/browser/mozaika/src/browser/themes/shared/icons/split-view.svg                 (../../themes/shared/icons/split-view.svg)
+  content/browser/mozaika/src/browser/themes/wallpapers/cyberpunk.svg                    (../../themes/wallpapers/cyberpunk.svg)
+  content/browser/mozaika/src/browser/themes/wallpapers/forest.svg                       (../../themes/wallpapers/forest.svg)
+  content/browser/mozaika/src/browser/themes/wallpapers/minimal.svg                      (../../themes/wallpapers/minimal.svg)
+  content/browser/mozaika/src/browser/themes/wallpapers/nebula.svg                       (../../themes/wallpapers/nebula.svg)
+  content/browser/mozaika/src/browser/themes/wallpapers/obsidian.svg                     (../../themes/wallpapers/obsidian.svg)
+  content/browser/mozaika/src/browser/themes/wallpapers/sunset.svg                       (../../themes/wallpapers/sunset.svg)
+  skin/classic/browser/mozaika/mozaika.css                                        (../../themes/shared/mozaika.css)

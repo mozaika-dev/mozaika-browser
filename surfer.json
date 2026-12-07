@@ -1,0 +1,39 @@
+{
+  "name": "Mozaika",
+  "vendor": "Mozaika",
+  "appId": "mozaika.browser.app",
+  "binaryName": "mozaika",
+  "version": {
+    "product": "firefox",
+    "version": "161.0",
+    "candidate": "161.0",
+    "candidateBuild": 1
+  },
+  "buildOptions": {
+    "generateBranding": true
+  },
+  "brands": {
+    "release": {
+      "backgroundColor": "#131318",
+      "brandShorterName": "Mozaika",
+      "brandShortName": "Mozaika",
+      "brandFullName": "Mozaika Browser",
+      "release": {
+        "displayVersion": "0.1.0"
+      }
+    }
+  },
+  "license": {
+    "ignoredFiles": [
+      ".*\\.json"
+    ],
+    "licenseType": "MPL-2.0"
+  },
+  "addons": {
+    "ublock-origin": {
+      "id": "uBlock0@raymondhill.net",
+      "url": "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi",
+      "unpack": false
+    }
+  }
+}

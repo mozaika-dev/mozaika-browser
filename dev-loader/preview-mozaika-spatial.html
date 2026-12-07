@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mozaika Browser — 2D Spatial Table & Hyprland Split Simulator</title>
+  <style>
+    :root {
+      --bg-deep: #0b0e14;
+      --surface: rgba(18, 22, 32, 0.94);
+      --surface-elevated: rgba(28, 34, 48, 0.96);
+      --accent: #7aa2f7;
+      --accent-glow: rgba(122, 162, 247, 0.42);
+      --accent-secondary: #bb9af7;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --spring: 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg-deep);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      display: flex;
+    }
+
+    /* 3-Tier Vertical Sidebar */
+    #sidebar {
+      width: 248px;
+      background: #0d1118;
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      padding: 14px 12px;
+      gap: 14px;
+      z-index: 20;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 4px;
+    }
+
+    .brand-title {
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: 0.08em;
+      background: linear-gradient(135deg, #7aa2f7, #bb9af7);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .mode-pill {
+      font-size: 10px;
+      font-family: ui-monospace, Consolas, monospace;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(122, 162, 247, 0.16);
+      color: var(--accent);
+      border: 1px solid rgba(122, 162, 247, 0.32);
+    }
+
+    .section-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      text-transform: uppercase;
+      padding: 0 4px;
+    }
+
+    .essentials-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .essential-btn {
+      padding: 9px 6px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 600;
+      text-align: center;
+      cursor: pointer;
+      transition: all 140ms ease;
+    }
+
+    .essential-btn:hover {
+      border-color: var(--accent);
+      background: rgba(122, 162, 247, 0.14);
+    }
+
+    .tab-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      flex: 1;
+      overflow-y: auto;
+    }
+
+    .sidebar-tab {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid transparent;
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: all 130ms ease;
+    }
+
+    .sidebar-tab.in-view {
+      border-color: rgba(187, 154, 247, 0.35);
+      background: rgba(187, 154, 247, 0.08);
+    }
+
+    .sidebar-tab.focused {
+      background: rgba(122, 162, 247, 0.18);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+
+    .coord-badge {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(122, 162, 247, 0.16);
+      color: var(--accent);
+    }
+
+    .sidebar-tab.focused .coord-badge {
+      background: var(--accent);
+      color: #0b0e14;
+      font-weight: 700;
+    }
+
+    .controls-card {
+      padding: 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+
+    kbd {
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text);
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10px;
+    }
+
+    /* 2D Spatial Table Viewport */
+    #viewport {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(122, 162, 247, 0.06), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(187, 154, 247, 0.06), transparent 45%),
+        #090c12;
+    }
+
+    .tile-container {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: calc(100% / var(--viewport-cols, 1));
+      height: calc(100% / var(--viewport-rows, 1));
+      padding: 7px;
+      transition: transform var(--spring), width var(--spring), height var(--spring);
+      transform: translate3d(
+        calc(var(--rel-col, 0) * 100%),
+        calc(var(--rel-row, 0) * 100%),
+        0
+      );
+      will-change: transform;
+    }
+
+    .tile-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 2px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+      transition: border-color 150ms ease, box-shadow 180ms ease;
+    }
+
+    .tile-container.focused .tile-inner {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-glow), 0 18px 46px rgba(0, 0, 0, 0.65);
+    }
+
+    .tile-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: var(--surface-elevated);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+    }
+
+    .tile-url {
+      font-family: ui-monospace, Consolas, monospace;
+      color: var(--muted);
+      font-size: 11.5px;
+    }
+
+    .tile-body {
+      flex: 1;
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .tile-hero h2 {
+      font-size: 24px;
+      margin-bottom: 8px;
+    }
+
+    .tile-hero p {
+      color: var(--muted);
+      font-size: 14px;
+      max-width: 520px;
+      line-height: 1.5;
+    }
+
+    .compass-nav {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 18px;
+    }
+
+    .btn {
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn:hover {
+      border-color: var(--accent);
+      background: rgba(122, 162, 247, 0.18);
+    }
+
+    /* Floating Spatial Radar HUD */
+    #radar-hud {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      z-index: 100;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid rgba(122, 162, 247, 0.4);
+      box-shadow: 0 16px 42px rgba(0, 0, 0, 0.65);
+      min-width: 240px;
+    }
+
+    .radar-title {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+
+    #radar-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+    }
+
+    .radar-cell {
+      padding: 6px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      text-align: center;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .radar-cell.in-view {
+      border-color: var(--accent-secondary);
+      color: var(--text);
+    }
+
+    .radar-cell.focused {
+      background: var(--accent);
+      color: #0b0e14;
+      font-weight: 800;
+    }
+  </style>
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="brand-row">
+      <span class="brand-title">MOZAIKA</span>
+      <span class="mode-pill" id="mode-indicator">SINGLE (1x1)</span>
+    </div>
+
+    <div class="section-label">Essentials (Locked URL)</div>
+    <div class="essentials-grid">
+      <button class="essential-btn" onclick="jumpTo(0,0)">✦ Gemini</button>
+      <button class="essential-btn" onclick="jumpTo(1,0)">▶ YouTube</button>
+      <button class="essential-btn" onclick="jumpTo(2,0)">⌘ GitHub</button>
+    </div>
+
+    <div class="section-label">2D Table Tiles (col, row)</div>
+    <div class="tab-list" id="sidebar-tabs"></div>
+
+    <div class="controls-card">
+      <div><kbd>Ctrl</kbd> + <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> Pan Camera</div>
+      <div><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> Move Tile</div>
+      <div><kbd>Alt</kbd> + <kbd>V</kbd> 2-Pane Split</div>
+      <div><kbd>Alt</kbd> + <kbd>G</kbd> 2x2 Quad Split</div>
+    </div>
+  </aside>
+
+  <main id="viewport"></main>
+
+  <div id="radar-hud">
+    <div class="radar-title">
+      <span>2D TABLE RADAR</span>
+      <span id="radar-status">Camera (0, 0)</span>
+    </div>
+    <div id="radar-grid"></div>
+  </div>
+
+  <script>
+    const tiles = [
+      { id: "gemini", title: "Gemini AI Studio", url: "https://aistudio.google.com", col: 0, row: 0, color: "#7aa2f7", desc: "Focused at (0,0) on the 2D table. Hold Ctrl + Right Arrow to smoothly glide the camera to YouTube at (1,0), or Ctrl + Down Arrow to glide to Docs at (0,1)." },
+      { id: "youtube", title: "YouTube — 120fps Tech", url: "https://youtube.com/watch?v=mozaika", col: 1, row: 0, color: "#f7768e", desc: "Positioned at (1,0). Press Ctrl + Left to glide back to Gemini, Ctrl + Right for GitHub (2,0), or Ctrl + Down for Hacker News (1,1)." },
+      { id: "github", title: "GitHub — mozaika/browser", url: "https://github.com/mozaika/browser", col: 2, row: 0, color: "#bb9af7", desc: "Positioned at (2,0) on the top row of the 2D table. Press Ctrl + Down to glide to MDN Web Docs at (2,1)." },
+      { id: "docs", title: "Architecture Spec & Notes", url: "https://docs.mozaika.local/spec", col: 0, row: 1, color: "#7dcfff", desc: "Second row, first column (0,1). Press Ctrl + Up to glide back to Gemini (0,0) or Ctrl + Right for Hacker News (1,1)." },
+      { id: "hn", title: "Hacker News — Frontpage", url: "https://news.ycombinator.com", col: 1, row: 1, color: "#e0af68", desc: "Center of row 1 at (1,1). You can navigate in all 4 directions (Up, Down, Left, Right) from here!" },
+      { id: "mdn", title: "Firefox Gecko Internals", url: "https://firefox-source-docs.mozilla.org", col: 2, row: 1, color: "#9ece6a", desc: "Bottom-right tile at (2,1). Try pressing Alt + V to toggle Hyprland 2-Pane Split View!" }
+    ];
+
+    const camera = { col: 0, row: 0, focusOffsetCol: 0, focusOffsetRow: 0, mode: "single" };
+
+    function getSpan() {
+      if (camera.mode === "split-h") return { cols: 2, rows: 1 };
+      if (camera.mode === "grid-2x2") return { cols: 2, rows: 2 };
+      return { cols: 1, rows: 1 };
+    }
+
+    function getTileAt(c, r) {
+      return tiles.find(t => t.col === c && t.row === r) || null;
+    }
+
+    function render() {
+      const vp = document.getElementById("viewport");
+      const span = getSpan();
+      vp.style.setProperty("--viewport-cols", span.cols);
+      vp.style.setProperty("--viewport-rows", span.rows);
+
+      const focusCol = camera.col + camera.focusOffsetCol;
+      const focusRow = camera.row + camera.focusOffsetRow;
+
+      document.getElementById("mode-indicator").textContent =
+        camera.mode === "single" ? "SINGLE (1x1)" : camera.mode === "split-h" ? "SPLIT (2x1)" : "QUAD (2x2)";
+
+      tiles.forEach(t => {
+        let el = document.getElementById("tile-" + t.id);
+        if (!el) {
+          el = document.createElement("div");
+          el.id = "tile-" + t.id;
+          el.className = "tile-container";
+          el.innerHTML = `
+            <div class="tile-inner">
+              <div class="tile-topbar">
+                <strong style="color:${t.color}">${t.title}</strong>
+                <span class="tile-url">${t.url}</span>
+                <span class="coord-badge tile-coord-label"></span>
+              </div>
+              <div class="tile-body">
+                <div class="tile-hero">
+                  <h2>${t.title}</h2>
+                  <p>${t.desc}</p>
+                  <div class="compass-nav">
+                    <button class="btn" onclick="pan(-1, 0)">← Pan Left (Ctrl+←)</button>
+                    <button class="btn" onclick="pan(1, 0)">Pan Right (Ctrl+→) →</button>
+                    <button class="btn" onclick="pan(0, -1)">↑ Pan Up (Ctrl+↑)</button>
+                    <button class="btn" onclick="pan(0, 1)">↓ Pan Down (Ctrl+↓)</button>
+                    <button class="btn" onclick="toggleSplit()">◫ Toggle Split (Alt+V)</button>
+                  </div>
+                </div>
+                <input type="text" placeholder="Smart Input Guard demo: type here and Ctrl+Left/Right moves caret; Esc unfocuses!" style="padding:10px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.16);background:rgba(0,0,0,0.35);color:#fff;width:100%;" />
+              </div>
+            </div>
+          `;
+          vp.appendChild(el);
+        }
+        el.style.setProperty("--rel-col", t.col - camera.col);
+        el.style.setProperty("--rel-row", t.row - camera.row);
+        el.querySelector(".tile-coord-label").textContent = `(${t.col}, ${t.row})`;
+        el.classList.toggle("focused", t.col === focusCol && t.row === focusRow);
+      });
+
+      // Sidebar & Radar
+      const sb = document.getElementById("sidebar-tabs");
+      const rg = document.getElementById("radar-grid");
+      sb.innerHTML = "";
+      rg.innerHTML = "";
+
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 3; c++) {
+          const t = getTileAt(c, r);
+          const inView = c >= camera.col && c < camera.col + span.cols && r >= camera.row && r < camera.row + span.rows;
+          const isFocus = c === focusCol && r === focusRow;
+
+          if (t) {
+            const item = document.createElement("div");
+            item.className = `sidebar-tab ${inView ? "in-view" : ""} ${isFocus ? "focused" : ""}`;
+            item.innerHTML = `<span>${t.title}</span><span class="coord-badge">${c},${r}</span>`;
+            item.onclick = () => jumpTo(c, r);
+            sb.appendChild(item);
+          }
+
+          const cell = document.createElement("div");
+          cell.className = `radar-cell ${inView ? "in-view" : ""} ${isFocus ? "focused" : ""}`;
+          cell.textContent = t ? t.title.split(" ")[0] : `${c},${r}`;
+          cell.onclick = () => jumpTo(c, r);
+          rg.appendChild(cell);
+        }
+      }
+      document.getElementById("radar-status").textContent = `Focus (${focusCol}, ${focusRow})`;
+    }
+
+    function jumpTo(c, r) {
+      camera.col = c;
+      camera.row = r;
+      camera.focusOffsetCol = 0;
+      camera.focusOffsetRow = 0;
+      render();
+    }
+
+    function pan(dCol, dRow) {
+      const span = getSpan();
+      const nextOffsetCol = camera.focusOffsetCol + dCol;
+      const nextOffsetRow = camera.focusOffsetRow + dRow;
+
+      if (nextOffsetCol >= 0 && nextOffsetCol < span.cols && nextOffsetRow >= 0 && nextOffsetRow < span.rows) {
+        if (getTileAt(camera.col + nextOffsetCol, camera.row + nextOffsetRow)) {
+          camera.focusOffsetCol = nextOffsetCol;
+          camera.focusOffsetRow = nextOffsetRow;
+          render();
+          return true;
+        }
+      }
+
+      const targetCol = camera.col + camera.focusOffsetCol + dCol;
+      const targetRow = camera.row + camera.focusOffsetRow + dRow;
+      if (!getTileAt(targetCol, targetRow)) return false;
+
+      camera.col = targetCol - camera.focusOffsetCol;
+      camera.row = targetRow - camera.focusOffsetRow;
+      render();
+      return true;
+    }
+
+    function moveFocusedTile(dCol, dRow) {
+      const focusCol = camera.col + camera.focusOffsetCol;
+      const focusRow = camera.row + camera.focusOffsetRow;
+      const curTile = getTileAt(focusCol, focusRow);
+      if (!curTile) return;
+      const targetCol = Math.max(0, Math.min(2, focusCol + dCol));
+      const targetRow = Math.max(0, Math.min(1, focusRow + dRow));
+      const other = getTileAt(targetCol, targetRow);
+      if (other) {
+        other.col = focusCol;
+        other.row = focusRow;
+      }
+      curTile.col = targetCol;
+      curTile.row = targetRow;
+      camera.col = targetCol - camera.focusOffsetCol;
+      camera.row = targetRow - camera.focusOffsetRow;
+      render();
+    }
+
+    function toggleSplit() {
+      camera.mode = camera.mode === "split-h" ? "single" : "split-h";
+      camera.focusOffsetCol = 0;
+      camera.focusOffsetRow = 0;
+      if (camera.mode === "split-h" && camera.col > 1) camera.col = 1;
+      render();
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && document.activeElement) {
+        document.activeElement.blur();
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && e.code === "KeyV") {
+        e.preventDefault();
+        toggleSplit();
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && e.code === "KeyG") {
+        e.preventDefault();
+        camera.mode = camera.mode === "grid-2x2" ? "single" : "grid-2x2";
+        camera.focusOffsetCol = 0;
+        camera.focusOffsetRow = 0;
+        render();
+        return;
+      }
+      const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!dir) return;
+
+      if (e.ctrlKey && e.altKey) {
+        e.preventDefault();
+        moveFocusedTile(dir[0], dir[1]);
+        return;
+      }
+      if (e.ctrlKey && !e.altKey) {
+        if (!e.shiftKey && document.activeElement?.tagName === "INPUT") return;
+        e.preventDefault();
+        pan(dir[0], dir[1]);
+      }
+    }, true);
+
+    render();
+  </script>
+</body>
+</html>

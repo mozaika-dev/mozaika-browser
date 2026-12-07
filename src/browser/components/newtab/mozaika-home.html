@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html
+  lang="en"
+  data-grid-preset="5x4"
+  data-icon-size="medium"
+  data-search-position="top"
+  mozaika-theme-mode="materialYou"
+  mozaika-theme-dark="true"
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; object-src 'none'; script-src resource: chrome: blob: data:; connect-src https:; img-src https: http: data: blob: chrome: resource: page-icon: moz-icon:; style-src 'unsafe-inline' resource: chrome:; font-src resource: chrome: data:; frame-src blob: data:;"
+    />
+    <title>New Tab</title>
+    <link rel="stylesheet" href="resource://mozaika/src/browser/themes/shared/mozaika.css" />
+    <link rel="stylesheet" href="resource://mozaika/src/browser/components/newtab/mozaika-home.css" />
+    <script type="module" src="resource://mozaika/src/browser/components/newtab/mozaika-home.mjs"></script>
+  </head>
+  <body>
+    <div id="mozaika-home-backdrop" aria-hidden="true">
+      <img id="mozaika-home-backdrop-img" alt="" decoding="sync" loading="eager" hidden />
+    </div>
+    <div id="mozaika-home-blur-layer" aria-hidden="true"></div>
+
+    <div id="mozaika-home-shell">
+      <header id="mozaika-home-topbar">
+        <div id="mozaika-home-edit-banner" hidden>
+          <span class="mozaika-home-edit-badge">Edit Layout</span>
+          <button type="button" id="mozaika-home-new-folder-btn" class="mozaika-home-banner-btn">
+            New Folder
+          </button>
+          <button type="button" id="mozaika-home-add-page-btn" class="mozaika-home-banner-btn">
+            Add Page
+          </button>
+          <button type="button" id="mozaika-home-done-edit-btn" class="mozaika-home-banner-btn primary">
+            Done
+          </button>
+        </div>
+
+        <div id="mozaika-search-mount"></div>
+
+        <div id="mozaika-home-topbar-actions">
+          <button
+            type="button"
+            id="mozaika-home-edit-btn"
+            class="mozaika-home-action-btn"
+            aria-pressed="false"
+            aria-label="Edit layout"
+            title="Edit layout"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            id="mozaika-home-add-btn"
+            class="mozaika-home-action-btn"
+            aria-label="Add widget or app"
+            title="Add widget or app"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            id="mozaika-home-customize-btn"
+            class="mozaika-home-action-btn"
+            aria-label="Customize home and theme"
+            title="Customize home &amp; theme"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
+              <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
+              <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />
+              <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" />
+              <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main id="mozaika-home-main">
+        <button
+          type="button"
+          id="mozaika-home-prev-page-btn"
+          class="mozaika-home-page-nav prev"
+          aria-label="Previous home page"
+          title="Previous page"
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+        </button>
+
+        <div id="mozaika-home-pages-viewport">
+          <div id="mozaika-home-pages-track"></div>
+        </div>
+
+        <button
+          type="button"
+          id="mozaika-home-next-page-btn"
+          class="mozaika-home-page-nav next"
+          aria-label="Next home page"
+          title="Next page"
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+        </button>
+      </main>
+
+      <footer id="mozaika-home-footer">
+        <div id="mozaika-search-bottom-slot"></div>
+        <nav id="mozaika-home-page-dots" aria-label="Home pages"></nav>
+      </footer>
+    </div>
+
+    <div id="mozaika-folder-backdrop" class="mozaika-home-modal-backdrop" hidden>
+      <div
+        id="mozaika-folder-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mozaika-folder-title-input"
+      >
+        <div id="mozaika-folder-header">
+          <input
+            id="mozaika-folder-title-input"
+            type="text"
+            maxlength="32"
+            placeholder="Folder name"
+            aria-label="Folder name"
+            autocomplete="off"
+          />
+          <div id="mozaika-folder-actions">
+            <button
+              type="button"
+              id="mozaika-folder-ungroup-btn"
+              class="mozaika-home-modal-btn"
+              title="Move all apps back to desktop"
+            >
+              Ungroup
+            </button>
+            <button
+              type="button"
+              id="mozaika-folder-close-btn"
+              class="mozaika-home-icon-btn"
+              aria-label="Close folder"
+              title="Close"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="mozaika-folder-grid"></div>
+      </div>
+    </div>
+
+    <div id="mozaika-customize-backdrop" class="mozaika-home-modal-backdrop" hidden>
+      <aside
+        id="mozaika-customize-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mozaika-drawer-title"
+        hidden
+      >
+        <div id="mozaika-drawer-header">
+          <h2 id="mozaika-drawer-title">Customize Home</h2>
+          <button
+            type="button"
+            id="mozaika-drawer-close-btn"
+            class="mozaika-home-icon-btn"
+            aria-label="Close customize drawer"
+            title="Close"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div id="mozaika-drawer-tabs" role="tablist">
+          <button
+            type="button"
+            class="mozaika-drawer-tab-btn active"
+            data-drawer-tab="library"
+            role="tab"
+            aria-selected="true"
+          >
+            Widgets &amp; Apps
+          </button>
+          <button
+            type="button"
+            class="mozaika-drawer-tab-btn"
+            data-drawer-tab="appearance"
+            role="tab"
+            aria-selected="false"
+          >
+            Layout &amp; Theme
+          </button>
+        </div>
+
+        <div id="mozaika-drawer-body">
+          <div id="mozaika-drawer-panel-library" role="tabpanel"></div>
+          <div id="mozaika-drawer-panel-appearance" role="tabpanel" hidden></div>
+        </div>
+      </aside>
+    </div>
+
+    <div id="mozaika-widget-settings-backdrop" class="mozaika-home-modal-backdrop" hidden>
+      <div
+        id="mozaika-widget-settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Widget settings"
+      ></div>
+    </div>
+
+    <div id="mozaika-home-context-menu" role="menu" hidden></div>
+    <div id="mozaika-home-toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

@@ -1,0 +1,77 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# =============================================================================
+# Mozaika Browser — Common Firefox Fork Build Configuration (mozconfig)
+# Supports both fast low-disk Artifact Builds and full Release Fork Builds
+# =============================================================================
+
+ac_add_options --enable-application=browser
+
+# Browser branding
+ac_add_options --with-app-name=${binName:-mozaika}
+ac_add_options --with-app-basename=Mozaika
+ac_add_options --with-l10n-base="${topsrcdir}/browser/locales"
+
+export MOZ_APP_NAME=${binName:-mozaika}
+export MOZ_APP_BASENAME=Mozaika
+export MOZ_BRANDING_DIRECTORY=${brandingDir:-browser/branding/mozaika}
+export MOZ_OFFICIAL_BRANDING_DIRECTORY=${brandingDir:-browser/branding/mozaika}
+
+ac_add_options --with-distribution-id=app.mozaika.browser
+ac_add_options --with-unsigned-addon-scopes=app,system
+export MOZ_SOURCE_REPO=https://github.com/mozaika-browser/mozaika
+export MOZ_INCLUDE_SOURCE_INFO=1
+
+if test "$MOZAIKA_RELEASE"; then
+  ac_add_options --enable-clang-plugin
+  if ! test "$MOZAIKA_DISABLE_BOOTSTRAP"; then
+    ac_add_options --enable-bootstrap=-sccache
+  fi
+  ac_add_options --enable-optimize
+  ac_add_options --enable-release
+  ac_add_options --disable-debug
+  ac_add_options --disable-debug-symbols
+  ac_add_options --disable-debug-js-modules
+  ac_add_options --disable-tests
+  ac_add_options --enable-rust-simd
+  ac_add_options --disable-geckodriver
+  ac_add_options --disable-rust-tests
+
+  if test "$MOZAIKA_DISABLE_LTO"; then
+    ac_add_options --disable-lto
+  else
+    export MOZ_LTO=cross,thin
+    ac_add_options --enable-lto=cross,thin
+  fi
+
+  mk_add_options MOZILLA_OFFICIAL=1
+  export MOZILLA_OFFICIAL=1
+  mk_add_options AUTOCLOBBER=1
+  export AUTOCLOBBER=1
+  export MOZ_PACKAGE_JSSHELL=1
+else
+  # Default fast local artifact build for Chrome / JS / CSS development
+  ac_add_options --enable-artifact-builds
+  mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/objdir-frontend
+  ac_add_options --disable-debug
+  ac_add_options --disable-tests
+fi
+
+# Strip Mozilla telemetry, crash reporter, and background updater bloat
+ac_add_options --disable-crashreporter
+ac_add_options --disable-updater
+
+export MOZ_TELEMETRY_REPORTING=
+export MOZ_DATA_REPORTING=
+export MOZ_SERVICES_HEALTHREPORT=
+mk_add_options MOZ_TELEMETRY_REPORTING=
+mk_add_options MOZ_DATA_REPORTING=
+mk_add_options MOZ_SERVICES_HEALTHREPORT=
+ac_add_options MOZ_TELEMETRY_REPORTING=
+ac_add_options MOZ_DATA_REPORTING=
+
+# Allow sideloading/unsigned privacy extensions when configured
+export MOZ_REQUIRE_SIGNING=
+mk_add_options MOZ_REQUIRE_SIGNING=

@@ -1,0 +1,32 @@
+{
+  "id": "mozaika-focus-timer",
+  "name": "Focus Timer",
+  "author": "Mozaika",
+  "version": "1.0.0",
+  "description": "Material You Pomodoro focus and break timer with adaptive 2x1 and 2x2 layouts.",
+  "defaultSize": "2x2",
+  "supportedSizes": ["2x1", "2x2"],
+  "permissions": [],
+  "allowedDomains": [],
+  "entry": "index.html",
+  "settingsSchema": [
+    {
+      "key": "workMinutes",
+      "type": "number",
+      "label": "Focus duration (minutes)",
+      "default": 25,
+      "min": 1,
+      "max": 120,
+      "step": 1
+    },
+    {
+      "key": "breakMinutes",
+      "type": "number",
+      "label": "Break duration (minutes)",
+      "default": 5,
+      "min": 1,
+      "max": 60,
+      "step": 1
+    }
+  ]
+}

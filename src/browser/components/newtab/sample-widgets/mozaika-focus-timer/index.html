@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Focus Timer</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --timer-surface: var(--md-sys-color-surface-container, light-dark(#efedf4, #1f1f25));
+      --timer-surface-high: var(--md-sys-color-surface-container-high, light-dark(#eae7ef, #2a2a30));
+      --timer-on-surface: var(--md-sys-color-on-surface, light-dark(#1b1b21, #e4e1e9));
+      --timer-muted: var(--md-sys-color-on-surface-variant, light-dark(#46464f, #c8c5d0));
+      --timer-primary: var(--md-sys-color-primary, light-dark(#545a92, #818cf8));
+      --timer-on-primary: var(--md-sys-color-on-primary, light-dark(#ffffff, #262b61));
+      --timer-primary-container: var(--md-sys-color-primary-container, light-dark(#e0e0ff, #3c4279));
+      --timer-on-primary-container: var(--md-sys-color-on-primary-container, light-dark(#3c4279, #e0e0ff));
+      --timer-secondary-container: var(--md-sys-color-secondary-container, light-dark(#e1e0f9, #444559));
+      --timer-on-secondary-container: var(--md-sys-color-on-secondary-container, light-dark(#444559, #e1e1f9));
+      --timer-tertiary: var(--md-sys-color-tertiary, light-dark(#78536b, #e7b9d5));
+      --timer-tertiary-container: var(--md-sys-color-tertiary-container, light-dark(#ffd7ef, #5f3b53));
+      --timer-on-tertiary-container: var(--md-sys-color-on-tertiary-container, light-dark(#5e3c53, #ffd8ef));
+      --timer-outline: var(--md-sys-color-outline-variant, light-dark(rgba(27, 27, 33, 0.14), rgba(255, 255, 255, 0.14)));
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: transparent;
+      color: var(--timer-on-surface);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+
+    .app {
+      width: 100%;
+      height: 100%;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+      background: transparent;
+    }
+
+    :root[data-mozaika-blur="true"] .pill-surface {
+      background: color-mix(in srgb, var(--timer-surface-high) 72%, transparent);
+      border-color: var(--timer-outline);
+    }
+
+    :root[data-mozaika-blur="false"] .pill-surface {
+      background: var(--timer-surface-high);
+      border-color: var(--timer-outline);
+    }
+
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .phase-tabs {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px;
+      border-radius: 999px;
+      border: 1px solid var(--timer-outline);
+      background: var(--timer-surface-high);
+      gap: 2px;
+    }
+
+    .phase-btn {
+      border: none;
+      background: transparent;
+      color: var(--timer-muted);
+      font: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background-color 160ms ease, color 160ms ease;
+    }
+
+    .phase-btn.active {
+      background: var(--timer-primary-container);
+      color: var(--timer-on-primary-container);
+    }
+
+    .app[data-phase="break"] .phase-btn.active {
+      background: var(--timer-tertiary-container);
+      color: var(--timer-on-tertiary-container);
+    }
+
+    .session-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--timer-muted);
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--timer-outline);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 2x2 Ring Area */
+    .ring-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .ring-svg {
+      width: min(124px, 100%);
+      height: min(124px, 100%);
+      transform: rotate(-90deg);
+    }
+
+    .ring-track {
+      fill: none;
+      stroke: var(--timer-outline);
+      stroke-width: 7;
+    }
+
+    .ring-progress {
+      fill: none;
+      stroke: var(--timer-primary);
+      stroke-width: 7;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 260ms ease, stroke 200ms ease;
+    }
+
+    .app[data-phase="break"] .ring-progress {
+      stroke: var(--timer-tertiary);
+    }
+
+    .ring-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    .time-readout {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.05;
+      font-variant-numeric: tabular-nums;
+      color: var(--timer-on-surface);
+    }
+
+    .status-label {
+      margin-top: 2px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--timer-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .btn-primary {
+      flex: 1;
+      max-width: 148px;
+      height: 34px;
+      border: none;
+      border-radius: 999px;
+      background: var(--timer-primary);
+      color: var(--timer-on-primary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: transform 120ms ease, opacity 140ms ease;
+    }
+
+    .app[data-phase="break"] .btn-primary {
+      background: var(--timer-tertiary-container);
+      color: var(--timer-on-tertiary-container);
+    }
+
+    .btn-primary:hover {
+      opacity: 0.92;
+    }
+
+    .btn-primary:active {
+      transform: scale(0.97);
+    }
+
+    .btn-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      border: 1px solid var(--timer-outline);
+      background: var(--timer-secondary-container);
+      color: var(--timer-on-secondary-container);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 120ms ease, background-color 140ms ease;
+    }
+
+    .btn-icon:active {
+      transform: scale(0.95);
+    }
+
+    .btn-svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    /* Compact 2x1 Layout */
+    .compact-bar {
+      display: none;
+      width: 100%;
+      height: 100%;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .compact-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .compact-left {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      gap: 2px;
+    }
+
+    .compact-phase-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: none;
+      cursor: pointer;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--timer-on-primary-container);
+      background: var(--timer-primary-container);
+      padding: 2px 8px;
+      border-radius: 999px;
+      width: fit-content;
+    }
+
+    .compact-toggle-btn {
+      flex: 0 0 auto;
+      padding: 0 14px;
+      height: 32px;
+    }
+
+    .compact-reset-btn {
+      width: 32px;
+      height: 32px;
+    }
+
+    .app[data-phase="break"] .compact-phase-pill {
+      background: var(--timer-tertiary-container);
+      color: var(--timer-on-tertiary-container);
+    }
+
+    .compact-time {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      color: var(--timer-on-surface);
+    }
+
+    .compact-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .compact-progress-track {
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--timer-outline);
+      overflow: hidden;
+    }
+
+    .compact-progress-fill {
+      height: 100%;
+      width: 100%;
+      border-radius: 999px;
+      background: var(--timer-primary);
+      transition: width 260ms ease, background-color 200ms ease;
+    }
+
+    .app[data-phase="break"] .compact-progress-fill {
+      background: var(--timer-tertiary);
+    }
+
+    .app[data-layout="compact"] {
+      padding: 10px 14px;
+      justify-content: center;
+    }
+
+    .app[data-layout="compact"] .top-bar,
+    .app[data-layout="compact"] .ring-wrap,
+    .app[data-layout="compact"] .controls {
+      display: none;
+    }
+
+    .app[data-layout="compact"] .compact-bar {
+      display: flex;
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="app" data-layout="expanded" data-phase="focus">
+    <!-- Expanded 2x2 Layout -->
+    <div class="top-bar">
+      <div class="phase-tabs pill-surface" role="tablist" aria-label="Timer mode">
+        <button id="btn-phase-focus" type="button" class="phase-btn active" role="tab" aria-selected="true">Focus</button>
+        <button id="btn-phase-break" type="button" class="phase-btn" role="tab" aria-selected="false">Break</button>
+      </div>
+      <span id="session-badge" class="session-badge pill-surface">#1</span>
+    </div>
+
+    <div class="ring-wrap">
+      <svg class="ring-svg" viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="ring-track" cx="60" cy="60" r="51"></circle>
+        <circle id="ring-progress" class="ring-progress" cx="60" cy="60" r="51"></circle>
+      </svg>
+      <div class="ring-center">
+        <div id="time-readout" class="time-readout">25:00</div>
+        <div id="status-label" class="status-label">Ready</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="btn-toggle" type="button" class="btn-primary">
+        <span id="toggle-label">Start</span>
+      </button>
+      <button id="btn-reset" type="button" class="btn-icon pill-surface" aria-label="Reset timer" title="Reset">
+        <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="1 4 1 10 7 10"></polyline>
+          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Compact 2x1 Layout -->
+    <div class="compact-bar">
+      <div class="compact-row">
+        <div class="compact-left">
+          <button id="compact-phase-btn" type="button" class="compact-phase-pill" title="Switch Focus / Break">
+            <span id="compact-phase-text">Focus</span>
+          </button>
+          <div id="compact-time" class="compact-time">25:00</div>
+        </div>
+        <div class="compact-actions">
+          <button id="compact-toggle" type="button" class="btn-primary compact-toggle-btn">
+            <span id="compact-toggle-label">Start</span>
+          </button>
+          <button id="compact-reset" type="button" class="btn-icon pill-surface compact-reset-btn" aria-label="Reset timer" title="Reset">
+            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="compact-progress-track">
+        <div id="compact-progress-fill" class="compact-progress-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+      var sdk = window.MozaikaWidget;
+      var appEl = document.getElementById("app");
+      var btnFocus = document.getElementById("btn-phase-focus");
+      var btnBreak = document.getElementById("btn-phase-break");
+      var compactPhaseBtn = document.getElementById("compact-phase-btn");
+      var compactPhaseText = document.getElementById("compact-phase-text");
+      var sessionBadge = document.getElementById("session-badge");
+      var ringProgress = document.getElementById("ring-progress");
+      var timeReadout = document.getElementById("time-readout");
+      var compactTime = document.getElementById("compact-time");
+      var compactFill = document.getElementById("compact-progress-fill");
+      var statusLabel = document.getElementById("status-label");
+      var btnToggle = document.getElementById("btn-toggle");
+      var toggleLabel = document.getElementById("toggle-label");
+      var btnReset = document.getElementById("btn-reset");
+      var compactToggle = document.getElementById("compact-toggle");
+      var compactToggleLabel = document.getElementById("compact-toggle-label");
+      var compactReset = document.getElementById("compact-reset");
+
+      var RADIUS = 51;
+      var CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+      ringProgress.setAttribute("stroke-dasharray", CIRCUMFERENCE.toFixed(2));
+
+      var state = {
+        workMinutes: 25,
+        breakMinutes: 5,
+        phase: "focus",
+        running: false,
+        session: 1,
+        totalSeconds: 25 * 60,
+        remainingSeconds: 25 * 60,
+        endAt: 0,
+        timerId: null
+      };
+
+      function formatMMSS(sec) {
+        var s = Math.max(0, Math.ceil(sec));
+        var m = Math.floor(s / 60);
+        var rem = s % 60;
+        return String(m).padStart(2, "0") + ":" + String(rem).padStart(2, "0");
+      }
+
+      function phaseDurationSec(phase) {
+        var mins = phase === "break" ? state.breakMinutes : state.workMinutes;
+        return Math.max(60, Math.round(mins * 60));
+      }
+
+      function render() {
+        appEl.setAttribute("data-phase", state.phase);
+        var formatted = formatMMSS(state.remainingSeconds);
+        timeReadout.textContent = formatted;
+        compactTime.textContent = formatted;
+
+        var ratio = state.totalSeconds > 0
+          ? Math.max(0, Math.min(1, state.remainingSeconds / state.totalSeconds))
+          : 1;
+        ringProgress.setAttribute("stroke-dashoffset", String((CIRCUMFERENCE * (1 - ratio)).toFixed(2)));
+        compactFill.style.width = (ratio * 100).toFixed(1) + "%";
+
+        var isFocus = state.phase === "focus";
+        btnFocus.classList.toggle("active", isFocus);
+        btnFocus.setAttribute("aria-selected", isFocus ? "true" : "false");
+        btnBreak.classList.toggle("active", !isFocus);
+        btnBreak.setAttribute("aria-selected", !isFocus ? "true" : "false");
+        compactPhaseText.textContent = isFocus ? "Focus #" + state.session : "Break #" + state.session;
+        sessionBadge.textContent = "#" + state.session;
+
+        var actionText = state.running ? "Pause" : (state.remainingSeconds < state.totalSeconds ? "Resume" : "Start");
+        toggleLabel.textContent = actionText;
+        compactToggleLabel.textContent = actionText;
+
+        if (state.running) {
+          statusLabel.textContent = isFocus ? "Focusing" : "Break";
+        } else if (state.remainingSeconds === 0) {
+          statusLabel.textContent = "Complete";
+        } else if (state.remainingSeconds < state.totalSeconds) {
+          statusLabel.textContent = "Paused";
+        } else {
+          statusLabel.textContent = "Ready";
+        }
+      }
+
+      function stopInterval() {
+        if (state.timerId !== null) {
+          clearInterval(state.timerId);
+          state.timerId = null;
+        }
+      }
+
+      function switchPhase(nextPhase, autoStart) {
+        stopInterval();
+        state.running = false;
+        state.phase = nextPhase === "break" ? "break" : "focus";
+        state.totalSeconds = phaseDurationSec(state.phase);
+        state.remainingSeconds = state.totalSeconds;
+        render();
+        if (autoStart) startTimer();
+      }
+
+      function tick() {
+        if (!state.running) return;
+        var left = Math.max(0, Math.round((state.endAt - Date.now()) / 1000));
+        state.remainingSeconds = left;
+        if (left <= 0) {
+          stopInterval();
+          state.running = false;
+          if (state.phase === "focus") {
+            switchPhase("break", false);
+          } else {
+            state.session += 1;
+            switchPhase("focus", false);
+          }
+          return;
+        }
+        render();
+      }
+
+      function startTimer() {
+        if (state.running) return;
+        if (state.remainingSeconds <= 0) {
+          state.totalSeconds = phaseDurationSec(state.phase);
+          state.remainingSeconds = state.totalSeconds;
+        }
+        state.running = true;
+        state.endAt = Date.now() + state.remainingSeconds * 1000;
+        stopInterval();
+        state.timerId = setInterval(tick, 250);
+        render();
+      }
+
+      function pauseTimer() {
+        if (!state.running) return;
+        tick();
+        state.running = false;
+        stopInterval();
+        render();
+      }
+
+      function toggleTimer() {
+        if (state.running) pauseTimer();
+        else startTimer();
+      }
+
+      function resetTimer() {
+        stopInterval();
+        state.running = false;
+        state.totalSeconds = phaseDurationSec(state.phase);
+        state.remainingSeconds = state.totalSeconds;
+        render();
+      }
+
+      function applyConfig(cfg) {
+        if (!cfg || typeof cfg !== "object") return;
+        var size = cfg.size || {};
+        var isCompact = Number(size.rowSpan) === 1;
+        appEl.setAttribute("data-layout", isCompact ? "compact" : "expanded");
+
+        var s = cfg.settings || {};
+        var nextWork = Math.max(1, Math.min(120, Number(s.workMinutes) || 25));
+        var nextBreak = Math.max(1, Math.min(60, Number(s.breakMinutes) || 5));
+        var changedDuration = nextWork !== state.workMinutes || nextBreak !== state.breakMinutes;
+        state.workMinutes = nextWork;
+        state.breakMinutes = nextBreak;
+
+        if (changedDuration && !state.running && state.remainingSeconds === state.totalSeconds) {
+          state.totalSeconds = phaseDurationSec(state.phase);
+          state.remainingSeconds = state.totalSeconds;
+        }
+        render();
+      }
+
+      btnFocus.addEventListener("click", function () { switchPhase("focus", false); });
+      btnBreak.addEventListener("click", function () { switchPhase("break", false); });
+      compactPhaseBtn.addEventListener("click", function () {
+        switchPhase(state.phase === "focus" ? "break" : "focus", false);
+      });
+      btnToggle.addEventListener("click", toggleTimer);
+      compactToggle.addEventListener("click", toggleTimer);
+      btnReset.addEventListener("click", resetTimer);
+      compactReset.addEventListener("click", resetTimer);
+
+      if (sdk) {
+        applyConfig(sdk.getConfig());
+        sdk.onConfigChange(applyConfig);
+        sdk.onThemeChange(function () {
+          render();
+        });
+      } else {
+        render();
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Firefox Engine, Runtime & Build Artifacts
+.runtime/
+engine/
+objdir*/
+dist/
+.surfer/
+
+# Local Profiles & Backups
+.dev-profile/
+backup-theme-feature/
+scratch/
+
+# Compiled Windows Binaries & Intermediate Artifacts
+*.exe
+*.res
+*.omni.ja
+
+# Dependencies, Caches & Logs
+node_modules/
+__pycache__/
+*.pyc
+*.log
+*.tmp
+_tmp_*
+.DS_Store
+Thumbs.db

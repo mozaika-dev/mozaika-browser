@@ -1,0 +1,24 @@
+{
+  "name": "mozaika-browser",
+  "version": "0.1.0",
+  "description": "Mozaika — Custom 2D Spatial, Tiling & Privacy-First Browser built on Firefox/Gecko",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --max-old-space-size=4096 tests/spatial-table.test.mjs",
+    "build:icon": "python tools/generate-icon.py",
+    "build:launcher": "node tools/build-launcher.mjs",
+    "build:exe": "npm run build:icon && npm run build:launcher",
+    "package:win": "node tools/package-windows.mjs",
+    "create:shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/create-shortcut.ps1",
+    "pack:chrome": "node tools/package-chrome.mjs --pack",
+    "dev:install": "powershell -NoProfile -ExecutionPolicy Bypass -File ./dev-loader/install-mozaika-dev.ps1",
+    "dev:isolated": "powershell -NoProfile -ExecutionPolicy Bypass -File ./dev-loader/launch-isolated-mozaika.ps1",
+    "surfer:init": "surfer download",
+    "surfer:build": "surfer build",
+    "surfer:export": "surfer export"
+  },
+  "devDependencies": {
+    "@zen-browser/surfer": "^1.8.11"
+  }
+}

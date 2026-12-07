@@ -1,0 +1,28 @@
+# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
+# vim: set filetype=python:
+# =============================================================================
+# Mozaika Browser — Native Gecko Component Build Definition (moz.build)
+# =============================================================================
+
+EXTRA_JS_MODULES += [
+    "MozaikaBrowserManager.sys.mjs",
+    "../theme/MaterialYouEngine.sys.mjs",
+    "../theme/MozaikaThemeManager.sys.mjs",
+    "../debloat/MozaikaDebloatManager.sys.mjs",
+    "../overview/MozaikaBirdsEyeManager.sys.mjs",
+    "../newtab/MozaikaHomeWidgetHost.sys.mjs",
+    "../newtab/MozaikaNewTabParent.sys.mjs",
+    "../newtab/MozaikaNewTabChild.sys.mjs",
+    "../farbling/MozaikaFarblingParent.sys.mjs",
+    "../farbling/MozaikaFarblingChild.sys.mjs",
+    "../media/MozaikaMediaManager.sys.mjs",
+    "../media/MozaikaMediaTaskbar.sys.mjs",
+]
+
+JAR_MANIFESTS += [
+    "jar.mn",
+]
+
+BROWSER_CHROME_MANIFESTS += [
+    "tests/browser/browser.toml",
+]
