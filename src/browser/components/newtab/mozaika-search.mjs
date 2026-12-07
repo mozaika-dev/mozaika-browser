@@ -131,6 +131,102 @@ function makeCheckSvg(doc, className) {
   ]);
 }
 
+function makePinSvg(doc, className) {
+  return createSvgIcon(doc, className, "0 0 24 24", [
+    { tag: "path", d: "M12 17v5" },
+    { tag: "path", d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1h.5a.5.5 0 0 0 .5-.5V4H7v1.5a.5.5 0 0 0 .5.5H8a1 1 0 0 1 1 1z" },
+  ]);
+}
+
+function makeTabSvg(doc, className) {
+  return createSvgIcon(doc, className, "0 0 24 24", [
+    { tag: "rect", x: 3, y: 4, width: 18, height: 16, rx: 3 },
+    { tag: "line", x1: 3, y1: 10, x2: 21, y2: 10 },
+  ]);
+}
+
+function makeHomeMiniSvg(doc, className) {
+  return createSvgIcon(doc, className, "0 0 24 24", [
+    { tag: "path", d: "M3 10.5L12 3l9 7.5" },
+    { tag: "path", d: "M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" },
+  ]);
+}
+
+function resolveDirectUrl(rawQuery) {
+  const q = String(rawQuery || "").trim();
+  if (!q || /\s/.test(q)) return "";
+  if (/^(https?:\/\/|about:)/i.test(q)) return q;
+  if (/^localhost(:\d+)?(\/.*)?$/i.test(q) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/.*)?$/.test(q)) {
+    return `http://${q}`;
+  }
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]{1,5})?(\/.*)?$/i.test(q)) {
+    const tld = q.split(/[/:]/)[0].split(".").pop() || "";
+    if (tld.length >= 2 && tld.length <= 16 && /^[a-z]+$/i.test(tld)) {
+      return `https://${q}`;
+    }
+  }
+  return "";
+}
+
+function normalizeUrlDedupeKey(rawUrl) {
+  const clean = String(rawUrl || "").trim().toLowerCase();
+  return clean.replace(/\/+$/, "");
+}
+
+function buildQuickAccessStripItems(query, remoteQuickAccess = [], homeItems = []) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return [];
+  const matchesQuery = (title, url) => {
+    const t = String(title || "").toLowerCase();
+    const u = String(url || "").toLowerCase();
+    return t.includes(q) || u.includes(q);
+  };
+
+  const priority = { tab: 4, pinned: 3, home: 2, bookmark: 1 };
+  const byKey = new Map();
+
+  const addCandidate = (raw, defaultKind) => {
+    if (!raw || typeof raw !== "object") return;
+    const url = String(raw.url || "").trim();
+    const title = String(raw.title || url).trim();
+    if (!url || !matchesQuery(title, url)) return;
+    const kind = String(raw.kind || defaultKind || "bookmark");
+    const key = kind === "tab" && raw.tabId ? `tab:${raw.tabId}` : normalizeUrlDedupeKey(url);
+    const existing = byKey.get(key);
+    const icon = String(raw.icon || raw.iconDataUri || raw.favicon || "");
+    const item = {
+      kind: "quick",
+      quickKind: kind,
+      title,
+      url,
+      query: url,
+      icon: isSafeIconUrl(icon) ? icon : "",
+      tabId: raw.tabId ?? null,
+      workspaceId: raw.workspaceId || "",
+      essentialId: raw.essentialId || "",
+      sourceType: kind,
+    };
+    if (!existing || (priority[kind] || 0) > (priority[existing.quickKind] || 0)) {
+      byKey.set(key, item);
+    }
+  };
+
+  if (Array.isArray(remoteQuickAccess)) {
+    for (const entry of remoteQuickAccess) {
+      addCandidate(entry, entry?.kind || "bookmark");
+    }
+  }
+  if (Array.isArray(homeItems)) {
+    for (const entry of homeItems) {
+      addCandidate(entry, "home");
+    }
+  }
+
+  return Array.from(byKey.values())
+    .sort((a, b) => (priority[b.quickKind] || 0) - (priority[a.quickKind] || 0))
+    .slice(0, 10);
+}
+
 function normalizeEngine(raw) {
   if (!raw) return null;
   if (typeof raw === "string") {
@@ -245,7 +341,7 @@ function normalizeSuggestionsPayload(payload) {
   }
 
   if (remoteItems.length) {
-    groups.push({ label: "Search Suggestions", kind: "suggestion", items: remoteItems });
+    groups.push({ label: "Search Suggestions", kind: "suggestion", items: remoteItems.slice(0, 5) });
   }
   if (localItems.length) {
     groups.push({ label: "Form History", kind: "history", items: localItems });
@@ -296,6 +392,12 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
   let currentEngine = resolveCurrentEngine(engines, initialData?.currentEngine);
   const onBeforeNavigate =
     typeof initialData?.onBeforeNavigate === "function" ? initialData.onBeforeNavigate : null;
+  const onDropdownToggle =
+    typeof initialData?.onDropdownToggle === "function" ? initialData.onDropdownToggle : null;
+  const getHomeItems =
+    typeof initialData?.getHomeItems === "function" ? initialData.getHomeItems : null;
+  const isWidget = Boolean(initialData?.isWidget);
+  let showQuickStrip = initialData?.showQuickStrip !== false;
 
   let dropdownOpen = false;
   let engineMenuOpen = false;
@@ -307,6 +409,7 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
   let latestQuerySeq = 0;
   let lastRenderedQuery = "";
   let cachedGroups = [];
+  let cachedQuickStrip = [];
 
   containerEl.replaceChildren();
 
@@ -475,6 +578,39 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
     }
   }
 
+  function syncWidgetDropdownDirection() {
+    if (!isWidget || !containerEl.dataset) return;
+    try {
+      const rect = typeof pill.getBoundingClientRect === "function" ? pill.getBoundingClientRect() : null;
+      const vh = win.innerHeight || 900;
+      if (!rect || rect.height <= 0) {
+        containerEl.dataset.dropdownDirection = "down";
+        dropdown.style?.removeProperty?.("--mozaika-search-dd-max-h");
+        return;
+      }
+      const pageEl = containerEl.closest?.(".mozaika-home-page");
+      const pageRect = typeof pageEl?.getBoundingClientRect === "function" ? pageEl.getBoundingClientRect() : null;
+      const topBound =
+        pageRect && pageRect.height > 0 ? Math.max(8, pageRect.top + 6) : 12;
+      const bottomBound =
+        pageRect && pageRect.height > 0 ? Math.min(vh - 8, pageRect.bottom - 6) : vh - 12;
+
+      const spaceAbove = Math.max(0, rect.top - topBound);
+      const spaceBelow = Math.max(0, bottomBound - rect.bottom);
+
+      // Top and middle positions ALWAYS open downward below the pill; low positions open upward above the pill.
+      const openUp = spaceBelow < 260 && spaceAbove > spaceBelow;
+      containerEl.dataset.dropdownDirection = openUp ? "up" : "down";
+
+      const available = (openUp ? spaceAbove : spaceBelow) - 10;
+      const maxH = Math.max(120, Math.min(420, Math.floor(available)));
+      dropdown.style?.setProperty?.("--mozaika-search-dd-max-h", `${maxH}px`);
+    } catch (_) {
+      containerEl.dataset.dropdownDirection = "down";
+      dropdown.style?.removeProperty?.("--mozaika-search-dd-max-h");
+    }
+  }
+
   function setEngineMenuOpen(open) {
     engineMenuOpen = Boolean(open);
     engineMenu.hidden = !engineMenuOpen;
@@ -482,8 +618,10 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
     engineBtn.setAttribute("aria-expanded", engineMenuOpen ? "true" : "false");
     if (engineMenuOpen) {
       closeDropdown();
+      syncWidgetDropdownDirection();
       renderEngineMenu();
     }
+    onDropdownToggle?.(dropdownOpen || engineMenuOpen);
   }
 
   async function selectEngine(eng) {
@@ -572,7 +710,8 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
   }
 
   function runBottomLiftFlip(updateFn) {
-    const isBottom = doc.documentElement?.getAttribute?.("data-search-position") === "bottom";
+    const isBottom =
+      !isWidget && doc.documentElement?.getAttribute?.("data-search-position") === "bottom";
     const reduced =
       typeof win.matchMedia === "function" &&
       win.matchMedia("(prefers-reduced-motion: reduce)")?.matches;
@@ -609,6 +748,7 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
   function closeDropdown() {
     if (!dropdownOpen && dropdown.hidden) {
       updateActiveRow(-1);
+      onDropdownToggle?.(engineMenuOpen);
       return;
     }
     runBottomLiftFlip(() => {
@@ -622,6 +762,7 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
       doc.documentElement?.removeAttribute?.("data-search-suggestions-open");
       updateActiveRow(-1);
     });
+    onDropdownToggle?.(engineMenuOpen);
   }
 
   function openDropdown() {
@@ -629,6 +770,7 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
       closeDropdown();
       return;
     }
+    syncWidgetDropdownDirection();
     runBottomLiftFlip(() => {
       dropdownOpen = true;
       dropdown.hidden = false;
@@ -639,9 +781,13 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
       }
       doc.documentElement?.setAttribute?.("data-search-suggestions-open", "true");
     });
+    onDropdownToggle?.(true);
   }
 
   function createSuggestionRowIcon(item) {
+    if (item.kind === "direct") {
+      return makeGlobeSvg(doc, "mozaika-search-suggestion-glyph");
+    }
     if (item.kind === "places") {
       const makeFallback = item.sourceType === "bookmark" ? makeBookmarkSvg : makeGlobeSvg;
       return renderFaviconOrFallback(doc, item.icon, "mozaika-search-suggestion-favicon", makeFallback);
@@ -652,8 +798,22 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
     return makeSearchSvg(doc, "mozaika-search-suggestion-glyph");
   }
 
-  function renderDropdown(groups) {
-    if (!groups.length || !input.value.trim()) {
+  function createQuickChipIcon(item) {
+    const fallbackFn =
+      item.quickKind === "tab"
+        ? makeTabSvg
+        : item.quickKind === "pinned"
+          ? makePinSvg
+          : item.quickKind === "home"
+            ? makeHomeMiniSvg
+            : makeBookmarkSvg;
+    return renderFaviconOrFallback(doc, item.icon, "mozaika-search-quick-favicon", fallbackFn);
+  }
+
+  function renderDropdown(groups, quickItems = []) {
+    const hasGroups = Array.isArray(groups) && groups.some((g) => g?.items?.length);
+    const hasQuick = showQuickStrip && Array.isArray(quickItems) && quickItems.length > 0;
+    if ((!hasGroups && !hasQuick) || !input.value.trim()) {
       dropdown.replaceChildren();
       flatItems = [];
       rowElements = [];
@@ -663,6 +823,7 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
       return;
     }
 
+    syncWidgetDropdownDirection();
     runBottomLiftFlip(() => {
       dropdown.replaceChildren();
       flatItems = [];
@@ -671,7 +832,7 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
       input.removeAttribute("aria-activedescendant");
 
       let optIdx = 0;
-      for (const group of groups) {
+      for (const group of groups || []) {
         if (!group.items?.length) continue;
         const groupEl = createEl(doc, "div", {
           className: "mozaika-search-group",
@@ -703,13 +864,15 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
           }
 
           const kindBadge =
-            item.kind === "places"
-              ? item.sourceType === "bookmark"
-                ? "Bookmark"
-                : "History"
-              : item.kind === "history"
-              ? "Recent"
-              : "";
+            item.kind === "direct"
+              ? "Visit"
+              : item.kind === "places"
+                ? item.sourceType === "bookmark"
+                  ? "Bookmark"
+                  : "History"
+                : item.kind === "history"
+                  ? "Recent"
+                  : "";
 
           const row = createEl(
             doc,
@@ -762,6 +925,91 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
         dropdown.appendChild(groupEl);
       }
 
+      // Horizontal Quick-Access Strip RIGHT BELOW search suggestions (Pinned, Open Tabs, Bookmarks & Home)
+      if (hasQuick) {
+        const stripSection = createEl(doc, "div", {
+          className: "mozaika-search-quick-section",
+          dataset: { kind: "quick-strip" },
+        });
+        stripSection.appendChild(
+          createEl(doc, "div", {
+            className: "mozaika-search-group-label",
+            textContent: "Pinned, Tabs, Bookmarks & Home",
+          })
+        );
+        const stripRow = createEl(doc, "div", {
+          className: "mozaika-search-quick-strip",
+          role: "group",
+          "aria-label": "Pinned, tabs, bookmarks and Home shortcuts",
+        });
+
+        const badgeLabels = {
+          tab: "Tab",
+          pinned: "Pinned",
+          home: "Home",
+          bookmark: "Bookmark",
+        };
+
+        for (const qItem of quickItems) {
+          const idx = optIdx++;
+          const chipId = `mozaika-search-opt-${idx}`;
+          const chip = createEl(
+            doc,
+            "button",
+            {
+              id: chipId,
+              type: "button",
+              className: "mozaika-search-quick-chip",
+              role: "option",
+              "aria-selected": "false",
+              title: qItem.url ? `${qItem.title} — ${qItem.url}` : qItem.title,
+              dataset: {
+                kind: "quick",
+                quickKind: qItem.quickKind,
+                index: idx,
+              },
+            },
+            [
+              createEl(doc, "span", { className: "mozaika-search-quick-icon" }, [
+                createQuickChipIcon(qItem),
+              ]),
+              createEl(doc, "span", {
+                className: "mozaika-search-quick-title",
+                textContent: qItem.title,
+              }),
+              createEl(doc, "span", {
+                className: `mozaika-search-quick-badge kind-${qItem.quickKind}`,
+                textContent: badgeLabels[qItem.quickKind] || "Saved",
+              }),
+            ]
+          );
+
+          chip.addEventListener("mouseenter", () => {
+            updateActiveRow(idx);
+          });
+          chip.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+          });
+          chip.addEventListener("click", (e) => {
+            const disposition = e.ctrlKey || e.metaKey || e.shiftKey ? "tab" : "current";
+            activateItem(qItem, disposition);
+          });
+          chip.addEventListener("auxclick", (e) => {
+            if (e.button === 1) {
+              e.preventDefault();
+              activateItem(qItem, "tab");
+            }
+          });
+
+          flatItems.push(qItem);
+          rowElements.push(chip);
+          stripRow.appendChild(chip);
+        }
+
+        stripSection.appendChild(stripRow);
+        dropdown.appendChild(stripSection);
+      }
+
       if (flatItems.length) {
         dropdownOpen = true;
         dropdown.hidden = false;
@@ -773,6 +1021,9 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
         doc.documentElement?.setAttribute?.("data-search-suggestions-open", "true");
       }
     });
+    if (flatItems.length) {
+      onDropdownToggle?.(true);
+    }
   }
 
   async function fetchSuggestions(query) {
@@ -780,12 +1031,17 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
     const trimmed = String(query || "").trim();
     if (!trimmed) {
       cachedGroups = [];
+      cachedQuickStrip = [];
       lastRenderedQuery = "";
-      renderDropdown([]);
+      renderDropdown([], []);
       return;
     }
 
     if (typeof bridge?.request !== "function") {
+      const localQuick = buildQuickAccessStripItems(trimmed, [], getHomeItems?.() || []);
+      cachedGroups = [];
+      cachedQuickStrip = localQuick;
+      renderDropdown([], localQuick);
       return;
     }
 
@@ -802,13 +1058,39 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
       if (doc.activeElement !== input) return;
 
       const groups = normalizeSuggestionsPayload(res);
+      const directUrl = resolveDirectUrl(trimmed);
+      if (directUrl) {
+        groups.unshift({
+          label: "Go to Site",
+          kind: "direct",
+          items: [
+            {
+              kind: "direct",
+              title: trimmed,
+              query: directUrl,
+              url: directUrl,
+              icon: "",
+              sourceType: "direct",
+            },
+          ],
+        });
+      }
+      const quickItems = buildQuickAccessStripItems(
+        trimmed,
+        Array.isArray(res?.quickAccess) ? res.quickAccess : [],
+        getHomeItems?.() || []
+      );
       cachedGroups = groups;
+      cachedQuickStrip = quickItems;
       lastRenderedQuery = `${currentEngine?.id || currentEngine?.name || ""}:${trimmed}`;
-      renderDropdown(groups);
+      renderDropdown(groups, quickItems);
     } catch (err) {
       if (!destroyed && seq === latestQuerySeq) {
         console.warn("[MozaikaSearch] GetSearchSuggestions error:", err);
-        renderDropdown([]);
+        const fallbackQuick = buildQuickAccessStripItems(trimmed, [], getHomeItems?.() || []);
+        cachedGroups = [];
+        cachedQuickStrip = fallbackQuick;
+        renderDropdown([], fallbackQuick);
       }
     }
   }
@@ -818,6 +1100,7 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
     if (!trimmed || destroyed) return;
     closeDropdown();
     setEngineMenuOpen(false);
+    const directUrl = resolveDirectUrl(trimmed);
     let launchOrigin = null;
     if (onBeforeNavigate) {
       try {
@@ -828,6 +1111,7 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
     if (typeof bridge?.request === "function") {
       try {
         await bridge.request("PerformSearch", {
+          ...(directUrl ? { url: directUrl } : {}),
           query: trimmed,
           engineName: currentEngine?.name || "",
           engineId: currentEngine?.id || "",
@@ -844,6 +1128,21 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
     if (!item || destroyed) return;
     closeDropdown();
     setEngineMenuOpen(false);
+
+    // Clicking an Open Tab quick-access chip switches directly to that tab!
+    if (item.kind === "quick" && item.quickKind === "tab" && typeof bridge?.request === "function") {
+      try {
+        await bridge.request("SwitchToTab", {
+          tabId: item.tabId,
+          url: item.url,
+          workspaceId: item.workspaceId || "",
+        });
+        return;
+      } catch (err) {
+        console.warn("[MozaikaSearch] SwitchToTab fallback to URL:", err);
+      }
+    }
+
     if (item.url) {
       input.value = item.url;
       clearBtn.hidden = false;
@@ -921,14 +1220,30 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
     const trimmed = input.value.trim();
     if (!trimmed) return;
     const cacheKey = `${currentEngine?.id || currentEngine?.name || ""}:${trimmed}`;
-    if (lastRenderedQuery === cacheKey && cachedGroups.length) {
-      renderDropdown(cachedGroups);
+    if (lastRenderedQuery === cacheKey && (cachedGroups.length || cachedQuickStrip.length)) {
+      renderDropdown(cachedGroups, cachedQuickStrip);
     } else {
       fetchSuggestions(trimmed);
     }
   };
 
   const onInputKeyDown = (e) => {
+    if (e.key === "Tab" && dropdownOpen && flatItems.length && !e.shiftKey) {
+      const candidate = activeIndex >= 0 ? flatItems[activeIndex] : flatItems[0];
+      const completion = candidate?.query || candidate?.title || "";
+      if (completion && completion.toLowerCase() !== input.value.trim().toLowerCase()) {
+        e.preventDefault();
+        input.value = completion;
+        typedQueryBeforeArrow = completion;
+        clearBtn.hidden = !completion.length;
+        try {
+          input.setSelectionRange?.(completion.length, completion.length);
+        } catch (_) {}
+        fetchSuggestions(completion);
+        return;
+      }
+    }
+
     if (e.key === "ArrowDown") {
       if (!dropdownOpen) {
         const trimmed = input.value.trim();
@@ -977,6 +1292,9 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
       } else if (input.value) {
         e.preventDefault();
         clearSearch();
+      } else {
+        e.preventDefault();
+        input.blur?.();
       }
     }
   };
@@ -1093,6 +1411,9 @@ export function mountSearchBar(containerEl, bridge, initialData = {}) {
     },
     setEngines(nextEngines, nextCurrentEngine) {
       updateEngines({ engines: nextEngines, currentEngine: nextCurrentEngine });
+    },
+    setShowQuickStrip(enabled) {
+      showQuickStrip = Boolean(enabled);
     },
     destroy() {
       if (destroyed) return;

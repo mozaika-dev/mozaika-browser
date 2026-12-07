@@ -1,6 +1,6 @@
 // =============================================================================
-// Mozaika Browser — Zen-Style Material You Floating Search Bar & Google Lens
-// Primary Search Bar, Live Suggestions, Google Lens Visual Search & Circle to Search
+// Mozaika Browser — Material You Floating Search Bar & Google Lens
+// Clean Search, Browsing History, Bookmarks, Open Tabs & Google Lens
 // =============================================================================
 
 (function () {
@@ -33,6 +33,8 @@
       this._cachedRecentPlaces = [];
       this._placesHistoryMatches = [];
       this._placesQuerySeq = 0;
+      this._defaultEngineName = "Google";
+      this._defaultEngineObj = null;
 
       this._boundKeyDown = this.onKeyDown.bind(this);
       this._boundPaste = this.onPaste.bind(this);
@@ -96,27 +98,16 @@
             <div class="mozaika-search-pill-row">
               <!-- Left Inset Dark Capsule for Search Input -->
               <div class="mozaika-search-pill mozaika-search-inner-capsule">
-                <!-- Iridescent Google "G" Icon -->
-                <span class="mozaika-search-logo" title="Google Search">
-                  <svg class="mozaika-google-g" viewBox="0 0 24 24" width="24" height="24">
-                    <defs>
-                      <linearGradient id="mozaika-g-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stop-color="#ffffff"/>
-                        <stop offset="35%" stop-color="#eeddfc"/>
-                        <stop offset="70%" stop-color="#c4b5fd"/>
-                        <stop offset="100%" stop-color="#93c5fd"/>
-                      </linearGradient>
-                    </defs>
-                    <path fill="url(#mozaika-g-grad)" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                    <path fill="url(#mozaika-g-grad)" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                    <path fill="url(#mozaika-g-grad)" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
-                    <path fill="url(#mozaika-g-grad)" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+                <!-- Search Icon -->
+                <span class="mozaika-search-logo" title="Search">
+                  <svg class="mozaika-google-g" viewBox="0 0 24 24" width="20" height="20">
+                    <path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
                   </svg>
                 </span>
 
                 <!-- Center Text Input -->
                 <input id="mozaika-palette-input" type="text"
-                       placeholder="Search Google or type a URL, or '>' for commands…"
+                       placeholder="Search the web, history, or enter address"
                        autocomplete="off" spellcheck="false" />
 
                 <!-- Right Actions inside Dark Capsule: Clear, Mic & Google Lens -->
@@ -203,20 +194,11 @@
               </button>
             </div>
 
-            <!-- Quick Hub (Recent Apps & Bookmarks shown when query is empty) -->
+            <!-- Quick Hub (Recent History shown when query is empty) -->
             <div class="mozaika-floating-quick-hub" id="mozaika-floating-quick-hub" hidden="true" style="display: none;"></div>
 
-            <!-- Connected Suggestions List inside the same outer container! -->
+            <!-- Connected Suggestions & History Bento Container -->
             <div class="mozaika-palette-list" id="mozaika-palette-list" style="display: none;"></div>
-
-            <!-- Keyboard Hints Footer -->
-            <div class="mozaika-palette-footer" id="mozaika-palette-footer" hidden="true" style="display: none;">
-              <span class="mozaika-palette-footer-hint"><kbd>↑↓</kbd> Navigate &amp; fill</span>
-              <span class="mozaika-palette-footer-hint"><kbd>↵</kbd> Open</span>
-              <span class="mozaika-palette-footer-hint"><kbd>Shift+↵</kbd> Peek</span>
-              <span class="mozaika-palette-footer-hint"><kbd>&gt;</kbd> Commands</span>
-              <span class="mozaika-palette-footer-hint"><kbd>Esc</kbd> Close</span>
-            </div>
           </div>
 
           <!-- Hidden fallback file input -->
@@ -486,7 +468,7 @@
       if (input) {
         input.placeholder = "No image found on clipboard. Press Ctrl+V with a copied image.";
         this.win.setTimeout(() => {
-          input.placeholder = "Search Google or type a URL, or '>' for commands…";
+          input.placeholder = "Search the web, history, or enter address";
         }, 2500);
       }
     }
@@ -1908,7 +1890,7 @@
     }
 
     /* ========================================================================
-       Recent Apps, Bookmarks & Live Search Suggestions API
+       Recent History, Bookmarks & Live Search Suggestions API
        ======================================================================== */
 
     extractHostname(rawUrl) {
@@ -1974,111 +1956,6 @@
       ];
     }
 
-    _getFallbackRecentApps() {
-      return [
-        { title: "GitHub", url: "https://github.com/" },
-        { title: "YouTube", url: "https://www.youtube.com/" },
-        { title: "Gmail", url: "https://mail.google.com/" },
-        { title: "Wikipedia", url: "https://www.wikipedia.org/" },
-        { title: "Reddit", url: "https://www.reddit.com/" },
-        { title: "X", url: "https://x.com/" },
-      ];
-    }
-
-    getRecentApps(limit = 6) {
-      const results = [];
-      const seen = new Set();
-      const pinPeek = this.win.gMozaikaPinPeek || this.win.gMozaikaEssentials || null;
-      let essentialApps = Array.isArray(pinPeek?.apps) ? pinPeek.apps : [];
-      if (!essentialApps.length) {
-        try {
-          const json = this.win.Services?.prefs?.getStringPref?.("mozaika.essentials.apps", "");
-          if (json) essentialApps = JSON.parse(json);
-        } catch (_) {}
-      }
-
-      const pushEntry = (entry) => {
-        if (!entry?.url || results.length >= limit) return;
-        const url = String(entry.url).trim();
-        if (!url || /^about:(blank|newtab|home)/i.test(url)) return;
-        const host = this.extractHostname(url);
-        const key = host || url.replace(/\/+$/, "").toLowerCase();
-        if (seen.has(key)) return;
-        seen.add(key);
-        results.push({
-          id: entry.id || `app-${key}`,
-          title: String(entry.title || host || url),
-          url,
-          hostname: host,
-          icon: entry.icon || "",
-          isOpen: Boolean(entry.isOpen),
-          essentialId: entry.essentialId || "",
-          tab: entry.tab || null,
-        });
-      };
-
-      // 1. Open browser tabs first (prioritize active / recent non-blank tabs in active workspace)
-      if (this.win.gBrowser?.tabs) {
-        const spatial = this.win.gMozaikaSpatial;
-        const pinPeek = this.win.gMozaikaPinPeek || this.win.gMozaikaEssentials;
-        const wsEnabled = Boolean(spatial?.isWorkspacesEnabled?.());
-        const rawTabs = Array.from(this.win.gBrowser.tabs).filter((t) => {
-          if (!t || t.closing) return false;
-          if (!wsEnabled) return true;
-          if (t.pinned || t.getAttribute?.("pinned") === "true") {
-            return true;
-          }
-          return spatial.isTabVisibleInActiveWorkspace(t);
-        });
-        const selected = this.win.gBrowser.selectedTab;
-        const orderedTabs =
-          selected && rawTabs.includes(selected)
-            ? [selected, ...rawTabs.filter((t) => t !== selected)]
-            : rawTabs;
-        for (const tab of orderedTabs) {
-          const url = tab.linkedBrowser?.currentURI?.spec || "";
-          if (!url || /^about:(blank|newtab|home)/i.test(url)) continue;
-          const host = this.extractHostname(url);
-          const matchedEss = essentialApps.find(
-            (a) => a?.url && (a.url === url || (host && this.extractHostname(a.url) === host))
-          );
-          pushEntry({
-            id: matchedEss?.id || `tab-${host}`,
-            title: matchedEss?.title || tab.getAttribute?.("label") || tab.label || host || url,
-            url,
-            icon: matchedEss?.icon || tab.getAttribute?.("image") || "",
-            isOpen: true,
-            essentialId: matchedEss?.id || "",
-            tab,
-          });
-        }
-      }
-
-      // 2. Pinned Essential Apps
-      for (const app of essentialApps) {
-        pushEntry({
-          id: app.id,
-          title: app.title || this.extractHostname(app.url),
-          url: app.url,
-          icon: app.icon || "",
-          essentialId: app.id || "",
-          isOpen: false,
-        });
-      }
-
-      // 3. Cached recent visited sites from Places
-      for (const place of this._cachedRecentPlaces) {
-        pushEntry(place);
-      }
-
-      // 4. Fallback defaults so new profiles & test environments always render a clean strip
-      for (const def of this._getFallbackRecentApps()) {
-        pushEntry(def);
-      }
-
-      return results;
-    }
-
     getBookmarks(limit = 6) {
       if (Array.isArray(this._cachedBookmarks) && this._cachedBookmarks.length > 0) {
         return this._cachedBookmarks.slice(0, limit);
@@ -2104,8 +1981,8 @@
           FROM moz_bookmarks b
           JOIN moz_places h ON b.fk = h.id
           WHERE b.type = 1
-            AND h.url NOT LIKE 'place:%'
-            AND h.url NOT LIKE 'about:%'
+            AND substr(h.url, 1, 6) <> 'place:'
+            AND substr(h.url, 1, 6) <> 'about:'
           ORDER BY b.lastModified DESC, b.dateAdded DESC
           LIMIT 8
           `
@@ -2132,10 +2009,10 @@
           FROM moz_places h
           WHERE h.hidden = 0
             AND h.frecency <> 0
-            AND h.url NOT LIKE 'place:%'
-            AND h.url NOT LIKE 'about:%'
+            AND substr(h.url, 1, 6) <> 'place:'
+            AND substr(h.url, 1, 6) <> 'about:'
           ORDER BY h.last_visit_date DESC, h.frecency DESC
-          LIMIT 8
+          LIMIT 12
           `
         );
         if (Array.isArray(recRows) && recRows.length > 0) {
@@ -2153,19 +2030,65 @@
 
         if (this.isOpen && !String(this._userTypedQuery || "").trim()) {
           this.renderQuickHub();
+          this.setQuickHubVisible(true);
         }
       } catch (_) {}
     }
 
+    async _refreshDefaultEngine() {
+      if (typeof ChromeUtils === "undefined" || typeof ChromeUtils.importESModule !== "function") {
+        return;
+      }
+      try {
+        const { SearchService } = ChromeUtils.importESModule(
+          "moz-src:///toolkit/components/search/SearchService.sys.mjs"
+        );
+        await SearchService.init();
+        const engine = await SearchService.getDefault();
+        if (engine) {
+          this._defaultEngineObj = engine;
+          this._defaultEngineName = String(engine.name || "Google");
+          const input = this.doc.getElementById("mozaika-palette-input");
+          if (input && input.placeholder !== "Opening Google Voice Search…") {
+            input.placeholder = `Search with ${this._defaultEngineName}, history, or enter address`;
+          }
+        }
+      } catch (_) {}
+    }
+
+    _buildSearchUrl(query) {
+      const q = String(query || "").trim();
+      if (this._defaultEngineObj && typeof this._defaultEngineObj.getSubmission === "function") {
+        try {
+          const sub = this._defaultEngineObj.getSubmission(q);
+          if (sub?.uri?.spec) return sub.uri.spec;
+        } catch (_) {}
+      }
+      return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+    }
+
     async queryPlacesMatches(query) {
       const q = String(query || "").trim();
-      if (!q || q.startsWith(">")) return [];
+      if (!q) return [];
       const placesUtils = await this._getPlacesUtils();
       if (!placesUtils?.promiseDBConnection) return [];
+      const tokens = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 5);
+      if (!tokens.length) return [];
       try {
         const db = await placesUtils.promiseDBConnection();
-        const escaped = q.replace(/[/%_]/g, "/$&");
-        const likePattern = `%${escaped}%`;
+        const params = {};
+        const tokenClauses = tokens.map((tok, i) => {
+          const pName = `q${i}`;
+          params[pName] = `%${tok.replace(/[/%_]/g, "/$&")}%`;
+          return `(
+            h.title LIKE :${pName} ESCAPE '/'
+            OR h.url LIKE :${pName} ESCAPE '/'
+            OR EXISTS(
+              SELECT 1 FROM moz_bookmarks b
+              WHERE b.fk = h.id AND b.type = 1 AND b.title LIKE :${pName} ESCAPE '/'
+            )
+          )`;
+        });
         const rows = await db.executeCached(
           `
           SELECT h.url AS url,
@@ -2175,24 +2098,17 @@
                   WHERE b.fk = h.id AND b.type = 1 AND b.title NOTNULL
                   ORDER BY b.lastModified DESC LIMIT 1) AS btitle
           FROM moz_places h
-          WHERE (
-              h.title LIKE :q ESCAPE '/'
-              OR h.url LIKE :q ESCAPE '/'
-              OR EXISTS(
-                SELECT 1 FROM moz_bookmarks b
-                WHERE b.fk = h.id AND b.type = 1 AND b.title LIKE :q ESCAPE '/'
-              )
-            )
-            AND h.url NOT LIKE 'place:%'
-            AND h.url NOT LIKE 'about:%'
+          WHERE ${tokenClauses.join(" AND ")}
+            AND substr(h.url, 1, 6) <> 'place:'
+            AND substr(h.url, 1, 6) <> 'about:'
             AND (
               (h.hidden = 0 AND h.frecency <> 0)
               OR EXISTS(SELECT 1 FROM moz_bookmarks b WHERE b.fk = h.id AND b.type = 1)
             )
-          ORDER BY isBookmark DESC, h.frecency DESC, h.last_visit_date DESC
-          LIMIT 5
+          ORDER BY h.frecency DESC, h.last_visit_date DESC, isBookmark DESC
+          LIMIT 8
           `,
-          { q: likePattern }
+          params
         );
         return await Promise.all(
           rows.map(async (row) => {
@@ -2214,7 +2130,8 @@
     }
 
     getMatchingBookmarksAndHistory(q) {
-      if (!q) return [];
+      const tokens = String(q || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+      if (!tokens.length) return [];
       const matches = [];
       const seen = new Set();
 
@@ -2224,30 +2141,30 @@
         const key = url.replace(/\/+$/, "").toLowerCase();
         if (seen.has(key)) return;
         const hay = `${entry.title || ""} ${url}`.toLowerCase();
-        if (!hay.includes(q)) return;
+        if (!tokens.every((tok) => hay.includes(tok))) return;
         seen.add(key);
         matches.push({
           type: isBookmark ? "bookmark" : "history",
-          badge: isBookmark ? "BOOKMARK" : "HISTORY",
+          group: "history",
+          badge: isBookmark ? "Bookmark" : "History",
           title: String(entry.title || this.extractHostname(url) || url),
-          subtitle: url,
+          subtitle: this.extractHostname(url) || url,
           icon: entry.icon || "",
           fillValue: url,
-          shortcut: "↵",
           run: (shiftKey) => this.navigateToUrl(url, shiftKey),
         });
       };
 
-      for (const bm of this.getBookmarks(8)) {
-        tryAdd(bm, true);
-      }
       for (const pl of this._placesHistoryMatches) {
         tryAdd(pl, Boolean(pl.isBookmark));
       }
       for (const rec of this._cachedRecentPlaces) {
         tryAdd(rec, false);
       }
-      return matches.slice(0, 5);
+      for (const bm of this.getBookmarks(10)) {
+        tryAdd(bm, true);
+      }
+      return matches.slice(0, 6);
     }
 
     _buildGlyphBadge(iconUrl, label) {
@@ -2273,71 +2190,57 @@
         hubEl.replaceChildren();
       }
 
-      const recentApps = this.getRecentApps(6);
+      // Recent History from Places
+      const recentHistory = Array.isArray(this._cachedRecentPlaces)
+        ? this._cachedRecentPlaces.slice(0, 4)
+        : [];
+      if (recentHistory.length > 0) {
+        const histSection = this.createHTML("div");
+        histSection.className = "mozaika-quick-hub-section";
+        histSection.setAttribute("data-section", "recent-history");
 
-      // Section 1: Recent Apps
-      if (recentApps.length > 0) {
-        const appSection = this.createHTML("div");
-        appSection.className = "mozaika-quick-hub-section";
-        appSection.setAttribute("data-section", "recent-apps");
+        const histHeader = this.createHTML("div");
+        histHeader.className = "mozaika-quick-hub-header";
+        histHeader.textContent = "Recent History";
+        histSection.appendChild(histHeader);
 
-        const appHeader = this.createHTML("div");
-        appHeader.className = "mozaika-quick-hub-header";
-        appHeader.textContent = "Recent Apps";
-        appSection.appendChild(appHeader);
-
-        const appGrid = this.createHTML("div");
-        appGrid.className = "mozaika-quick-apps-grid";
-        for (const app of recentApps) {
+        const histList = this.createHTML("div");
+        histList.className = "mozaika-quick-history-list";
+        for (const entry of recentHistory) {
+          if (!entry?.url) continue;
           const btn = this.createHTML("button");
           btn.type = "button";
-          btn.className = "mozaika-quick-app-card";
-          btn.title = `${app.title} — ${app.url}`;
-          if (app.isOpen) {
-            btn.classList.add("is-open");
-          }
+          btn.className = "mozaika-quick-history-item";
+          btn.title = entry.url;
 
-          const iconWrap = this.createHTML("span");
-          iconWrap.className = "mozaika-quick-app-icon";
-          iconWrap.appendChild(this._buildGlyphBadge(app.icon, app.title));
-          if (app.isOpen) {
-            const dot = this.createHTML("span");
-            dot.className = "mozaika-quick-app-dot";
-            iconWrap.appendChild(dot);
-          }
+          const iconEl = this.createHTML("span");
+          iconEl.className = "mozaika-quick-history-icon";
+          iconEl.appendChild(this._buildGlyphBadge(entry.icon, entry.title));
 
-          const labelEl = this.createHTML("span");
-          labelEl.className = "mozaika-quick-app-title";
-          labelEl.textContent = app.title;
+          const textWrap = this.createHTML("span");
+          textWrap.className = "mozaika-quick-history-text";
+          const titleEl = this.createHTML("span");
+          titleEl.className = "mozaika-quick-history-title";
+          titleEl.textContent = String(entry.title || this.extractHostname(entry.url) || entry.url);
+          const domainEl = this.createHTML("span");
+          domainEl.className = "mozaika-quick-history-domain";
+          domainEl.textContent = this.extractHostname(entry.url) || entry.url;
+          textWrap.appendChild(titleEl);
+          textWrap.appendChild(domainEl);
 
-          btn.appendChild(iconWrap);
-          btn.appendChild(labelEl);
+          btn.appendChild(iconEl);
+          btn.appendChild(textWrap);
           btn.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
-            if (app.tab && this.win.gBrowser && !e.shiftKey) {
-              this.close();
-              const spatial = this.win.gMozaikaSpatial;
-              const activeSession = spatial?.getActiveSession?.();
-              if (activeSession?.tabs?.includes(app.tab)) {
-                spatial.focusTabInSession(activeSession, app.tab, { animate: true });
-              } else {
-                this.win.gBrowser.selectedTab = app.tab;
-              }
-              return;
-            }
-            const pinPeek = this.win.gMozaikaPinPeek || this.win.gMozaikaEssentials;
-            if (app.essentialId && typeof pinPeek?.activateEssentialApp === "function" && !e.shiftKey) {
-              this.close();
-              pinPeek.activateEssentialApp(app.essentialId);
-              return;
-            }
-            this.navigateToUrl(app.url, e.shiftKey);
+            this.navigateToUrl(entry.url, e.shiftKey);
           });
-          appGrid.appendChild(btn);
+          histList.appendChild(btn);
         }
-        appSection.appendChild(appGrid);
-        hubEl.appendChild(appSection);
+        if (histList.children?.length > 0) {
+          histSection.appendChild(histList);
+          hubEl.appendChild(histSection);
+        }
       }
     }
 
@@ -2363,7 +2266,7 @@
         return [];
       }
       const q = String(query || "").trim();
-      if (!q || q.length < 2 || q.startsWith(">")) return [];
+      if (!q || q.length < 2) return [];
 
       // CRITICAL: Do NOT fetch search suggestions for URLs!
       // Pasting a link should navigate to the link directly, never tokenize into broken strings!
@@ -2380,6 +2283,10 @@
           );
           await SearchService.init();
           const engine = await SearchService.getDefault();
+          if (engine) {
+            this._defaultEngineObj = engine;
+            this._defaultEngineName = String(engine.name || "Google");
+          }
           if (engine && SearchSuggestionController) {
             if (!this._geckoSuggestionCtrl) {
               this._geckoSuggestionCtrl = new SearchSuggestionController();
@@ -2398,7 +2305,7 @@
               if (str && !merged.includes(str)) merged.push(str);
             }
             if (merged.length > 0) {
-              return merged.slice(0, 6);
+              return merged.slice(0, 5);
             }
           }
         } catch (_) {}
@@ -2422,211 +2329,6 @@
       return [];
     }
 
-    /* ========================================================================
-       Mozaika Workspace Commands
-       ======================================================================== */
-
-    getBuiltInCommands() {
-      const spatial = this.win.gMozaikaSpatial;
-      const pinPeek = this.win.gMozaikaPinPeek;
-      return [
-        {
-          type: "command",
-          badge: "OPEN CANVAS",
-          title: "Start Split View or Add Next Tab into 2D Split (2 → 3 → 4 Tabs)",
-          shortcut: "Alt+V",
-          run: () => spatial?.addTabToSplitOrCreate(),
-        },
-        {
-          type: "command",
-          badge: "LAYOUT",
-          title: "Cycle Split-View Topology (2-Cols / 2-Rows / 3-Grid / 3-Stage / 3-Cols / 2x2)",
-          shortcut: "Alt+S",
-          run: () => spatial?.cycleTopology(),
-        },
-        {
-          type: "command",
-          badge: "JUGGLE",
-          title: "Carousel Juggle to Next Split Window (84% Main Stage / 16% Peek)",
-          shortcut: "Alt+J",
-          run: () => {
-            const s = spatial?.getActiveSession();
-            if (s && s.tabs.length >= 2) {
-              const nextIdx = (s.focusedIndex + 1) % s.tabs.length;
-              spatial.focusTabInSession(s, s.tabs[nextIdx], { animate: true });
-            }
-          },
-        },
-        {
-          type: "command",
-          badge: "BALANCE",
-          title: "Balance All Split Windows Equal (50/50)",
-          shortcut: "Alt+E",
-          run: () => {
-            const s = spatial?.getActiveSession();
-            if (s) {
-              s.colSplit = s.topology === "3-cols" ? 33.33 : 50;
-              s.colSplit2 = 66.67;
-              s.rowSplit = 50;
-              s.isEqualized = true;
-              spatial.applySessionLayout(s, { animate: true });
-              spatial.showStatusToast("Balanced Split (50% / 50%)");
-            }
-          },
-        },
-        {
-          type: "command",
-          badge: "FULLSCREEN",
-          title: "Fullscreen Focused Split Window (Hide Other Split Tabs, Keep Cycling)",
-          shortcut: "Alt+F",
-          run: () => spatial?.toggleSplitFullscreen(),
-        },
-        {
-          type: "command",
-          badge: "COMPACT",
-          title: "Toggle Auto-Hide Vertical Tabs on Hover (Zen / Arc Compact Sidebar)",
-          shortcut: "Alt+C",
-          run: () => spatial?.toggleCompactSidebar(),
-        },
-        {
-          type: "command",
-          badge: "COMPACT",
-          title: "Toggle Auto-Hide Top Bar on Hover (Zen / Arc Compact Top Bar)",
-          shortcut: "Alt+T",
-          run: () => spatial?.toggleCompactTopbar(),
-        },
-        {
-          type: "command",
-          badge: "COMPACT",
-          title: "Toggle Full Compact Mode (Both Vertical Tabs & Top Bar Auto-Hide)",
-          shortcut: "Ctrl+Alt+C",
-          run: () => spatial?.toggleCompactBoth(),
-        },
-        {
-          type: "command",
-          badge: "UNSPLIT",
-          title: "Exit Split View Back to Single Tabs",
-          shortcut: "Alt+U",
-          run: () => spatial?.unsplitCurrentSession(),
-        },
-        {
-          type: "command",
-          badge: "ESSENTIALS",
-          title: "Pin / Unpin Current Tab in Essential Apps Dock",
-          run: () => pinPeek?.toggleEssentialForTab(this.win.gBrowser?.selectedTab),
-        },
-        {
-          type: "command",
-          badge: "PINS DRAWER",
-          title: "Open Pinned Essential Apps Pins Drawer",
-          shortcut: "Ctrl+Space",
-          run: () => pinPeek?.toggleDrawerPopover?.() || pinPeek?.toggleAppDrawerPopover?.(),
-        },
-        {
-          type: "command",
-          badge: "PIN LOCK",
-          title: "Lock Current Tab Home URL / Reset Drifted Pinned App",
-          shortcut: "Alt+R",
-          run: () => pinPeek?.resetCurrentPinnedTab(),
-        },
-        {
-          type: "command",
-          badge: "PEEK",
-          title: "Open Floating Peek Preview Window",
-          shortcut: "Alt+P",
-          run: () => pinPeek?.openPeek(),
-        },
-        {
-          type: "command",
-          badge: "OVERVIEW",
-          title: "Open Bird's-Eye Workspace Overview (All Pages in 3-Column Containers)",
-          shortcut: "Alt+W",
-          run: () => (this.win.gMozaikaBirdsEye || spatial?.birdseye)?.toggleOverview(),
-        },
-        ...(spatial?.isWorkspacesEnabled?.()
-          ? [
-              ...(spatial.getWorkspaces?.() || []).map((ws, idx) => ({
-                type: "command",
-                badge: "WORKSPACE",
-                title: `Switch Workspace: ${ws.name}`,
-                shortcut: idx < 9 ? `Alt+${idx + 1}` : undefined,
-                run: () => spatial.switchWorkspace(ws.id),
-              })),
-              {
-                type: "command",
-                badge: "WORKSPACE",
-                title: "Workspace: Next Workspace",
-                shortcut: this.win.MozaikaShortcuts?.getShortcut?.("workspaceNext") || "Alt+]",
-                run: () => spatial.cycleWorkspace(1),
-              },
-              {
-                type: "command",
-                badge: "WORKSPACE",
-                title: "Workspace: Previous Workspace",
-                shortcut: this.win.MozaikaShortcuts?.getShortcut?.("workspacePrev") || "Alt+[",
-                run: () => spatial.cycleWorkspace(-1),
-              },
-              {
-                type: "command",
-                badge: "WORKSPACE",
-                title: "Workspace: Create New Workspace",
-                run: () => spatial.openWorkspaceEditorPopover(null),
-              },
-            ]
-          : []),
-        {
-          type: "command",
-          badge: "THEME",
-          title: "Theme: Preset — Obsidian Carbon (Default)",
-          run: () => (this.win.gMozaikaTheme || spatial?.theme)?.setPreset("obsidian-carbon"),
-        },
-        {
-          type: "command",
-          badge: "THEME",
-          title: "Theme: Preset — Arc Violet",
-          run: () => (this.win.gMozaikaTheme || spatial?.theme)?.setPreset("arc-violet"),
-        },
-        {
-          type: "command",
-          badge: "THEME",
-          title: "Theme: Preset — Nord Frost",
-          run: () => (this.win.gMozaikaTheme || spatial?.theme)?.setPreset("nord-frost"),
-        },
-        {
-          type: "command",
-          badge: "THEME",
-          title: "Theme: Preset — Zen Sage",
-          run: () => (this.win.gMozaikaTheme || spatial?.theme)?.setPreset("zen-sage"),
-        },
-        {
-          type: "command",
-          badge: "THEME",
-          title: "Theme: Preset — Midnight OLED",
-          run: () => (this.win.gMozaikaTheme || spatial?.theme)?.setPreset("midnight-oled"),
-        },
-        {
-          type: "command",
-          badge: "NATIVE",
-          title: "Toggle Native Firefox De-Bloat (Hide AI, Pocket, Firefox View & Bloat Menus)",
-          run: () => (this.win.gMozaikaDebloat || spatial?.debloat)?.toggleDebloat(),
-        },
-        {
-          type: "command",
-          badge: "SETTINGS",
-          title: "Open Mozaika Workspace Settings (about:preferences#mozaika)",
-          shortcut: "about:mozaika",
-          run: () => this.win.gMozaikaPreferences?.openPreferencesPane(),
-        },
-        {
-          type: "command",
-          badge: "HOT RELOAD",
-          title: "Hot-Reload Mozaika UI & Styles from Disk",
-          shortcut: "Ctrl+Alt+R",
-          run: () => this.win.gMozaikaDevLoader?.reloadAll(),
-        },
-      ];
-    }
-
     getIconSVG(item) {
       if (item.icon && (String(item.icon).startsWith("data:") || String(item.icon).startsWith("https://") || String(item.icon).startsWith("http://"))) {
         return `<img class="mozaika-palette-favicon" src="${this.escapeHTML(item.icon)}" alt="" />`;
@@ -2637,11 +2339,8 @@
       if (item.type === "history") {
         return `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"></circle><polyline points="8 4.8 8 8 10.4 9.6"></polyline></svg>`;
       }
-      if (item.type === "suggestion") {
-        return `<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"></circle><line x1="10.4" y1="10.4" x2="14" y2="14"></line></svg>`;
-      }
       if (item.type === "tab") {
-        if (String(item.badge || "").startsWith("SPLIT")) {
+        if (String(item.badge || "").startsWith("Split")) {
           return `<svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><line x1="8" y1="2.5" x2="8" y2="13.5"></line></svg>`;
         }
         return `<svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><line x1="1.5" y1="6" x2="14.5" y2="6"></line></svg>`;
@@ -2649,22 +2348,12 @@
       if (item.type === "url") {
         return `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"></circle><line x1="2" y1="8" x2="14" y2="8"></line><path d="M8 2a9.5 9.5 0 0 1 0 12 9.5 9.5 0 0 1 0-12z"></path></svg>`;
       }
-      const b = String(item.badge || "");
-      if (b === "THEME") {
-        return `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"></circle><circle cx="6" cy="6.5" r="1" fill="currentColor"></circle><circle cx="10" cy="6.5" r="1" fill="currentColor"></circle><circle cx="8" cy="10" r="1" fill="currentColor"></circle></svg>`;
-      }
-      if (b === "FULLSCREEN") {
-        return `<svg viewBox="0 0 16 16"><polyline points="10 2 14 2 14 6"></polyline><polyline points="6 14 2 14 2 10"></polyline><line x1="14" y1="2" x2="9.5" y2="6.5"></line><line x1="2" y1="14" x2="6.5" y2="9.5"></line></svg>`;
-      }
-      if (b === "SETTINGS") {
-        return `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"></circle><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"></path></svg>`;
-      }
-      return `<svg viewBox="0 0 16 16"><polyline points="5 4 9 8 5 12"></polyline><line x1="10" y1="12" x2="13" y2="12"></line></svg>`;
+      return `<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"></circle><line x1="10.4" y1="10.4" x2="14" y2="14"></line></svg>`;
     }
 
     highlightMatchHTML(text, query) {
       const str = String(text || "");
-      const q = String(query || "").trim().replace(/^>\s*/, "");
+      const q = String(query || "").trim();
       if (!q) return this.escapeHTML(str);
       const lowerStr = str.toLowerCase();
       const lowerQ = q.toLowerCase();
@@ -2692,75 +2381,61 @@
     collectItems(query = "", liveSuggestions = []) {
       const raw = String(query || "").trim();
       const q = raw.toLowerCase();
-      const isCommandMode = raw.startsWith(">");
-      const cmdQuery = isCommandMode ? raw.slice(1).trim().toLowerCase() : q;
       const items = [];
       const spatial = this.win.gMozaikaSpatial;
       const activeSession = spatial?.getActiveSession();
       const seenUrls = new Set();
 
-      // 1. If in command mode
-      if (isCommandMode) {
-        for (const cmd of this.getBuiltInCommands()) {
-          if (!cmdQuery || `${cmd.title} ${cmd.badge}`.toLowerCase().includes(cmdQuery)) {
-            items.push({
-              ...cmd,
-              fillValue: `> ${cmd.title}`,
-            });
-          }
-        }
-        return items;
-      }
-
-      // If no query, return empty list (Recent Apps & Bookmarks Quick Hub renders instead)
+      // If no query, return empty list (Recent History Bento Hub renders instead when available)
       if (!raw) {
         return [];
       }
 
-      // 2. Primary Google Search / URL Navigation Item
+      const engineName = this._defaultEngineName || "Google";
+
+      // 1. Primary Search / Direct URL Navigation Item
       const isUrl = this.isUrl(raw);
       if (isUrl) {
         const fullUrl = this.normalizeUrl(raw);
         seenUrls.add(fullUrl.replace(/\/+$/, "").toLowerCase());
         items.push({
           type: "url",
+          group: "search",
           badge: "NAVIGATE",
+          displayBadge: "Visit",
           title: `Open ${raw}`,
           subtitle: fullUrl,
           fillValue: raw,
           isPrimaryQuery: true,
-          shortcut: "↵",
           run: (shiftKey) => this.navigateToUrl(fullUrl, shiftKey),
         });
       } else {
         items.push({
           type: "suggestion",
+          group: "search",
           badge: "GOOGLE",
-          title: `Search Google for "${raw}"`,
-          subtitle: "Press Enter to Search",
+          title: raw,
+          subtitle: `Search with ${engineName}`,
           fillValue: raw,
           isPrimaryQuery: true,
-          shortcut: "↵",
           run: (shiftKey) => {
-            const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(raw)}`;
-            this.navigateToUrl(searchUrl, shiftKey);
+            this.navigateToUrl(this._buildSearchUrl(raw), shiftKey);
           },
         });
 
-        // 3. Live Google / Search Engine Suggestions (Only for search keywords, never for URLs!)
+        // 2. Live Search Suggestions (toolbar-clean)
         if (Array.isArray(liveSuggestions)) {
-          for (const sug of liveSuggestions) {
+          for (const sug of liveSuggestions.slice(0, 5)) {
             if (sug && sug.toLowerCase() !== q) {
               items.push({
                 type: "suggestion",
+                group: "search",
                 badge: "SUGGEST",
                 title: sug,
                 query: sug,
                 fillValue: sug,
-                shortcut: "↵",
                 run: (shiftKey) => {
-                  const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(sug)}`;
-                  this.navigateToUrl(searchUrl, shiftKey);
+                  this.navigateToUrl(this._buildSearchUrl(sug), shiftKey);
                 },
               });
             }
@@ -2768,30 +2443,28 @@
         }
       }
 
-      // 4. Matching Open Tabs and Split Windows
+      // 3. Matching Open Tabs
       if (this.win.gBrowser) {
         const tabs = spatial ? spatial.getOperableTabs() : Array.from(this.win.gBrowser.tabs);
+        const tokens = q.split(/\s+/).filter(Boolean);
         for (const tab of tabs) {
           const inSplit = Boolean(activeSession?.tabs?.includes(tab));
           const splitIdx = inSplit ? activeSession.tabs.indexOf(tab) + 1 : 0;
           const title = tab.getAttribute?.("label") || tab.label || "Untitled";
           const url = tab.linkedBrowser?.currentURI?.spec || "";
+          if (!url && title === "Untitled") continue;
           const searchStr = `${title} ${url}`.toLowerCase();
 
-          if (searchStr.includes(q)) {
+          if (tokens.every((tok) => searchStr.includes(tok))) {
             if (url) seenUrls.add(url.replace(/\/+$/, "").toLowerCase());
             items.push({
               type: "tab",
-              badge: inSplit ? `SPLIT #${splitIdx}` : "TAB",
+              group: "history",
+              badge: inSplit ? `Split #${splitIdx}` : "Open tab",
               title,
-              subtitle: url,
+              subtitle: this.extractHostname(url) || url,
+              icon: tab.getAttribute?.("image") || "",
               fillValue: url || title,
-              shortcut:
-                tab === this.win.gBrowser.selectedTab
-                  ? "Focused"
-                  : inSplit
-                  ? "Split"
-                  : "Switch",
               run: () => {
                 if (inSplit && activeSession) {
                   spatial.focusTabInSession(activeSession, tab, { animate: true });
@@ -2804,22 +2477,12 @@
         }
       }
 
-      // 5. Matching Bookmarks & History
+      // 4. Matching Browsing History & Bookmarks
       for (const bm of this.getMatchingBookmarksAndHistory(q)) {
-        const key = String(bm.subtitle || "").replace(/\/+$/, "").toLowerCase();
-        if (key && seenUrls.has(key)) continue;
-        if (key) seenUrls.add(key);
+        const rawUrl = String(bm.fillValue || bm.subtitle || "").replace(/\/+$/, "").toLowerCase();
+        if (rawUrl && seenUrls.has(rawUrl)) continue;
+        if (rawUrl) seenUrls.add(rawUrl);
         items.push(bm);
-      }
-
-      // 6. Matching Workspace Commands
-      for (const cmd of this.getBuiltInCommands()) {
-        if (`${cmd.title} ${cmd.badge}`.toLowerCase().includes(q)) {
-          items.push({
-            ...cmd,
-            fillValue: cmd.title,
-          });
-        }
       }
 
       return items;
@@ -2845,33 +2508,30 @@
       this.setQuickHubVisible(false);
       this.renderItems(value, []);
 
-      // Fetch debounced search suggestions + Places bookmarks/history matches
-      if (!trimmed.startsWith(">")) {
-        const qSeq = ++this._placesQuerySeq;
-        this._debounceTimer = this.win.setTimeout(async () => {
-          if (this._lastQuery === value && this.isOpen) {
-            const [suggestions, places] = await Promise.all([
-              trimmed.length >= 2 ? this.fetchSearchSuggestions(value) : Promise.resolve([]),
-              this.queryPlacesMatches(trimmed),
-            ]);
-            if (this._lastQuery === value && this.isOpen && qSeq === this._placesQuerySeq) {
-              this._placesHistoryMatches = Array.isArray(places) ? places : [];
-              this.renderItems(value, suggestions);
-            }
+      // Fetch debounced search suggestions + Places browsing history/bookmarks matches
+      const qSeq = ++this._placesQuerySeq;
+      this._debounceTimer = this.win.setTimeout(async () => {
+        if (this._lastQuery === value && this.isOpen) {
+          const [suggestions, places] = await Promise.all([
+            trimmed.length >= 2 ? this.fetchSearchSuggestions(value) : Promise.resolve([]),
+            this.queryPlacesMatches(trimmed),
+          ]);
+          if (this._lastQuery === value && this.isOpen && qSeq === this._placesQuerySeq) {
+            this._placesHistoryMatches = Array.isArray(places) ? places : [];
+            this.renderItems(value, suggestions);
           }
-        }, 90);
-      }
+        }
+      }, 80);
     }
 
     renderItems(query = "", liveSuggestions = []) {
       const listEl = this.doc.getElementById("mozaika-palette-list");
       if (!listEl) return;
       const card = this.doc.getElementById("mozaika-search-card") || listEl.closest?.(".mozaika-search-outer-pill");
-      const footerEl = this.doc.getElementById("mozaika-palette-footer");
 
       const raw = String(query || "").trim();
       if (card?.dataset) {
-        card.dataset.mode = raw.startsWith(">") ? "command" : this.isUrl(raw) ? "url" : "search";
+        card.dataset.mode = this.isUrl(raw) ? "url" : "search";
       }
 
       this.filteredItems = this.collectItems(query, liveSuggestions);
@@ -2879,16 +2539,14 @@
         this.selectedIndex = 0;
       }
       this.setHTML(listEl, "");
+      if (typeof listEl.replaceChildren === "function") {
+        listEl.replaceChildren();
+      }
 
-      // When query is empty or has no items, hide list/footer cleanly and display Quick Hub when empty
+      // When query is empty or has no items, display Quick Hub on empty query
       if (this.filteredItems.length === 0) {
         listEl.style.display = "none";
         card?.classList.remove("expanded");
-        if (footerEl) {
-          footerEl.hidden = true;
-          footerEl.setAttribute?.("hidden", "true");
-          footerEl.style.display = "none";
-        }
         if (!raw) {
           this.renderQuickHub();
           this.setQuickHubVisible(true);
@@ -2901,51 +2559,78 @@
       this.setQuickHubVisible(false);
       listEl.style.display = "block";
       card?.classList.add("expanded");
-      if (footerEl) {
-        footerEl.hidden = false;
-        footerEl.removeAttribute?.("hidden");
-        footerEl.style.display = "flex";
-      }
 
+      const searchGroupItems = [];
+      const historyGroupItems = [];
       this.filteredItems.forEach((item, idx) => {
-        const row = this.createHTML("div");
-        row.className = "mozaika-palette-item";
-        if (idx === this.selectedIndex) row.classList.add("selected");
+        const entry = { item, idx };
+        if (item.group === "history") {
+          historyGroupItems.push(entry);
+        } else {
+          searchGroupItems.push(entry);
+        }
+      });
 
-        const badgeHTML =
-          item.badge && item.badge !== "GOOGLE" && item.badge !== "SUGGEST"
-            ? `<span class="mozaika-palette-badge">${this.escapeHTML(item.badge)}</span>`
+      const renderBentoGroup = (entries, headerLabel) => {
+        if (!entries.length) return;
+        const groupEl = this.createHTML("div");
+        groupEl.className = "mozaika-palette-group";
+        if (headerLabel) {
+          const headerEl = this.createHTML("div");
+          headerEl.className = "mozaika-palette-group-header";
+          headerEl.textContent = headerLabel;
+          groupEl.appendChild(headerEl);
+        }
+        const rowsWrap = this.createHTML("div");
+        rowsWrap.className = "mozaika-palette-group-items";
+
+        for (const { item, idx } of entries) {
+          const row = this.createHTML("div");
+          row.className = "mozaika-palette-item";
+          if (idx === this.selectedIndex) row.classList.add("selected");
+
+          const pillText =
+            item.displayBadge ||
+            (item.badge && item.badge !== "GOOGLE" && item.badge !== "SUGGEST" && item.badge !== "SEARCH"
+              ? item.badge
+              : "");
+          const badgeHTML = pillText
+            ? `<span class="mozaika-palette-badge">${this.escapeHTML(pillText)}</span>`
             : "";
 
-        this.setHTML(
-          row,
-          `
-          <div class="mozaika-palette-item-left">
-            <span class="mozaika-palette-icon" title="${this.escapeHTML(item.badge)}">${this.getIconSVG(item)}</span>
-            <div class="mozaika-palette-text">
-              <div class="mozaika-palette-title">${this.highlightMatchHTML(item.title, query)}</div>
-              ${item.subtitle ? `<div class="mozaika-palette-sub">${this.escapeHTML(item.subtitle)}</div>` : ""}
+          this.setHTML(
+            row,
+            `
+            <div class="mozaika-palette-item-left">
+              <span class="mozaika-palette-icon" title="${this.escapeHTML(pillText || "Search")}">${this.getIconSVG(item)}</span>
+              <div class="mozaika-palette-text">
+                <div class="mozaika-palette-title">${this.highlightMatchHTML(item.title, query)}</div>
+                ${item.subtitle ? `<div class="mozaika-palette-sub">${this.escapeHTML(item.subtitle)}</div>` : ""}
+              </div>
             </div>
-          </div>
-          <div class="mozaika-palette-item-right">
-            ${badgeHTML}
-            ${item.shortcut ? `<span class="mozaika-palette-kbd">${this.escapeHTML(item.shortcut)}</span>` : ""}
-          </div>
-          `
-        );
+            ${badgeHTML ? `<div class="mozaika-palette-item-right">${badgeHTML}</div>` : ""}
+            `
+          );
 
-        row.addEventListener("mouseenter", () => {
-          this.selectedIndex = idx;
-          this.updateSelectionHighlight({ syncInput: false });
-        });
+          row.addEventListener("mouseenter", () => {
+            this.selectedIndex = idx;
+            this.updateSelectionHighlight({ syncInput: false });
+          });
 
-        row.addEventListener("click", (e) => {
-          this.selectedIndex = idx;
-          this.executeSelected(e.shiftKey, query);
-        });
+          row.addEventListener("click", (e) => {
+            this.selectedIndex = idx;
+            this.executeSelected(e.shiftKey, query);
+          });
 
-        listEl.appendChild(row);
-      });
+          rowsWrap.appendChild(row);
+        }
+
+        groupEl.appendChild(rowsWrap);
+        listEl.appendChild(groupEl);
+      };
+
+      renderBentoGroup(searchGroupItems, historyGroupItems.length ? "Suggestions" : "");
+      renderBentoGroup(historyGroupItems, "History & Open Tabs");
     }
 
     updateSelectionHighlight(options = {}) {
@@ -2987,8 +2672,7 @@
         if (this.isUrl(q)) {
           this.navigateToUrl(q, shiftKey);
         } else {
-          const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
-          this.navigateToUrl(searchUrl, shiftKey);
+          this.navigateToUrl(this._buildSearchUrl(q), shiftKey);
         }
       }
     }
@@ -3003,6 +2687,7 @@
       this._userTypedQuery = prefill;
       this._isArrowPreviewing = false;
       this.closeLensPopover();
+      this._refreshDefaultEngine();
       const card = this.doc.getElementById("mozaika-search-card");
       card?.classList.remove("expanded");
       card?.classList.remove("has-quick-hub");
@@ -3010,9 +2695,7 @@
         input.value = prefill;
         this.handleInputChange(prefill);
       }
-      if (!String(prefill || "").trim()) {
-        this.refreshQuickHubData();
-      }
+      this.refreshQuickHubData();
       overlay.hidden = false;
       overlay.removeAttribute("hidden");
       overlay.classList.add("open");
@@ -3037,17 +2720,11 @@
       card?.classList.remove("has-quick-hub");
       card?.classList.remove("lens-open");
       this.setQuickHubVisible(false);
-      const footerEl = this.doc.getElementById("mozaika-palette-footer");
-      if (footerEl) {
-        footerEl.hidden = true;
-        footerEl.setAttribute?.("hidden", "true");
-        footerEl.style.display = "none";
-      }
       const micBtn = this.doc.getElementById("mozaika-search-mic-btn");
       micBtn?.classList.remove("listening");
       const input = this.doc.getElementById("mozaika-palette-input");
       if (input && input.placeholder === "Opening Google Voice Search…") {
-        input.placeholder = "Search Google or type a URL, or '>' for commands…";
+        input.placeholder = "Search the web, history, or enter address";
       }
     }
 
@@ -3076,7 +2753,7 @@
     onKeyDown(event) {
       if (event._mozaikaHandled) return;
 
-      // 1. Ctrl + T: Intercept for Floating Search Bar if enabled
+      // Ctrl + T: Intercept for Floating Search Bar if enabled
       if (
         event.ctrlKey &&
         !event.altKey &&
@@ -3091,17 +2768,6 @@
           this.open();
           return;
         }
-      }
-
-      // 2. Toggle Floating Search Bar / Command Palette (customizable shortcut, default Ctrl+K)
-      const matchesFloating = window.MozaikaShortcuts
-        ? window.MozaikaShortcuts.matches(event, "floatingSearch")
-        : (event.ctrlKey && !event.altKey && !event.shiftKey && event.code === "KeyK");
-      if (matchesFloating) {
-        event._mozaikaHandled = true;
-        event.preventDefault();
-        event.stopPropagation();
-        this.toggle();
       }
     }
 

@@ -2094,11 +2094,31 @@ export const MozaikaMediaManager = {
       }
     }
 
+    const prevPlaying = els.playIcon?._mozaikaLastPlaying;
+    const playingChanged = prevPlaying !== undefined && prevPlaying !== playing;
+    if (els.playIcon) els.playIcon._mozaikaLastPlaying = playing;
+
+    const prevMuted = els.muteIcon?._mozaikaLastMuted;
+    const mutedChanged = prevMuted !== undefined && prevMuted !== muted;
+    if (els.muteIcon) els.muteIcon._mozaikaLastMuted = muted;
+
     if (els.playIcon?.path) {
       els.playIcon.path.setAttribute?.(
         "d",
         playing ? SIDEBAR_MEDIA_SVG_PATHS.pause : SIDEBAR_MEDIA_SVG_PATHS.play
       );
+      if (playingChanged && typeof els.playIcon.svg?.animate === "function") {
+        try {
+          for (const anim of els.playIcon.svg.getAnimations?.() || []) anim.cancel();
+          els.playIcon.svg.animate(
+            [
+              { opacity: 0.35, filter: "blur(2.5px)", transform: "scale(0.76)" },
+              { opacity: 1, filter: "blur(0px)", transform: "scale(1)" },
+            ],
+            { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+          );
+        } catch (_) {}
+      }
     }
     if (els.playPauseBtn) {
       els.playPauseBtn.setAttribute?.("aria-label", playing ? "Pause" : "Play");
@@ -2109,6 +2129,18 @@ export const MozaikaMediaManager = {
         "d",
         muted ? SIDEBAR_MEDIA_SVG_PATHS.muteOn : SIDEBAR_MEDIA_SVG_PATHS.muteOff
       );
+      if (mutedChanged && typeof els.muteIcon.svg?.animate === "function") {
+        try {
+          for (const anim of els.muteIcon.svg.getAnimations?.() || []) anim.cancel();
+          els.muteIcon.svg.animate(
+            [
+              { opacity: 0.35, filter: "blur(2px)", transform: "scale(0.78)" },
+              { opacity: 1, filter: "blur(0px)", transform: "scale(1)" },
+            ],
+            { duration: 165, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+          );
+        } catch (_) {}
+      }
     }
     if (els.muteBtn) {
       els.muteBtn.setAttribute?.("data-muted", muted ? "true" : "false");

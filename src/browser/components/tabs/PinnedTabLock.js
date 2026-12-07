@@ -35,40 +35,8 @@
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#bac3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3.6" y1="9" x2="20.4" y2="9"/><line x1="3.6" y1="15" x2="20.4" y2="15"/><path d="M11.5 3a17 17 0 0 0 0 18"/><path d="M12.5 3a17 17 0 0 1 0 18"/></svg>`
     );
 
-  const DEFAULT_ESSENTIAL_APPS = [
-    {
-      id: "app-github",
-      title: "GitHub",
-      url: "https://github.com/",
-      icon: "https://github.githubassets.com/favicons/favicon.svg",
-      userContextId: 0,
-      urlLockMode: "inherit",
-    },
-    {
-      id: "app-youtube",
-      title: "YouTube",
-      url: "https://www.youtube.com/",
-      icon: "https://www.youtube.com/favicon.ico",
-      userContextId: 0,
-      urlLockMode: "inherit",
-    },
-    {
-      id: "app-gmail",
-      title: "Gmail",
-      url: "https://mail.google.com/",
-      icon: "https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico",
-      userContextId: 0,
-      urlLockMode: "inherit",
-    },
-    {
-      id: "app-wikipedia",
-      title: "Wikipedia",
-      url: "https://www.wikipedia.org/",
-      icon: "https://www.wikipedia.org/static/apple-touch/wikipedia.png",
-      userContextId: 0,
-      urlLockMode: "inherit",
-    },
-  ];
+  // Fresh installs start clean with zero preloaded Essential / pinned tabs.
+  const DEFAULT_ESSENTIAL_APPS = [];
 
   const COMMON_SECOND_LEVEL_TLDS = new Set([
     "co.uk",
@@ -1967,21 +1935,27 @@
       dock.setAttribute("data-axis", isHoriz ? "horizontal" : "vertical");
 
       const horizHome = isHoriz ? this.doc.getElementById("mozaika-horiz-home-btn") : null;
+      const horizNav = isHoriz ? this.doc.getElementById("mozaika-horiz-nav-controls") : null;
       const refNode =
         (horizHome && horizHome.parentElement === targetHost ? horizHome : null) ||
         this.doc.getElementById("tabbrowser-tabs") ||
-        targetHost.firstChild;
+        (horizNav && horizNav.parentElement === targetHost ? horizNav.nextSibling : targetHost.firstChild);
       const inExpectedSlot =
         dock.parentElement === targetHost &&
         (!refNode || refNode.parentElement !== targetHost || dock.nextSibling === refNode);
       if (!inExpectedSlot) {
         if (refNode && refNode.parentElement === targetHost) {
           targetHost.insertBefore(dock, refNode);
+        } else if (isHoriz && horizNav && horizNav.parentElement === targetHost) {
+          targetHost.insertBefore(dock, horizNav.nextSibling || null);
         } else if (isHoriz && targetHost.firstChild) {
           targetHost.insertBefore(dock, targetHost.firstChild);
         } else {
           targetHost.appendChild(dock);
         }
+      }
+      if (isHoriz) {
+        this.win?.gMozaikaSpatial?.ensureHorizontalNavControls?.();
       }
 
       if (!dock._mozaikaDockDropBound) {
@@ -2195,9 +2169,7 @@
       const tilesHTML = permanentTilesHTML + overflowOpenTilesHTML;
       const drawerLabel = "Pins Drawer";
 
-      this.setHTML(
-        dock,
-        `
+      const nextDockHTML = `
         <div class="mozaika-essentials-bento-grid" style="--mozaika-essentials-cols: ${cols};">
           ${tilesHTML}
         </div>
@@ -2229,10 +2201,14 @@
             </svg>
           </button>
         </div>
-        `
-      );
+        `;
 
-      this.bindDockTileEvents(dock);
+      const dockHtmlChanged = dock._mozaikaLastDockHTML !== nextDockHTML;
+      if (dockHtmlChanged) {
+        dock._mozaikaLastDockHTML = nextDockHTML;
+        this.setHTML(dock, nextDockHTML);
+        this.bindDockTileEvents(dock);
+      }
 
       // Lock Collapsed Icon Rail dock height to match the expanded Bento dock height
       // so expanding/retracting the rail produces 0px vertical shift for folders & tabs below.
@@ -2249,31 +2225,39 @@
       };
       for (let i = 0; i < visibleApps.length; i++) placeSpan(1);
       for (let i = 0; i < openedOverflowApps.length; i++) placeSpan(Math.min(2, cols));
-      const rowH = this.tileSize === "compact" ? 36 : this.tileSize === "large" ? 56 : 44;
-      const footerH = 26;
+      const baseRowH = this.tileSize === "compact" ? 36 : this.tileSize === "large" ? 56 : 44;
+      const spatial = this.win?.gMozaikaSpatial;
+      const isVerticalRail = Boolean(
+        spatial?.isVerticalTabsEnabled?.() && spatial?.sidebarCollapsedRail && !spatial?.compactSidebar
+      );
+      const railScale = isVerticalRail ? Number(spatial?.getRailScaleFactor?.() || 1) : 1;
+      const rowH = Math.max(28, Math.round(baseRowH * railScale));
+      const footerH = Math.max(20, Math.round(26 * railScale));
       const gridH = gridRows > 0 ? gridRows * rowH + Math.max(0, gridRows - 1) * 2 : 0;
       const lockedRailH = gridRows > 0 ? gridH + 2 + footerH : footerH;
       dock.style?.setProperty?.("--mozaika-dock-rail-height", `${lockedRailH}px`);
       dock.style?.setProperty?.("--mozaika-dock-row-height", `${rowH}px`);
 
       // Tag visible non-dormant / split tiles for connected vertical Bento corners in Collapsed Icon Rail mode
-      const railVisibleTiles = Array.from(dock.querySelectorAll?.(".mozaika-essential-tile") || []).filter((t) => {
-        const st = t.getAttribute?.("data-state") || "dormant";
-        const inSplit = t.getAttribute?.("data-in-split") === "true";
-        return st !== "dormant" || inSplit;
-      });
-      dock.setAttribute?.("data-rail-has-active", railVisibleTiles.length > 0 ? "true" : "false");
-      railVisibleTiles.forEach((t, i) => {
-        const pos =
-          railVisibleTiles.length === 1
-            ? "single"
-            : i === 0
-              ? "first"
-              : i === railVisibleTiles.length - 1
-                ? "last"
-                : "middle";
-        t.setAttribute?.("data-rail-pos", pos);
-      });
+      if (dockHtmlChanged) {
+        const railVisibleTiles = Array.from(dock.querySelectorAll?.(".mozaika-essential-tile") || []).filter((t) => {
+          const st = t.getAttribute?.("data-state") || "dormant";
+          const inSplit = t.getAttribute?.("data-in-split") === "true";
+          return st !== "dormant" || inSplit;
+        });
+        dock.setAttribute?.("data-rail-has-active", railVisibleTiles.length > 0 ? "true" : "false");
+        railVisibleTiles.forEach((t, i) => {
+          const pos =
+            railVisibleTiles.length === 1
+              ? "single"
+              : i === 0
+                ? "first"
+                : i === railVisibleTiles.length - 1
+                  ? "last"
+                  : "middle";
+          t.setAttribute?.("data-rail-pos", pos);
+        });
+      }
     }
 
     bindDockTileEvents(containerEl) {
@@ -3397,6 +3381,11 @@
         y = Math.max(8, Math.min(y, winH - menuH - 10));
         menu.style.left = `${Math.round(x)}px`;
         menu.style.top = `${Math.round(y)}px`;
+        this.win.gMozaikaSpatial?.applyPopoverOrigin?.(
+          menu,
+          typeof eventOrAnchor?.clientX === "number" ? eventOrAnchor : resolvedAnchor,
+          { fallbackWidth: menuW, fallbackHeight: menuH, isContextMenu: true }
+        );
       }
 
       menu.querySelector("#mozaika-ctx-open-unload")?.addEventListener("click", (e) => {
@@ -3421,9 +3410,14 @@
       menu.querySelector("#mozaika-ctx-peek")?.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const originRect =
+          resolvedAnchor?.getBoundingClientRect?.() ||
+          (typeof e?.clientX === "number"
+            ? { left: e.clientX, top: e.clientY, width: 1, height: 1 }
+            : null);
         this.closeContextMenu();
         this.closeDrawerPopover();
-        this.openPeek(app.url);
+        this.openPeek(app.url, { originRect });
       });
 
       menu.querySelector("#mozaika-ctx-toggle-grid")?.addEventListener("click", (e) => {
@@ -3608,9 +3602,14 @@
         this.openAppInSplitView(app);
       });
 
-      pop.querySelector("#mozaika-editor-peek-btn")?.addEventListener("click", () => {
+      pop.querySelector("#mozaika-editor-peek-btn")?.addEventListener("click", (e) => {
+        const originRect =
+          anchorEl?.getBoundingClientRect?.() ||
+          (typeof e?.clientX === "number"
+            ? { left: e.clientX, top: e.clientY, width: 1, height: 1 }
+            : null);
         this.closeEditorPopover();
-        this.openPeek(app.url);
+        this.openPeek(app.url, { originRect });
       });
 
       pop.querySelector("#mozaika-editor-unpin-btn")?.addEventListener("click", () => {
@@ -4069,11 +4068,15 @@
           }
         }
 
-        shared.set("mozaika:pinnedGlance", {
+        const payload = {
           enabled: anyEnabled && Object.keys(tabsMap).length > 0,
           peekBrowserIds,
           tabs: tabsMap,
-        });
+        };
+        const sig = JSON.stringify(payload);
+        if (sig === this._lastPinnedGlanceSig) return;
+        this._lastPinnedGlanceSig = sig;
+        shared.set("mozaika:pinnedGlance", payload);
         shared.flush?.();
       } catch (_) {}
     }
@@ -4537,8 +4540,18 @@
     }
 
     onTabOpen(event) {
-      this.renderEssentialsDock();
       const newTab = event?.target;
+      const mayAffectEssentials = Boolean(
+        !newTab ||
+          newTab.pinned ||
+          newTab.getAttribute?.("pinned") === "true" ||
+          newTab.hasAttribute?.("mozaika-essential-id") ||
+          newTab.getAttribute?.("mozaika-essential") === "true" ||
+          newTab._mozaikaEssentialId
+      );
+      if (mayAffectEssentials) {
+        this.renderEssentialsDock();
+      }
       const recentGlanceOpen =
         this._lastGlanceOpenURIInFrame &&
         Date.now() - this._lastGlanceOpenURIInFrame.time < 500
@@ -4640,6 +4653,17 @@
     }
 
     onTabAttrModified(event) {
+      const tab = event?.target;
+      if (
+        !tab ||
+        (!tab.pinned &&
+          tab.getAttribute?.("pinned") !== "true" &&
+          !tab.hasAttribute?.("mozaika-essential-id") &&
+          tab.getAttribute?.("mozaika-essential") !== "true" &&
+          !tab._mozaikaEssentialId)
+      ) {
+        return;
+      }
       const changed = event?.detail?.changed || [];
       if (
         changed.includes("image") ||
@@ -4649,7 +4673,6 @@
         changed.includes("muted") ||
         changed.includes("activemedia-blocked")
       ) {
-        const tab = event?.target;
         const app = this.findAppForTab(tab);
         if (app && tab) {
           const fav = tab.getAttribute?.("image") || tab.image;
@@ -5415,7 +5438,7 @@
       pill?.classList?.remove?.("editing");
       this.updatePeekMetaUI(targetUrl, this.peekTitle);
 
-      // Compute origin-aware transform parameters for spring entrance
+      // Compute origin-aware transform parameters for crisp spatial entrance & mirrored exit
       const rect = options.originRect;
       const vw = Number(this.win.innerWidth) || 1280;
       const vh = Number(this.win.innerHeight) || 800;
@@ -5430,9 +5453,10 @@
         const py = Math.max(8, Math.min(92, (cy / vh) * 100));
         originX = `${px.toFixed(1)}%`;
         originY = `${py.toFixed(1)}%`;
-        shiftX = Math.round(Math.max(-48, Math.min(48, (cx - vw / 2) * 0.14)));
-        shiftY = Math.round(Math.max(-40, Math.min(40, (cy - vh / 2) * 0.14)));
+        shiftX = Math.round(Math.max(-64, Math.min(64, (cx - vw / 2) * 0.18)));
+        shiftY = Math.round(Math.max(-52, Math.min(52, (cy - vh / 2) * 0.18)));
       }
+      this._peekOriginMotion = { shiftX, shiftY, originX, originY };
       overlay.style?.setProperty?.("--mozaika-peek-origin-x", originX);
       overlay.style?.setProperty?.("--mozaika-peek-origin-y", originY);
       overlay.style?.setProperty?.("--mozaika-peek-shift-x", `${shiftX}px`);
@@ -5466,16 +5490,32 @@
             [
               {
                 opacity: 0,
-                transform: `translate(${shiftX}px, ${shiftY}px) scale(0.92)`,
+                transform: `translate3d(${shiftX}px, ${shiftY}px, 0) scale(0.92)`,
               },
               {
                 opacity: 1,
-                transform: "translate(0px, 0px) scale(1)",
+                transform: "translate3d(0px, 0px, 0) scale(1)",
               },
             ],
             {
-              duration: 260,
+              duration: 215,
               easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            }
+          );
+        } catch (_) {}
+      }
+      if (!shouldRemainMinimized && rail && typeof rail.animate === "function") {
+        try {
+          rail.animate(
+            [
+              { opacity: 0, transform: "translate3d(-8px, 0, 0) scale(0.95)" },
+              { opacity: 1, transform: "translate3d(0px, 0, 0) scale(1)" },
+            ],
+            {
+              duration: 185,
+              delay: 35,
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              fill: "backwards",
             }
           );
         } catch (_) {}
@@ -5734,20 +5774,31 @@
           }
         } catch (_) {}
         this.win.gBrowser.selectedTab = newTab;
+        try {
+          newTab.setAttribute?.("data-mozaika-glance-promoted", "true");
+          this.win.setTimeout?.(() => {
+            try {
+              newTab.removeAttribute?.("data-mozaika-glance-promoted");
+            } catch (_) {}
+          }, 520);
+        } catch (_) {}
       }
 
       const overlay = this.doc.getElementById("mozaika-peek-overlay");
       const card = overlay?.querySelector?.(".mozaika-peek-card");
       if (card && typeof card.animate === "function") {
         try {
+          overlay?.style?.setProperty?.("--mozaika-peek-origin-x", "50%");
+          overlay?.style?.setProperty?.("--mozaika-peek-origin-y", "50%");
           card.animate(
             [
-              { transform: "scale(1)", opacity: 1 },
-              { transform: "scale(1.06)", opacity: 0 },
+              { transform: "translate3d(0, 0, 0) scale(1)", borderRadius: "16px", opacity: 1 },
+              { transform: "translate3d(0, 0, 0) scale(1.045)", borderRadius: "0px", opacity: 0 },
             ],
             {
-              duration: 190,
+              duration: 175,
               easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              fill: "forwards",
             }
           );
         } catch (_) {}
@@ -5891,25 +5942,23 @@
       const token = ++this._peekCloseToken;
       overlay?.classList?.add?.("closing");
 
-      const exitDuration = wasMinimized ? 185 : 195;
+      const exitDuration = wasMinimized ? 170 : 175;
       const exitAnims = [];
       if (!options.preserveCardAnims && typeof card?.animate === "function") {
         try {
+          const originShift = this._peekOriginMotion || { shiftX: 0, shiftY: 12 };
+          const retX = Math.round((Number(originShift.shiftX) || 0) * 0.82);
+          const retY = Math.round((Number(originShift.shiftY) || 12) * 0.82);
           const endTransform = wasMinimized
-            ? "translate3d(0, 10px, 0) scale(0.91)"
-            : "translate3d(0, 12px, 0) scale(0.945)";
+            ? "translate3d(0, 10px, 0) scale(0.92)"
+            : `translate3d(${retX}px, ${retY}px, 0) scale(0.935)`;
           const cardAnim = card.animate(
             [
               {
                 offset: 0,
                 opacity: startCardOpacity,
                 transform: startCardTransform,
-                easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-              },
-              {
-                offset: 0.38,
-                opacity: Number((startCardOpacity * 0.76).toFixed(3)),
-                easing: "ease-out",
+                easing: "cubic-bezier(0.32, 0, 0.2, 1)",
               },
               {
                 offset: 1,

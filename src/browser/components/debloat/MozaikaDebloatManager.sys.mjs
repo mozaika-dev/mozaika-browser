@@ -169,13 +169,7 @@ export class MozaikaDebloatManager {
 
     this._boundTabMenuShowing = this.onTabContextMenuShowing.bind(this);
     this._boundContentMenuShowing = this.onContentContextMenuShowing.bind(this);
-    this._boundMenubarGuard = (e) => {
-      if (e?.type === "DOMMenuBarActive" || e?.type === "popupshowing") {
-        e.preventDefault?.();
-        e.stopPropagation?.();
-      }
-      this.enforceCleanTitlebarMenubar();
-    };
+    this._boundMenubarGuard = null;
 
     this.init();
   }
@@ -303,8 +297,8 @@ export class MozaikaDebloatManager {
   }
 
   /**
-   * Keeps the legacy File/Edit/View menu bar (#toolbar-menubar) collapsed & non-activating
-   * on Alt tap, self-heals stale XULStore entries (e.g. autohide="-moz-missing"), and keeps
+   * Preserves user Menu Bar (#toolbar-menubar) visibility toggles (repairing any
+   * stale legacy `collapsed="true"` / inline `display: none` overrides) and keeps
    * window caption buttons inline in #nav-bar when vertical tabs hide #TabsToolbar.
    */
   enforceCleanTitlebarMenubar() {
@@ -314,28 +308,22 @@ export class MozaikaDebloatManager {
 
     const menubar = this.doc.getElementById("toolbar-menubar");
     if (menubar) {
-      menubar.setAttribute("autohide", "true");
-      menubar.setAttribute("collapsed", "true");
-      menubar.setAttribute("inactive", "true");
-      menubar.collapsed = true;
-      menubar.style?.setProperty?.("display", "none", "important");
-      menubar.style?.setProperty?.("min-height", "0", "important");
-      menubar.style?.setProperty?.("height", "0", "important");
-
-      try {
-        svc?.xulStore?.setValue?.(docURI, "toolbar-menubar", "autohide", "true");
-        svc?.xulStore?.setValue?.(docURI, "toolbar-menubar", "collapsed", "true");
-      } catch (_) {}
-
-      if (!menubar._mozaikaMenubarLocked && this._boundMenubarGuard) {
-        menubar._mozaikaMenubarLocked = true;
+      if (this._boundMenubarGuard && menubar._mozaikaMenubarLocked) {
         for (const evt of ["DOMMenuBarActive", "popupshowing", "toolbarvisibilitychange"]) {
-          menubar.addEventListener(evt, this._boundMenubarGuard, true);
+          menubar.removeEventListener(evt, this._boundMenubarGuard, true);
         }
+        menubar._mozaikaMenubarLocked = false;
       }
 
+      // Remove stale legacy collapsed/inline overrides that previously broke "Menu Bar" toggle,
+      // while leaving Firefox's `autohide` attribute under user control.
+      menubar.removeAttribute?.("collapsed");
+      menubar.collapsed = false;
+      menubar.style?.removeProperty?.("display");
+      menubar.style?.removeProperty?.("min-height");
+      menubar.style?.removeProperty?.("height");
       try {
-        this.win.AutoHideMenubar?._enable?.();
+        svc?.xulStore?.removeValue?.(docURI, "toolbar-menubar", "collapsed");
       } catch (_) {}
     }
 
@@ -553,13 +541,17 @@ export class MozaikaDebloatManager {
     this.spatial.normalizeToolbarLayout?.();
   }
 
-  createMenuItem(id, label, onCommand) {
+  createMenuItem(id, label, onCommand, iconUri = null) {
     const item = this.doc.createXULElement
       ? this.doc.createXULElement("menuitem")
       : this.spatial.createHTML("div");
     item.id = id;
     item.setAttribute("label", label);
-    item.className = "menuitem-iconic mozaika-native-menuitem";
+    item.className = iconUri ? "menuitem-iconic mozaika-native-menuitem" : "mozaika-native-menuitem";
+    if (iconUri) {
+      item.setAttribute("image", iconUri);
+      item.style?.setProperty?.("list-style-image", `url("${iconUri}")`);
+    }
     let lastFiredAt = 0;
     const guardedCommand = (event) => {
       const now = Date.now();
@@ -610,7 +602,8 @@ export class MozaikaDebloatManager {
           } else {
             this.spatial.addTabToSplitOrCreate();
           }
-        }
+        },
+        "resource://mozaika/src/browser/themes/shared/icons/split-view.svg"
       );
 
       const addSplitItem = this.createMenuItem(
@@ -618,7 +611,8 @@ export class MozaikaDebloatManager {
         "Add Tab to Split View…",
         () => {
           this.spatial.openSplitViewPicker({ toggleIfAlreadyOpen: false });
-        }
+        },
+        "resource://mozaika/src/browser/themes/shared/icons/split-view.svg"
       );
       addSplitItem.hidden = true;
 
@@ -630,7 +624,8 @@ export class MozaikaDebloatManager {
             this.win.TabContextMenu?.contextTab || this.win.gBrowser?.selectedTab;
           const url = contextTab?.linkedBrowser?.currentURI?.spec;
           this.win.gMozaikaPinPeek?.openPeek(url);
-        }
+        },
+        "resource://mozaika/src/browser/themes/shared/icons/glance.svg"
       );
 
       const pinLockItem = this.createMenuItem(
@@ -638,7 +633,8 @@ export class MozaikaDebloatManager {
         "Lock Pinned Tab Home URL",
         () => {
           this.win.gMozaikaPinPeek?.lockCurrentTabUrl();
-        }
+        },
+        "resource://mozaika/src/browser/themes/shared/icons/lock-home.svg"
       );
 
       const pinEssentialItem = this.createMenuItem(
@@ -655,7 +651,8 @@ export class MozaikaDebloatManager {
           } else {
             essentials.pinTabToEssentials(contextTab);
           }
-        }
+        },
+        "resource://mozaika/src/browser/themes/shared/icons/essential-pin.svg"
       );
 
       const sep = this.createMenuSeparator("mozaika-tabctx-sep");
@@ -828,7 +825,8 @@ export class MozaikaDebloatManager {
           if (url) {
             this.openLinkInSplitView(url, "right");
           }
-        }
+        },
+        "resource://mozaika/src/browser/themes/shared/icons/split-view.svg"
       );
 
       const peekLinkItem = this.createMenuItem(
@@ -840,7 +838,8 @@ export class MozaikaDebloatManager {
             this._lastContextLinkUrl ||
             this.win.gBrowser?.selectedBrowser?.currentURI?.spec;
           this.win.gMozaikaPinPeek?.openPeek(url);
-        }
+        },
+        "resource://mozaika/src/browser/themes/shared/icons/glance.svg"
       );
 
       const sep = this.createMenuSeparator("mozaika-contentctx-sep");

@@ -17,7 +17,9 @@ const CORE_ES_MODULES = [
   "resource://mozaika/src/browser/components/theme/MaterialYouEngine.sys.mjs",
   "resource://mozaika/src/browser/components/theme/MozaikaThemeManager.sys.mjs",
   "resource://mozaika/src/browser/components/debloat/MozaikaDebloatManager.sys.mjs",
+  "resource://mozaika/src/browser/components/contextmenu/MozaikaContextMenuManager.sys.mjs",
   "resource://mozaika/src/browser/components/overview/MozaikaBirdsEyeManager.sys.mjs",
+  "resource://mozaika/src/browser/components/setup/MozaikaSetupWizard.sys.mjs",
 ];
 
 const CORE_MODULES = [
@@ -29,21 +31,6 @@ const CORE_MODULES = [
 
 const STYLESHEET_SPEC = "resource://mozaika/src/browser/themes/shared/mozaika.css";
 
-const STARTUP_TOOLBAR_BUTTON_PREFS = [
-  { id: "back", pref: "mozaika.toolbar.showBack", defaultVal: true },
-  { id: "forward", pref: "mozaika.toolbar.showForward", defaultVal: true },
-  { id: "reload", pref: "mozaika.toolbar.showReload", defaultVal: true },
-  { id: "home", pref: "mozaika.toolbar.showHome", defaultVal: false },
-  { id: "sidebar", pref: "mozaika.toolbar.showSidebar", defaultVal: true },
-  { id: "split", pref: "mozaika.toolbar.showSplit", defaultVal: true },
-  { id: "palette", pref: "mozaika.toolbar.showPalette", defaultVal: true },
-  { id: "birdseye", pref: "mozaika.toolbar.showBirdseye", defaultVal: true },
-  { id: "media", pref: "mozaika.toolbar.showMedia", defaultVal: true },
-  { id: "extensions", pref: "mozaika.toolbar.showExtensions", defaultVal: true },
-  { id: "downloads", pref: "mozaika.toolbar.showDownloads", defaultVal: true },
-  { id: "bookmarks", pref: "mozaika.toolbar.showBookmarks", defaultVal: true },
-  { id: "appmenu", pref: "mozaika.toolbar.showAppMenu", defaultVal: true },
-];
 const ABOUT_MOZAIKA_CONTRACT = "@mozilla.org/network/protocol/about;1?what=mozaika";
 const ABOUT_MOZAIKA_CID_STR = "{8d746e42-4c9a-4d5e-9d1a-62f8b0c71001}";
 const ABOUT_NEWTAB_PROCESS_SCRIPT =
@@ -434,8 +421,19 @@ export const MozaikaBrowserManager = {
     const rawTabbarPos = getStr("mozaika.tabbar.position", "top");
     const horizTabbarPos = rawTabbarPos === "bottom" ? "bottom" : "top";
     const rawHorizMode = getStr("mozaika.tabbar.horizontalMode", "expanded");
-    const horizTabbarMode =
-      rawHorizMode === "rail" || rawHorizMode === "hidden" ? rawHorizMode : "expanded";
+    const horizTabbarMode = rawHorizMode === "rail" ? "rail" : "expanded";
+    let horizAutoHide = false;
+    try {
+      const prefType = Services.prefs.getPrefType("mozaika.tabbar.horizontalAutoHide");
+      if (prefType === Services.prefs.PREF_BOOL) {
+        horizAutoHide = Services.prefs.getBoolPref("mozaika.tabbar.horizontalAutoHide", false);
+      } else {
+        horizAutoHide = rawHorizMode === "hidden";
+      }
+    } catch (_) {
+      horizAutoHide = getBool("mozaika.tabbar.horizontalAutoHide", rawHorizMode === "hidden");
+    }
+    const effectiveCompactTopbar = compactTopbar;
     const dockPosition = verticalTabs
       ? posStart
         ? "left"
@@ -444,6 +442,7 @@ export const MozaikaBrowserManager = {
 
     root.setAttribute("mozaika-tabbar-axis", verticalTabs ? "vertical" : "horizontal");
     root.setAttribute("mozaika-dock-position", dockPosition);
+    root.setAttribute("mozaika-home-enabled", getBool("mozaika.home.enabled", true) ? "true" : "false");
 
     if (compactSidebar) {
       root.setAttribute("mozaika-compact-sidebar", "true");
@@ -480,7 +479,6 @@ export const MozaikaBrowserManager = {
       }
       if (horizTabbarMode === "rail") {
         root.setAttribute("mozaika-tabbar-rail", "true");
-        root.removeAttribute("mozaika-tabbar-autohide");
         if (railExpandOnHover) {
           root.setAttribute("mozaika-tabbar-rail-hover", "true");
           root.removeAttribute("mozaika-tabbar-rail-static");
@@ -488,19 +486,18 @@ export const MozaikaBrowserManager = {
           root.removeAttribute("mozaika-tabbar-rail-hover");
           root.setAttribute("mozaika-tabbar-rail-static", "true");
         }
-      } else if (horizTabbarMode === "hidden") {
-        root.removeAttribute("mozaika-tabbar-rail");
-        root.removeAttribute("mozaika-tabbar-rail-hover");
-        root.removeAttribute("mozaika-tabbar-rail-static");
-        root.setAttribute("mozaika-tabbar-autohide", "true");
       } else {
         root.removeAttribute("mozaika-tabbar-rail");
         root.removeAttribute("mozaika-tabbar-rail-hover");
         root.removeAttribute("mozaika-tabbar-rail-static");
+      }
+      if (horizAutoHide) {
+        root.setAttribute("mozaika-tabbar-autohide", "true");
+      } else {
         root.removeAttribute("mozaika-tabbar-autohide");
       }
     }
-    if (compactTopbar) {
+    if (effectiveCompactTopbar) {
       root.setAttribute("mozaika-compact-topbar", "true");
     } else {
       root.removeAttribute("mozaika-compact-topbar");
@@ -520,16 +517,107 @@ export const MozaikaBrowserManager = {
     const savedSidebarW = getInt("mozaika.sidebar.width", 0);
     const effectiveSidebarW =
       savedSidebarW > 0 ? Math.max(180, Math.min(420, Math.round(savedSidebarW))) : 220;
+    const rawRailScale = getInt("mozaika.tabbar.railScale", 100);
+    const railScalePct = Math.max(75, Math.min(135, Math.round(Number.isFinite(rawRailScale) ? rawRailScale : 100)));
+    const rawHorizScale = getInt("mozaika.tabbar.horizontalScale", 100);
+    const horizScalePct = Math.max(75, Math.min(130, Math.round(Number.isFinite(rawHorizScale) ? rawHorizScale : 100)));
+    const rScale = railScalePct / 100;
+    const hScale = (!verticalTabs && horizTabbarMode === "rail" ? railScalePct : horizScalePct) / 100;
+    const railTile = Math.round(40 * rScale);
+    const railPad = Math.max(6, Math.round(8 * rScale));
+    const railWidthPx = railTile + railPad * 2;
+    const railIcon = Math.max(13, Math.round(16 * rScale));
+    const railSelTile = railTile + Math.max(4, Math.round(6 * rScale));
+    const railSelIcon = Math.min(26, railIcon + 2);
+    const railGroupPad = Math.max(3, Math.round(4 * rScale));
+    const railGroupW = railTile + railGroupPad * 2;
+    const hbarItem = Math.round(38 * hScale);
+    const hbarPadY = Math.max(4, Math.min(9, Math.round(6 * hScale)));
     const liveSidebarW = !verticalTabs
       ? 0
       : collapsedRail
-        ? 56
+        ? railWidthPx
         : effectiveSidebarW + (compactSidebar ? 6 : 0);
     if (root.style?.setProperty) {
       root.style.setProperty("--mozaika-sidebar-custom-width", `${effectiveSidebarW}px`);
       root.style.setProperty("--sidebar-expanded-launcher-width", `${effectiveSidebarW}px`);
       root.style.setProperty("--mozaika-sidebar-live-width", `${liveSidebarW}px`);
       root.style.setProperty("--mozaika-topbar-height", "52px");
+      // Prehydrate Rail & Horizontal Tab Bar Scale Tokens before first paint
+      root.style.setProperty("--mozaika-rail-scale", String(rScale));
+      root.style.setProperty("--mozaika-horiz-scale", String(horizScalePct / 100));
+      root.style.setProperty("--mozaika-hbar-scale", String(hScale));
+      root.style.setProperty("--mozaika-rail-tile", `${railTile}px`);
+      root.style.setProperty("--mozaika-rail-pad", `${railPad}px`);
+      root.style.setProperty("--mozaika-rail-width", `${railWidthPx}px`);
+      root.style.setProperty("--mozaika-rail-tab-h", `${Math.round(36 * rScale)}px`);
+      root.style.setProperty("--mozaika-rail-home-h", `${Math.max(24, Math.round(32 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-icon", `${railIcon}px`);
+      root.style.setProperty("--mozaika-rail-icon-pad", `${Math.floor((railTile - railIcon) / 2)}px`);
+      root.style.setProperty("--mozaika-rail-ess-icon", `${Math.max(15, Math.round(20 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-more-h", `${Math.max(20, Math.round(26 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-sel-tile", `${railSelTile}px`);
+      root.style.setProperty("--mozaika-rail-sel-margin", `${Math.max(3, Math.floor((railWidthPx - railSelTile) / 2))}px`);
+      root.style.setProperty("--mozaika-rail-sel-h", `${Math.round(42 * rScale)}px`);
+      root.style.setProperty("--mozaika-rail-sel-icon", `${railSelIcon}px`);
+      root.style.setProperty("--mozaika-rail-sel-icon-pad", `${Math.floor((railSelTile - railSelIcon) / 2)}px`);
+      root.style.setProperty("--mozaika-rail-group-pad", `${railGroupPad}px`);
+      root.style.setProperty("--mozaika-rail-group-w", `${railGroupW}px`);
+      root.style.setProperty("--mozaika-rail-group-mx", `${Math.max(2, Math.floor((railWidthPx - railGroupW) / 2))}px`);
+      root.style.setProperty("--mozaika-rail-group-h", `${Math.max(22, Math.round(30 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-group-letter", `${Math.max(10, Math.round(12.5 * rScale * 2) / 2)}px`);
+      root.style.setProperty("--mozaika-rail-group-over-h", `${Math.max(16, Math.round(20 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-media-h", `${Math.round(46 * rScale)}px`);
+      root.style.setProperty("--mozaika-rail-play-btn", `${Math.max(20, Math.round(28 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-play-svg", `${Math.max(11, Math.round(14 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-badge", `${Math.max(13, Math.round(15 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-tools-size", `${Math.max(26, Math.round(32 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-tools-btn", `${Math.max(22, Math.round(28 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-footer-h", `${Math.max(36, Math.round(44 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-radius", `${Math.max(8, Math.round(12 * rScale))}px`);
+      root.style.setProperty("--mozaika-rail-label-size", `${Math.max(11, Math.min(16, Math.round(13 * rScale * 10) / 10))}px`);
+      root.style.setProperty("--mozaika-hbar-item", `${hbarItem}px`);
+      root.style.setProperty("--mozaika-hbar-strip-h", `${hbarItem + 4}px`);
+      root.style.setProperty("--mozaika-hbar-pad-y", `${hbarPadY}px`);
+      root.style.setProperty("--mozaika-hbar-min-h", `${hbarItem + hbarPadY * 2 + 2}px`);
+      root.style.setProperty("--mozaika-hbar-win-min-h", `${hbarItem + 14 + hbarPadY}px`);
+      root.style.setProperty("--mozaika-hbar-radius", `${Math.max(8, Math.min(16, Math.round(12 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-icon", `${Math.max(14, Math.min(24, Math.round(18 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-ess-wrap", `${Math.max(16, Math.min(28, Math.round(22 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-ess-icon", `${Math.max(15, Math.min(26, Math.round(20 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-ess-emoji", `${Math.max(13, Math.min(24, Math.round(18 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-ess-more-w", `${Math.round(36 * hScale)}px`);
+      root.style.setProperty("--mozaika-hbar-ess-more-svg", `${Math.max(13, Math.min(22, Math.round(16 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-nav-w", `${Math.round(34 * hScale)}px`);
+      root.style.setProperty("--mozaika-hbar-nav-icon", `${Math.max(13, Math.min(22, Math.round(17 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-label-size", `${Math.max(11, Math.min(16, Math.round(13 * hScale * 10) / 10))}px`);
+      root.style.setProperty("--mozaika-hbar-close-size", `${Math.max(15, Math.min(24, Math.round(20 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-tab-min-w", `${Math.max(60, Math.round(76 * hScale))}px`);
+      root.style.setProperty("--mozaika-hbar-tab-max-w", `${Math.round(225 * hScale)}px`);
+      root.style.setProperty("--mozaika-hbar-group-h", `${Math.max(26, hbarItem - 2)}px`);
+      root.style.setProperty("--mozaika-hbar-group-inner-h", `${Math.max(20, hbarItem - 8)}px`);
+      root.style.setProperty("--mozaika-hbar-group-label-size", `${Math.max(10, Math.min(15, Math.round(12 * hScale * 10) / 10))}px`);
+      root.style.setProperty("--mozaika-hbar-group-icon", `${Math.max(10, Math.min(17, Math.round(13 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-tools-btn", `${Math.max(24, hbarItem - 4)}px`);
+      root.style.setProperty("--mozaika-hbar-ws-icon", `${Math.max(13, Math.min(22, Math.round(17 * hScale)))}px`);
+      root.style.setProperty("--mozaika-hbar-media-min-w", `${Math.round(172 * hScale)}px`);
+      root.style.setProperty("--mozaika-hbar-media-max-w", `${Math.round(244 * hScale)}px`);
+      root.style.setProperty("--mozaika-hbar-media-play", `${Math.max(20, Math.round(28 * hScale))}px`);
+      root.style.setProperty("--mozaika-hbar-media-play-rail", `${Math.max(18, Math.round(26 * hScale))}px`);
+      root.style.setProperty("--mozaika-hbar-media-play-svg", `${Math.max(11, Math.round(14 * hScale))}px`);
+      root.style.setProperty("--mozaika-hbar-media-next-w", `${Math.max(17, Math.round(22 * hScale))}px`);
+      root.style.setProperty("--mozaika-hbar-media-next-h", `${Math.max(20, Math.round(26 * hScale))}px`);
+      root.style.setProperty("--mozaika-hbar-media-title", `${Math.max(9.5, Math.min(14, Math.round(11.5 * hScale * 10) / 10))}px`);
+      root.style.setProperty("--mozaika-hbar-media-sub", `${Math.max(8.5, Math.min(12.5, Math.round(10 * hScale * 10) / 10))}px`);
+      root.style.setProperty("--mozaika-hbar-dl-max-w", `${Math.round(184 * hScale)}px`);
+      root.style.setProperty("--mozaika-hrail-tab-w", `${Math.round(40 * rScale)}px`);
+      root.style.setProperty("--mozaika-hrail-prox-0", `${Math.round(172 * rScale)}px`);
+      root.style.setProperty("--mozaika-hrail-prox-1", `${Math.round(114 * rScale)}px`);
+      root.style.setProperty("--mozaika-hrail-prox-2", `${Math.round(76 * rScale)}px`);
+      root.style.setProperty("--mozaika-hrail-group-inner-h", `${Math.max(22, Math.round(38 * rScale) - 6)}px`);
+      root.style.setProperty("--mozaika-hrail-group-max-w", `${Math.round(84 * rScale)}px`);
+      root.style.setProperty("--mozaika-hrail-group-hover-w", `${Math.round(148 * rScale)}px`);
+      root.style.setProperty("--mozaika-hrail-close-badge", `${Math.max(13, Math.min(21, Math.round(16 * rScale)))}px`);
     }
 
     const wsEnabled = getBool("mozaika.workspaces.enabled", true);
@@ -645,13 +733,9 @@ export const MozaikaBrowserManager = {
       }
     }
 
-    // 4. Toolbar Visibility & Centered Address Bar
-    const centeredUrlbar = getBool("mozaika.toolbar.centeredUrlbar", true);
+    // 4. Centered Address Bar
+    const centeredUrlbar = getBool("mozaika.urlbar.centered", true);
     root.setAttribute("mozaika-urlbar-centered", centeredUrlbar ? "true" : "false");
-    for (const btn of STARTUP_TOOLBAR_BUTTON_PREFS) {
-      const visible = getBool(btn.pref, btn.defaultVal);
-      root.setAttribute(`mozaika-hide-btn-${btn.id}`, visible ? "false" : "true");
-    }
 
     // 5. Essentials Root Layout Tokens
     const essentialsEnabled = getBool("mozaika.essentials.enabled", true);
@@ -782,6 +866,23 @@ export const MozaikaBrowserManager = {
     if (topic === "nsPref:changed" && data === "mozaika.home.enabled") {
       this.syncStockNewTabActorRegistration();
       this.invalidatePreloadedNewTabBrowsers();
+      try {
+        let enabled = true;
+        try {
+          enabled = Services.prefs.getBoolPref("mozaika.home.enabled", true);
+        } catch (_) {}
+        const winEnum = Services.wm.getEnumerator("navigator:browser");
+        while (winEnum.hasMoreElements()) {
+          const w = winEnum.getNext();
+          w?.document?.documentElement?.setAttribute?.(
+            "mozaika-home-enabled",
+            enabled ? "true" : "false"
+          );
+          try {
+            w?.gMozaikaSpatial?.syncHomeEnabledState?.({ fromPrefObserver: true });
+          } catch (_) {}
+        }
+      } catch (_) {}
     }
   },
 
@@ -791,6 +892,9 @@ export const MozaikaBrowserManager = {
       if (!defBranch) return;
       if (defBranch.getPrefType("mozaika.home.enabled") === Services.prefs.PREF_INVALID) {
         defBranch.setBoolPref("mozaika.home.enabled", true);
+      }
+      if (defBranch.getPrefType("mozaika.newtab.action") === Services.prefs.PREF_INVALID) {
+        defBranch.setStringPref("mozaika.newtab.action", "new_tab");
       }
       if (defBranch.getPrefType("mozaika.home.gridPreset") === Services.prefs.PREF_INVALID) {
         defBranch.setStringPref("mozaika.home.gridPreset", "5x4");
@@ -811,10 +915,25 @@ export const MozaikaBrowserManager = {
         defBranch.setStringPref("mozaika.home.blurIntensity", "balanced");
       }
       if (defBranch.getPrefType("mozaika.home.blurIntensityPercent") === Services.prefs.PREF_INVALID) {
-        defBranch.setIntPref("mozaika.home.blurIntensityPercent", 60);
+        defBranch.setIntPref("mozaika.home.blurIntensityPercent", 55);
       }
       if (defBranch.getPrefType("mozaika.home.blurTintPercent") === Services.prefs.PREF_INVALID) {
-        defBranch.setIntPref("mozaika.home.blurTintPercent", 14);
+        defBranch.setIntPref("mozaika.home.blurTintPercent", 12);
+      }
+      if (defBranch.getPrefType("mozaika.wallpaper.effect") === Services.prefs.PREF_INVALID) {
+        defBranch.setStringPref("mozaika.wallpaper.effect", "none");
+      }
+      if (defBranch.getPrefType("mozaika.wallpaper.effectIntensity") === Services.prefs.PREF_INVALID) {
+        defBranch.setStringPref("mozaika.wallpaper.effectIntensity", "medium");
+      }
+      if (defBranch.getPrefType("mozaika.wallpaper.effectSize") === Services.prefs.PREF_INVALID) {
+        defBranch.setStringPref("mozaika.wallpaper.effectSize", "medium");
+      }
+      if (defBranch.getPrefType("mozaika.wallpaper.effectWind") === Services.prefs.PREF_INVALID) {
+        defBranch.setStringPref("mozaika.wallpaper.effectWind", "breeze");
+      }
+      if (defBranch.getPrefType("mozaika.setup.completed") === Services.prefs.PREF_INVALID) {
+        defBranch.setBoolPref("mozaika.setup.completed", false);
       }
       if (defBranch.getPrefType("mozaika.taskbar.mediaControls") === Services.prefs.PREF_INVALID) {
         defBranch.setBoolPref("mozaika.taskbar.mediaControls", true);
@@ -825,11 +944,11 @@ export const MozaikaBrowserManager = {
       // Register Material You & Blur defaults on default branch so prefs.js overrides survive restarts.
       for (const [prefName, defaultVal] of [
         ["mozaika.theme.mode", "materialYou"],
-        ["mozaika.theme.source", "wallpaper"],
+        ["mozaika.theme.source", "color"],
         ["mozaika.theme.variant", "tonalSpot"],
-        ["mozaika.theme.seedHex", "#818cf8"],
-        ["mozaika.theme.wallpaperId", "nebula"],
-        ["mozaika.theme.appearance", "system"],
+        ["mozaika.theme.seedHex", "#5b8def"],
+        ["mozaika.theme.wallpaperId", "solid-slate"],
+        ["mozaika.theme.appearance", "dark"],
         ["mozaika.theme.blurIntensity", "balanced"],
       ]) {
         if (defBranch.getPrefType(prefName) === Services.prefs.PREF_INVALID) {
@@ -840,7 +959,7 @@ export const MozaikaBrowserManager = {
         defBranch.setBoolPref("mozaika.theme.blur", true);
       }
       if (defBranch.getPrefType("mozaika.theme.blurIntensityPercent") === Services.prefs.PREF_INVALID) {
-        defBranch.setIntPref("mozaika.theme.blurIntensityPercent", 60);
+        defBranch.setIntPref("mozaika.theme.blurIntensityPercent", 55);
       }
       // Keep restored pinned & essential tabs unloaded until explicitly clicked.
       defBranch.setBoolPref("browser.sessionstore.restore_on_demand", true);
@@ -1233,6 +1352,26 @@ export const MozaikaBrowserManager = {
       } catch (e) {
         console.error(`[MozaikaBrowserManager] Failed to load ${rel}:`, e);
       }
+    }
+    try {
+      if (typeof win.MozaikaSetupWizard === "function") {
+        win.gMozaikaSetup?.destroy?.();
+        win.gMozaikaSetup = new win.MozaikaSetupWizard(win);
+        if (win.gMozaikaSetup.shouldOpenOnFirstRun()) {
+          const openDelay = earlyLoad ? 320 : 120;
+          if (typeof win.setTimeout === "function") {
+            win.setTimeout(() => {
+              try {
+                if (!win.closed) win.gMozaikaSetup?.maybeOpenFirstRun?.();
+              } catch (_) {}
+            }, openDelay);
+          } else {
+            win.gMozaikaSetup.maybeOpenFirstRun();
+          }
+        }
+      }
+    } catch (e) {
+      console.warn("[MozaikaBrowserManager] Setup wizard init warning:", e);
     }
     const awaitingDelayed =
       earlyLoad && Boolean(win.gBrowserInit && !win.gBrowserInit.delayedStartupFinished);
