@@ -10,6 +10,8 @@ const PUSH = new Set([
   "EnginesUpdated",
   "WidgetsUpdated",
   "MediaStateUpdated",
+  "FocusSearch",
+  "AutoFocusSearchUpdated",
 ]);
 
 function sendWin(win, name, payload) {

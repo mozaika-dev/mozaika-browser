@@ -1281,7 +1281,7 @@
     const isDark = snap.isDark !== false;
     const mode = snap.mode === "firefox" ? "firefox" : "materialYou";
     const home = snap.home || {};
-    const grid = ["4x4", "5x4", "6x4", "7x5"].includes(home.gridPreset) ? home.gridPreset : "5x4";
+    const grid = ["4x4", "5x4", "6x4", "7x5", "9x7"].includes(home.gridPreset) ? home.gridPreset : "5x4";
     const iconSize = ["small", "medium", "large"].includes(home.iconSize) ? home.iconSize : "medium";
     const searchPos = home.searchPosition === "bottom" ? "bottom" : "top";
     const blurAttrs = home.blurEnabled

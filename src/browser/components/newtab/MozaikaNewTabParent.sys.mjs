@@ -35,10 +35,13 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
 
 const ActorParentBase = globalThis.JSWindowActorParent || class {};
 
-const VALID_GRID_PRESETS = new Set(["4x4", "5x4", "6x4", "7x5"]);
+const VALID_GRID_PRESETS = new Set(["4x4", "5x4", "6x4", "7x5", "9x7"]);
 const VALID_ICON_SIZES = new Set(["small", "medium", "large"]);
 const VALID_SEARCH_POSITIONS = new Set(["top", "bottom"]);
 const HOME_STATE_FILE = "mozaika-home-state.json";
+const HOME_STATE_BACKUP_FILE = "mozaika-home-state.backup.json";
+const HOME_STATE_PREV_FILE = "mozaika-home-state.prev.json";
+const HOME_STATE_CORRUPT_FILE = "mozaika-home-state.corrupt.json";
 const HOME_STATE_PREF_BACKUP = "mozaika.home.stateJson";
 const MAX_PREF_BACKUP_BYTES = 32768;
 
@@ -120,6 +123,15 @@ let gGlobalObserversInit = false;
 let gThemeBroadcastTimer = null;
 let gEssentialsBroadcastTimer = null;
 let gEnginesBroadcastTimer = null;
+let gHomeStoreLock = Promise.resolve();
+let gHomeWriteSeq = 0;
+let gSuppressLayoutPrefBroadcast = false;
+
+function withHomeStoreLock(fn) {
+  const run = gHomeStoreLock.then(() => fn());
+  gHomeStoreLock = run.catch(() => {});
+  return run;
+}
 
 function bytesToBase64(bytes) {
   if (!bytes || !bytes.length) return "";
@@ -298,6 +310,87 @@ function getSearchPosition() {
   return VALID_SEARCH_POSITIONS.has(raw) ? raw : "top";
 }
 
+function getAutoFocusSearch() {
+  return getPrefBool("mozaika.home.autoFocusSearch", true);
+}
+
+function collectQuickAccessSuggestions(win, query, placesList = [], activeWsId = "ws-default", currentBrowser = null) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return [];
+  const matches = (title, url) =>
+    String(title || "").toLowerCase().includes(q) || String(url || "").toLowerCase().includes(q);
+
+  const out = [];
+  const gBrowser = win?.gBrowser || null;
+  const spatial = win?.gMozaikaSpatial || null;
+
+  // 1. Open Tabs (active workspace first, skipping current Home/NewTab itself)
+  if (gBrowser?.tabs) {
+    const tabCandidates = [];
+    const tabs = Array.from(gBrowser.tabs || []);
+    for (let i = 0; i < tabs.length; i++) {
+      const tab = tabs[i];
+      if (!tab || tab.closing) continue;
+      const linked = tab.linkedBrowser;
+      if (currentBrowser && linked === currentBrowser) continue;
+      const spec = String(linked?.currentURI?.spec || "").trim();
+      if (!spec || /^about:(blank|newtab|home)/i.test(spec)) continue;
+      const title = String(tab.label || spec).trim();
+      if (!matches(title, spec)) continue;
+      const tabWs = spatial?.getTabWorkspaceId?.(tab) || "ws-default";
+      const icon = String(tab.image || tab.getAttribute?.("image") || "");
+      tabCandidates.push({
+        kind: "tab",
+        title,
+        url: spec,
+        icon,
+        tabId: tab.linkedPanel || `tab-idx-${i}`,
+        tabIndex: i,
+        workspaceId: tabWs,
+        pinned: Boolean(tab.pinned),
+        sameWs: tabWs === activeWsId,
+      });
+    }
+    tabCandidates.sort((a, b) => Number(b.sameWs) - Number(a.sameWs));
+    for (const tc of tabCandidates.slice(0, 6)) {
+      out.push(tc);
+    }
+  }
+
+  // 2. Pinned Essentials
+  try {
+    const essentials = collectEssentialsPayload(win);
+    const apps = Array.isArray(essentials?.apps) ? essentials.apps : Array.isArray(essentials) ? essentials : [];
+    for (const app of apps) {
+      if (!app || !app.url) continue;
+      const title = String(app.title || app.url).trim();
+      if (!matches(title, app.url)) continue;
+      out.push({
+        kind: "pinned",
+        title,
+        url: String(app.url),
+        icon: String(app.icon || ""),
+        essentialId: String(app.id || ""),
+      });
+    }
+  } catch (_) {}
+
+  // 3. Matching Bookmarks from Places
+  if (Array.isArray(placesList)) {
+    for (const place of placesList) {
+      if (!place || !place.url || !place.isBookmark) continue;
+      out.push({
+        kind: "bookmark",
+        title: String(place.title || place.url),
+        url: String(place.url),
+        icon: String(place.iconDataUri || place.icon || ""),
+      });
+    }
+  }
+
+  return out;
+}
+
 function getPrimaryBrowserWindow() {
   for (const actor of gActiveParents) {
     try {
@@ -315,9 +408,37 @@ function getPrimaryBrowserWindow() {
 export function collectThemePayload(win, wsId = null) {
   const themeMgr = win?.gMozaikaTheme || null;
   const root = win?.document?.documentElement || null;
+  const effectiveWsId = String(
+    wsId ||
+      win?.gMozaikaSpatial?.getActiveWorkspaceId?.() ||
+      getPrefString("mozaika.workspaces.active", "ws-default") ||
+      "ws-default"
+  );
+  const wsList = win?.gMozaikaSpatial?.getWorkspaces?.() || [];
+  const wsMeta = Array.isArray(wsList) ? wsList.find((w) => w && w.id === effectiveWsId) : null;
+  const workspaceName =
+    wsMeta?.name || (effectiveWsId === "ws-default" ? "Personal" : "Space");
+
+  const activeWsId =
+    typeof themeMgr?.getActiveWorkspaceId === "function"
+      ? themeMgr.getActiveWorkspaceId()
+      : String(
+          win?.gMozaikaSpatial?.getActiveWorkspaceId?.() ||
+            getPrefString("mozaika.workspaces.active", "ws-default") ||
+            "ws-default"
+        );
+  const wsPres =
+    typeof themeMgr?.computeThemePresentationForWorkspace === "function"
+      ? themeMgr.computeThemePresentationForWorkspace(effectiveWsId)
+      : null;
+
   const cssVars = {};
 
-  if (root && win) {
+  if (wsPres?.cssVars) {
+    Object.assign(cssVars, wsPres.cssVars);
+  }
+
+  if (root && win && (!wsPres || effectiveWsId === activeWsId)) {
     let cs = null;
     try {
       cs = win.getComputedStyle(root);
@@ -352,47 +473,67 @@ export function collectThemePayload(win, wsId = null) {
   }
 
   const isDark =
-    typeof themeMgr?.isDark === "boolean"
-      ? themeMgr.isDark
-      : root?.getAttribute?.("mozaika-theme-dark") !== "false";
-  const mode = themeMgr?.mode || getPrefString("mozaika.theme.mode", "materialYou");
-  const source = themeMgr?.source || getPrefString("mozaika.theme.source", "wallpaper");
-  const variant = themeMgr?.variant || getPrefString("mozaika.theme.variant", "tonalSpot");
+    wsPres && typeof wsPres.isDark === "boolean"
+      ? wsPres.isDark
+      : typeof themeMgr?.isDark === "boolean"
+        ? themeMgr.isDark
+        : root?.getAttribute?.("mozaika-theme-dark") !== "false";
+  const mode = wsPres?.mode || themeMgr?.mode || getPrefString("mozaika.theme.mode", "materialYou");
+  const source =
+    wsPres?.source || themeMgr?.source || getPrefString("mozaika.theme.source", "wallpaper");
+  const variant =
+    wsPres?.variant || themeMgr?.variant || getPrefString("mozaika.theme.variant", "tonalSpot");
   const seedHex =
+    wsPres?.effectiveSeed ||
+    wsPres?.seedHex ||
     themeMgr?.getEffectiveSeed?.() ||
     themeMgr?.seedHex ||
     getPrefString("mozaika.theme.seedHex", "#818cf8");
   const appearanceMode =
-    themeMgr?.appearanceMode || getPrefString("mozaika.theme.appearance", "system");
+    wsPres?.appearanceMode ||
+    themeMgr?.appearanceMode ||
+    getPrefString("mozaika.theme.appearance", "system");
   const blurEnabled =
-    typeof themeMgr?.blurEnabled === "boolean"
-      ? themeMgr.blurEnabled
-      : getPrefBool("mozaika.theme.blur", true);
+    wsPres && typeof wsPres.blurEnabled === "boolean"
+      ? wsPres.blurEnabled
+      : typeof themeMgr?.blurEnabled === "boolean"
+        ? themeMgr.blurEnabled
+        : getPrefBool("mozaika.theme.blur", true);
   const blurIntensity =
-    themeMgr?.blurIntensity || getPrefString("mozaika.theme.blurIntensity", "balanced");
+    wsPres?.blurIntensity ||
+    themeMgr?.blurIntensity ||
+    getPrefString("mozaika.theme.blurIntensity", "balanced");
   const blurPct = Number(
-    themeMgr?.blurIntensityPercent ??
+    wsPres?.blurIntensityPercent ??
+      themeMgr?.blurIntensityPercent ??
       getPrefInt(
         "mozaika.theme.blurIntensityPercent",
         blurIntensity === "subtle" ? 30 : blurIntensity === "deep" ? 90 : 60
       )
   );
   const wallpaperId =
-    themeMgr?.wallpaperId || getPrefString("mozaika.theme.wallpaperId", "nebula");
+    wsPres?.wallpaperId ||
+    themeMgr?.wallpaperId ||
+    getPrefString("mozaika.theme.wallpaperId", "nebula");
   const hasPersistentBackdrop =
-    typeof themeMgr?.hasPersistentWallpaperBackdrop === "function"
-      ? themeMgr.hasPersistentWallpaperBackdrop()
-      : source === "wallpaper" ||
-        String(wallpaperId).startsWith("solid-") ||
-        wallpaperId === "custom";
+    wsPres && typeof wsPres.hasPersistentBackdrop === "boolean"
+      ? wsPres.hasPersistentBackdrop
+      : typeof themeMgr?.hasPersistentWallpaperBackdrop === "function"
+        ? themeMgr.hasPersistentWallpaperBackdrop()
+        : source === "wallpaper" ||
+          String(wallpaperId).startsWith("solid-") ||
+          wallpaperId === "custom";
   const rawWallpaperUrl = hasPersistentBackdrop
-    ? themeMgr?.getWallpaperUrl?.() ||
+    ? wsPres?.wallpaperUrl ||
+      themeMgr?.getWallpaperUrl?.() ||
       getPrefString("mozaika.theme.wallpaperData", "") ||
       `resource://mozaika/src/browser/themes/wallpapers/${wallpaperId}.svg`
     : "";
 
-  const activeScheme = themeMgr?.activeSchemes?.[variant] || themeMgr?.activeSchemes?.tonalSpot;
+  const activeScheme =
+    wsPres?.scheme || themeMgr?.activeSchemes?.[variant] || themeMgr?.activeSchemes?.tonalSpot;
   const ambientGradient =
+    wsPres?.ambientGradient ||
     themeMgr?.buildAmbientGradient?.(activeScheme) ||
     "radial-gradient(circle at 16% 18%, #3c4279 0%, transparent 56%), linear-gradient(135deg, #3c4279 0%, #131318 52%, #5f3b53 100%)";
 
@@ -435,21 +576,36 @@ export function collectThemePayload(win, wsId = null) {
       }))
     : null;
 
-  const useWallpaperColors =
-    typeof themeMgr?.useWallpaperColors === "boolean"
+  const useWallpaperColors = wsPres
+    ? wsPres.source === "wallpaper"
+    : typeof themeMgr?.useWallpaperColors === "boolean"
       ? themeMgr.useWallpaperColors
       : source === "wallpaper";
-  const rawCustomWp = getPrefString("mozaika.theme.wallpaperData", "");
+  const rawCustomWp =
+    wsPres && Object.prototype.hasOwnProperty.call(wsPres, "customWallpaperData")
+      ? wsPres.customWallpaperData
+      : getPrefString("mozaika.theme.wallpaperData", "");
   const customWallpaperData =
-    (typeof themeMgr?.getCustomWallpaperPreviewUrl === "function"
+    (effectiveWsId === activeWsId && typeof themeMgr?.getCustomWallpaperPreviewUrl === "function"
       ? themeMgr.getCustomWallpaperPreviewUrl()
       : "") ||
     (rawCustomWp && gWallpaperDataUriCache.get(rawCustomWp)) ||
     rawCustomWp;
   const customWallpaperName =
-    typeof themeMgr?.getCustomWallpaperLabel === "function"
+    (wsPres?.customWallpaperName && String(wsPres.customWallpaperName).trim()) ||
+    (effectiveWsId === activeWsId && typeof themeMgr?.getCustomWallpaperLabel === "function"
       ? themeMgr.getCustomWallpaperLabel()
-      : themeMgr?.customWallpaperName || getPrefString("mozaika.theme.wallpaperName", "");
+      : "") ||
+    themeMgr?.customWallpaperName ||
+    getPrefString("mozaika.theme.wallpaperName", "");
+  const hasCustomSpaceTheme =
+    wsPres && typeof wsPres.hasCustomSpaceTheme === "boolean"
+      ? wsPres.hasCustomSpaceTheme
+      : Boolean(
+          effectiveWsId !== "ws-default" &&
+            (getPrefString(`mozaika.workspaces.theme.${effectiveWsId}`, "") ||
+              getPrefString(`mozaika.workspaces.wallpaper.${effectiveWsId}`, ""))
+        );
 
   const homeBlurCustom = getPrefBool("mozaika.home.blurCustom", false);
   const rawHomeBlurPct = getPrefInt("mozaika.home.blurIntensityPercent", blurPct);
@@ -472,6 +628,31 @@ export function collectThemePayload(win, wsId = null) {
     blurPct: homeBlurCustom ? homeBlurPct : blurPct,
     tintPct: homeBlurCustom ? homeBlurTintPct : 14,
   };
+
+  const rawWallpaperEffect = getPrefString("mozaika.wallpaper.effect", "none").trim().toLowerCase();
+  const wallpaperEffect = ["none", "snowfall"].includes(rawWallpaperEffect)
+    ? rawWallpaperEffect
+    : "none";
+  const rawWallpaperEffectIntensity = getPrefString("mozaika.wallpaper.effectIntensity", "medium")
+    .trim()
+    .toLowerCase();
+  const wallpaperEffectIntensity = ["light", "medium", "heavy", "storm"].includes(
+    rawWallpaperEffectIntensity
+  )
+    ? rawWallpaperEffectIntensity
+    : "medium";
+  const rawWallpaperEffectSize = getPrefString("mozaika.wallpaper.effectSize", "medium")
+    .trim()
+    .toLowerCase();
+  const wallpaperEffectSize = ["small", "medium", "large"].includes(rawWallpaperEffectSize)
+    ? rawWallpaperEffectSize
+    : "medium";
+  const rawWallpaperEffectWind = getPrefString("mozaika.wallpaper.effectWind", "breeze")
+    .trim()
+    .toLowerCase();
+  const wallpaperEffectWind = ["calm", "breeze", "gust", "storm"].includes(rawWallpaperEffectWind)
+    ? rawWallpaperEffectWind
+    : "breeze";
 
   let effectiveWallpaperId = wallpaperId;
   let effectiveWallpaperUrl = rawWallpaperUrl;
@@ -499,6 +680,9 @@ export function collectThemePayload(win, wsId = null) {
   }
 
   let payload = {
+    workspaceId: effectiveWsId,
+    workspaceName,
+    hasCustomSpaceTheme,
     mode,
     isDark,
     blurEnabled,
@@ -507,6 +691,10 @@ export function collectThemePayload(win, wsId = null) {
     homeBlur,
     wallpaperId: effectiveWallpaperId,
     wallpaperUrl: effectiveWallpaperUrl,
+    wallpaperEffect,
+    wallpaperEffectIntensity,
+    wallpaperEffectSize,
+    wallpaperEffectWind,
     ambientGradient,
     wallpapers,
     colorPalettes,
@@ -752,6 +940,21 @@ function getHomeStatePath() {
   return PathUtils.join(PathUtils.profileDir, HOME_STATE_FILE);
 }
 
+function getHomeStateBackupPath() {
+  if (typeof PathUtils === "undefined" || !PathUtils.profileDir) return "";
+  return PathUtils.join(PathUtils.profileDir, HOME_STATE_BACKUP_FILE);
+}
+
+function getHomeStatePrevPath() {
+  if (typeof PathUtils === "undefined" || !PathUtils.profileDir) return "";
+  return PathUtils.join(PathUtils.profileDir, HOME_STATE_PREV_FILE);
+}
+
+function getHomeStateCorruptPath() {
+  if (typeof PathUtils === "undefined" || !PathUtils.profileDir) return "";
+  return PathUtils.join(PathUtils.profileDir, HOME_STATE_CORRUPT_FILE);
+}
+
 export function resolveWorkspaceIdForBrowser(browser, win) {
   try {
     const gBrowser = win?.gBrowser;
@@ -766,7 +969,8 @@ export function resolveWorkspaceIdForBrowser(browser, win) {
     const fromTab =
       tab?.getAttribute?.("mozaika-ws") ||
       tab?._mozaikaWorkspaceId ||
-      win?.gMozaikaSpatial?.getTabWorkspaceId?.(tab) ||
+      win?.gMozaikaSpatial?.getTabWorkspaceId?.(tab, { preferSessionStore: true }) ||
+      win?.gMozaikaSpatial?.inferWorkspaceIdFromTab?.(tab) ||
       "";
     if (fromTab) return String(fromTab);
 
@@ -782,33 +986,188 @@ export function resolveWorkspaceIdForBrowser(browser, win) {
   return "ws-default";
 }
 
-async function readRawHomeStore() {
-  const filePath = getHomeStatePath();
-  if (filePath && typeof IOUtils !== "undefined") {
-    try {
-      if (await IOUtils.exists(filePath)) {
-        const text = await IOUtils.readUTF8(filePath);
-        if (text && text.trim()) {
-          return JSON.parse(text);
-        }
-      }
-    } catch (err) {
-      console.warn("[MozaikaNewTabParent] Failed reading mozaika-home-state.json:", err);
-    }
-  }
-  try {
-    const backup = getPrefString(HOME_STATE_PREF_BACKUP, "");
-    if (backup) {
-      return JSON.parse(backup);
-    }
-  } catch (_) {}
-  return null;
+function isValidHomeStoreObject(obj) {
+  return Boolean(obj && typeof obj === "object" && !Array.isArray(obj) && Object.keys(obj).length > 0);
 }
 
-export async function readPersistedHomeState(wsId = "ws-default") {
-  const raw = await readRawHomeStore();
-  if (!raw || typeof raw !== "object") return null;
+function stripLargeDataUrisInPage(page) {
+  if (!page || typeof page !== "object") return page;
+  const items = Array.isArray(page.items) ? page.items : [];
+  return {
+    ...page,
+    items: items.map((item) => {
+      if (!item || typeof item !== "object") return item;
+      const cloned = { ...item };
+      if (cloned.app && typeof cloned.app === "object") {
+        const icon = String(cloned.app.icon || "");
+        if (icon.startsWith("data:") && icon.length > 1024) {
+          cloned.app = { ...cloned.app, icon: "" };
+        }
+      }
+      if (Array.isArray(cloned.apps)) {
+        cloned.apps = cloned.apps.map((app) => {
+          if (!app || typeof app !== "object") return app;
+          const icon = String(app.icon || "");
+          if (icon.startsWith("data:") && icon.length > 1024) {
+            return { ...app, icon: "" };
+          }
+          return app;
+        });
+      }
+      return cloned;
+    }),
+  };
+}
 
+function createSlimPrefBackupJson(fullStore) {
+  try {
+    const raw = JSON.stringify(fullStore);
+    if (raw.length <= MAX_PREF_BACKUP_BYTES) {
+      return raw;
+    }
+    const slimmed = { ...fullStore };
+    if (Array.isArray(slimmed.pages)) {
+      slimmed.pages = slimmed.pages.map(stripLargeDataUrisInPage);
+    }
+    if (slimmed.workspaces && typeof slimmed.workspaces === "object") {
+      const nextWs = {};
+      for (const [k, wsVal] of Object.entries(slimmed.workspaces)) {
+        if (!wsVal || typeof wsVal !== "object") {
+          nextWs[k] = wsVal;
+          continue;
+        }
+        nextWs[k] = Array.isArray(wsVal.pages)
+          ? { ...wsVal, pages: wsVal.pages.map(stripLargeDataUrisInPage) }
+          : { ...wsVal };
+      }
+      slimmed.workspaces = nextWs;
+    }
+    const slimJson = JSON.stringify(slimmed);
+    return slimJson.length <= MAX_PREF_BACKUP_BYTES ? slimJson : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function safeWriteJsonFile(filePath, jsonText) {
+  if (!filePath || typeof IOUtils === "undefined" || typeof IOUtils.writeUTF8 !== "function") {
+    return;
+  }
+  const tmpPath = `${filePath}.${++gHomeWriteSeq}.${Date.now()}.tmp`;
+  await IOUtils.writeUTF8(filePath, jsonText, { tmpPath });
+}
+
+async function readJsonFileWithRetry(filePath, attempts = 3) {
+  if (!filePath || typeof IOUtils === "undefined") {
+    return { status: "missing" };
+  }
+  let exists = false;
+  try {
+    exists = Boolean(await IOUtils.exists(filePath));
+  } catch (err) {
+    return { status: "error", error: err };
+  }
+  if (!exists) {
+    return { status: "missing" };
+  }
+  let lastError = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const text = await IOUtils.readUTF8(filePath);
+      if (!text || !text.trim()) {
+        return { status: "corrupt", rawText: text || "" };
+      }
+      try {
+        const parsed = JSON.parse(text);
+        if (isValidHomeStoreObject(parsed)) {
+          return { status: "ok", data: parsed, jsonText: text };
+        }
+        return { status: "corrupt", rawText: text };
+      } catch (_) {
+        return { status: "corrupt", rawText: text };
+      }
+    } catch (err) {
+      lastError = err;
+      if (i + 1 < attempts && typeof setTimeout === "function") {
+        await new Promise((r) => setTimeout(r, 25 * (i + 1)));
+      }
+    }
+  }
+  return { status: "error", error: lastError };
+}
+
+async function readRawHomeStoreDetailed() {
+  const filePath = getHomeStatePath();
+  const backupPath = getHomeStateBackupPath();
+  const prevPath = getHomeStatePrevPath();
+  const primary = await readJsonFileWithRetry(filePath, 3);
+  if (primary.status === "ok") {
+    return { status: "ok", data: primary.data, source: "primary", recovered: false, readError: false };
+  }
+
+  let sawDiskError = primary.status === "error" || primary.status === "corrupt";
+  let recovered = null;
+  let source = "none";
+
+  for (const [candName, candPath] of [
+    ["backup", backupPath],
+    ["prev", prevPath],
+  ]) {
+    if (!candPath) continue;
+    const res = await readJsonFileWithRetry(candPath, 2);
+    if (res.status === "ok") {
+      recovered = res.data;
+      source = candName;
+      break;
+    }
+    if (res.status === "error" || res.status === "corrupt") {
+      sawDiskError = true;
+    }
+  }
+
+  if (!recovered) {
+    try {
+      const prefJson = getPrefString(HOME_STATE_PREF_BACKUP, "");
+      if (prefJson && prefJson.trim()) {
+        const parsed = JSON.parse(prefJson);
+        if (isValidHomeStoreObject(parsed)) {
+          recovered = parsed;
+          source = "pref";
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (recovered) {
+    if (primary.status === "corrupt" && typeof primary.rawText === "string") {
+      try {
+        const corruptPath = getHomeStateCorruptPath();
+        if (corruptPath) {
+          await safeWriteJsonFile(corruptPath, primary.rawText);
+        }
+      } catch (_) {}
+    }
+    try {
+      if (filePath) {
+        await safeWriteJsonFile(filePath, JSON.stringify(recovered));
+      }
+    } catch (_) {}
+    return { status: "ok", data: recovered, source, recovered: true, readError: false };
+  }
+
+  if (sawDiskError) {
+    return { status: "error", data: null, source: "none", recovered: false, readError: true };
+  }
+  return { status: "missing", data: null, source: "none", recovered: false, readError: false };
+}
+
+async function readRawHomeStore() {
+  const res = await readRawHomeStoreDetailed();
+  return res.status === "ok" ? res.data : null;
+}
+
+function extractWorkspaceHomeState(raw, wsId = "ws-default") {
+  if (!raw || typeof raw !== "object") return null;
   const targetWs = String(wsId || "ws-default").trim() || "ws-default";
   if (
     raw.workspaces &&
@@ -818,77 +1177,238 @@ export async function readPersistedHomeState(wsId = "ws-default") {
   ) {
     return { ...raw.workspaces[targetWs] };
   }
-
   if (targetWs === "ws-default") {
     const rootClone = { ...raw };
     delete rootClone.workspaces;
     delete rootClone.workspaceWallpapers;
     return Object.keys(rootClone).length > 0 ? rootClone : null;
   }
-
   return null;
 }
 
-export async function writePersistedHomeState(homeState, wsId = "ws-default") {
-  const targetWs = String(wsId || "ws-default").trim() || "ws-default";
-  const existingRaw = (await readRawHomeStore()) || {};
-  const workspacesMap =
-    existingRaw.workspaces && typeof existingRaw.workspaces === "object"
-      ? { ...existingRaw.workspaces }
-      : {};
-
-  if (!workspacesMap["ws-default"]) {
-    const legacyRoot = { ...existingRaw };
-    delete legacyRoot.workspaces;
-    delete legacyRoot.workspaceWallpapers;
-    if (Object.keys(legacyRoot).length > 0) {
-      workspacesMap["ws-default"] = legacyRoot;
+export async function readPersistedHomeStateDetailed(wsId = "ws-default") {
+  return withHomeStoreLock(async () => {
+    const detailed = await readRawHomeStoreDetailed();
+    if (detailed.status !== "ok" || !detailed.data) {
+      return {
+        homeState: null,
+        readError: Boolean(detailed.readError),
+        source: detailed.source || "none",
+        recovered: false,
+      };
     }
-  }
+    return {
+      homeState: extractWorkspaceHomeState(detailed.data, wsId),
+      readError: false,
+      source: detailed.source,
+      recovered: Boolean(detailed.recovered),
+    };
+  });
+}
 
-  const cleanState = { ...homeState };
-  delete cleanState.workspaces;
-  delete cleanState.workspaceWallpapers;
-  workspacesMap[targetWs] = cleanState;
+export async function readPersistedHomeState(wsId = "ws-default") {
+  const res = await readPersistedHomeStateDetailed(wsId);
+  return res.homeState;
+}
 
-  const defaultRoot =
-    targetWs === "ws-default" ? cleanState : workspacesMap["ws-default"] || {};
-  const fullStore = {
-    ...defaultRoot,
-    workspaces: workspacesMap,
-  };
-  if (existingRaw.workspaceWallpapers && typeof existingRaw.workspaceWallpapers === "object") {
-    fullStore.workspaceWallpapers = existingRaw.workspaceWallpapers;
-  }
-
-  const json = JSON.stringify(fullStore, null, 2);
-  const filePath = getHomeStatePath();
-  if (filePath && typeof IOUtils !== "undefined") {
-    await IOUtils.writeUTF8(filePath, json, {
-      tmpPath: `${filePath}.tmp`,
-    });
-  }
+async function rotateHomeStateBackupsBeforeWrite(previousData) {
+  const backupPath = getHomeStateBackupPath();
+  const prevPath = getHomeStatePrevPath();
   try {
-    if (typeof Services !== "undefined" && Services.prefs) {
-      const compact = JSON.stringify(fullStore);
-      if (compact.length <= MAX_PREF_BACKUP_BYTES) {
-        Services.prefs.setStringPref(HOME_STATE_PREF_BACKUP, compact);
-      } else {
-        Services.prefs.clearUserPref(HOME_STATE_PREF_BACKUP);
-      }
-      if (cleanState && typeof cleanState === "object") {
-        if (VALID_GRID_PRESETS.has(cleanState.gridPreset)) {
-          Services.prefs.setStringPref("mozaika.home.gridPreset", cleanState.gridPreset);
-        }
-        if (VALID_ICON_SIZES.has(cleanState.iconSize)) {
-          Services.prefs.setStringPref("mozaika.home.iconSize", cleanState.iconSize);
-        }
-        if (VALID_SEARCH_POSITIONS.has(cleanState.searchPosition)) {
-          Services.prefs.setStringPref("mozaika.home.searchPosition", cleanState.searchPosition);
-        }
+    if (backupPath && prevPath && typeof IOUtils !== "undefined" && (await IOUtils.exists(backupPath))) {
+      const prevRes = await readJsonFileWithRetry(backupPath, 1);
+      if (prevRes.status === "ok" && prevRes.jsonText) {
+        await safeWriteJsonFile(prevPath, prevRes.jsonText);
       }
     }
   } catch (_) {}
+  try {
+    if (backupPath && isValidHomeStoreObject(previousData)) {
+      await safeWriteJsonFile(backupPath, JSON.stringify(previousData));
+    }
+  } catch (_) {}
+}
+
+export async function writePersistedHomeState(homeState, wsId = "ws-default", options = {}) {
+  return withHomeStoreLock(async () => {
+    const targetWs = String(wsId || "ws-default").trim() || "ws-default";
+    const existing = await readRawHomeStoreDetailed();
+    if (existing.status === "error") {
+      console.warn(
+        "[MozaikaNewTabParent] Refusing to overwrite mozaika-home-state.json after disk read error."
+      );
+      return { ok: false, blocked: "read-error", homeState: null, workspaceId: targetWs };
+    }
+
+    const existingRaw = existing.status === "ok" && existing.data ? existing.data : {};
+    const workspacesMap =
+      existingRaw.workspaces && typeof existingRaw.workspaces === "object"
+        ? { ...existingRaw.workspaces }
+        : {};
+
+    if (!workspacesMap["ws-default"]) {
+      const legacyRoot = { ...existingRaw };
+      delete legacyRoot.workspaces;
+      delete legacyRoot.workspaceWallpapers;
+      if (Object.keys(legacyRoot).length > 0) {
+        workspacesMap["ws-default"] = legacyRoot;
+      }
+    }
+
+    const existingWsState = workspacesMap[targetWs];
+    if (
+      options?.isAutoSeed === true &&
+      existingWsState &&
+      typeof existingWsState === "object" &&
+      ((Array.isArray(existingWsState.pages) && existingWsState.pages.length > 0) ||
+        Object.keys(existingWsState).length > 0)
+    ) {
+      return {
+        ok: true,
+        preservedExisting: true,
+        homeState: { ...existingWsState },
+        workspaceId: targetWs,
+      };
+    }
+
+    const prevRev = Number(existingWsState?.rev) || 0;
+    const cleanState = { ...homeState };
+    delete cleanState.workspaces;
+    delete cleanState.workspaceWallpapers;
+    cleanState.rev = Math.max(Number(cleanState.rev) || 0, prevRev + 1);
+    workspacesMap[targetWs] = cleanState;
+
+    const defaultRoot =
+      targetWs === "ws-default" ? cleanState : workspacesMap["ws-default"] || {};
+    const fullStore = {
+      ...defaultRoot,
+      workspaces: workspacesMap,
+    };
+    if (existingRaw.workspaceWallpapers && typeof existingRaw.workspaceWallpapers === "object") {
+      fullStore.workspaceWallpapers = existingRaw.workspaceWallpapers;
+    }
+
+    const json = JSON.stringify(fullStore);
+    const filePath = getHomeStatePath();
+    if (existing.status === "ok" && isValidHomeStoreObject(existingRaw)) {
+      await rotateHomeStateBackupsBeforeWrite(existingRaw);
+    }
+    if (filePath && typeof IOUtils !== "undefined") {
+      await safeWriteJsonFile(filePath, json);
+    }
+    try {
+      const backupPath = getHomeStateBackupPath();
+      if (
+        backupPath &&
+        typeof IOUtils !== "undefined" &&
+        typeof IOUtils.exists === "function" &&
+        !(await IOUtils.exists(backupPath))
+      ) {
+        await safeWriteJsonFile(backupPath, json);
+      }
+    } catch (_) {}
+
+    try {
+      if (typeof Services !== "undefined" && Services.prefs) {
+        const slimPref = createSlimPrefBackupJson(fullStore);
+        if (slimPref) {
+          Services.prefs.setStringPref(HOME_STATE_PREF_BACKUP, slimPref);
+        }
+        if (targetWs === "ws-default" && cleanState && typeof cleanState === "object") {
+          gSuppressLayoutPrefBroadcast = true;
+          try {
+            if (VALID_GRID_PRESETS.has(cleanState.gridPreset)) {
+              Services.prefs.setStringPref("mozaika.home.gridPreset", cleanState.gridPreset);
+            }
+            if (VALID_ICON_SIZES.has(cleanState.iconSize)) {
+              Services.prefs.setStringPref("mozaika.home.iconSize", cleanState.iconSize);
+            }
+            if (VALID_SEARCH_POSITIONS.has(cleanState.searchPosition)) {
+              Services.prefs.setStringPref("mozaika.home.searchPosition", cleanState.searchPosition);
+            }
+          } finally {
+            gSuppressLayoutPrefBroadcast = false;
+          }
+        }
+      }
+    } catch (_) {}
+
+    return { ok: true, homeState: cleanState, workspaceId: targetWs };
+  });
+}
+
+export async function prunePersistedWorkspaceHomeStates(validWorkspaceIds = []) {
+  return withHomeStoreLock(async () => {
+    const valid = new Set(
+      (Array.isArray(validWorkspaceIds) ? validWorkspaceIds : [])
+        .map((id) => String(id || "").trim())
+        .filter(Boolean)
+    );
+    valid.add("ws-default");
+
+    const existing = await readRawHomeStoreDetailed();
+    if (existing.status !== "ok" || !existing.data) return false;
+    const existingRaw = existing.data;
+
+    let changed = false;
+    const workspacesMap =
+      existingRaw.workspaces && typeof existingRaw.workspaces === "object"
+        ? { ...existingRaw.workspaces }
+        : {};
+    if (!workspacesMap["ws-default"]) {
+      const legacyRoot = { ...existingRaw };
+      delete legacyRoot.workspaces;
+      delete legacyRoot.workspaceWallpapers;
+      if (Object.keys(legacyRoot).length > 0) {
+        workspacesMap["ws-default"] = legacyRoot;
+      }
+    }
+
+    for (const key of Object.keys(workspacesMap)) {
+      if (!valid.has(key)) {
+        delete workspacesMap[key];
+        changed = true;
+      }
+    }
+
+    let nextWpMap = existingRaw.workspaceWallpapers;
+    if (nextWpMap && typeof nextWpMap === "object") {
+      nextWpMap = { ...nextWpMap };
+      for (const key of Object.keys(nextWpMap)) {
+        if (!valid.has(key)) {
+          delete nextWpMap[key];
+          changed = true;
+        }
+      }
+    }
+
+    if (!changed) return false;
+
+    const defaultRoot = workspacesMap["ws-default"] || {};
+    const fullStore = {
+      ...defaultRoot,
+      workspaces: workspacesMap,
+    };
+    if (nextWpMap && Object.keys(nextWpMap).length > 0) {
+      fullStore.workspaceWallpapers = nextWpMap;
+    }
+
+    const json = JSON.stringify(fullStore);
+    const filePath = getHomeStatePath();
+    await rotateHomeStateBackupsBeforeWrite(existingRaw);
+    if (filePath && typeof IOUtils !== "undefined") {
+      await safeWriteJsonFile(filePath, json);
+    }
+    try {
+      if (typeof Services !== "undefined" && Services.prefs) {
+        const slimPref = createSlimPrefBackupJson(fullStore);
+        if (slimPref) {
+          Services.prefs.setStringPref(HOME_STATE_PREF_BACKUP, slimPref);
+        }
+      }
+    } catch (_) {}
+    return true;
+  });
 }
 
 function isSafeNavigationUrl(urlStr, { allowAbout = true } = {}) {
@@ -902,10 +1422,16 @@ function isSafeNavigationUrl(urlStr, { allowAbout = true } = {}) {
   }
 }
 
-function scheduleBroadcastThemeUpdated() {
+let gThemeBroadcastExplicitLayout = false;
+function scheduleBroadcastThemeUpdated({ explicitLayoutChange = false } = {}) {
+  if (explicitLayoutChange) {
+    gThemeBroadcastExplicitLayout = true;
+  }
   if (gThemeBroadcastTimer || typeof Services === "undefined") return;
   const run = async () => {
     gThemeBroadcastTimer = null;
+    const hadExplicitLayout = gThemeBroadcastExplicitLayout;
+    gThemeBroadcastExplicitLayout = false;
     if (gActiveParents.size === 0) return;
     const win = getPrimaryBrowserWindow();
     const theme = await collectContentThemePayload(win);
@@ -914,6 +1440,7 @@ function scheduleBroadcastThemeUpdated() {
       gridPreset: getGridPreset(),
       iconSize: getIconSize(),
       searchPosition: getSearchPosition(),
+      ...(hadExplicitLayout ? { explicitLayoutChange: true } : {}),
     };
     MozaikaNewTabParent.broadcast("ThemeUpdated", payload);
   };
@@ -966,17 +1493,23 @@ const gGlobalObserver = {
       return;
     }
     if (topic === "nsPref:changed" && typeof data === "string") {
-      if (
-        data.startsWith("mozaika.theme.") ||
+      const isLayoutPref =
         data.startsWith("mozaika.home.gridPreset") ||
         data.startsWith("mozaika.home.iconSize") ||
-        data.startsWith("mozaika.home.searchPosition") ||
+        data.startsWith("mozaika.home.searchPosition");
+      if (isLayoutPref && gSuppressLayoutPrefBroadcast) {
+        return;
+      }
+      if (
+        data.startsWith("mozaika.theme.") ||
+        isLayoutPref ||
         data.startsWith("mozaika.home.blur") ||
+        data.startsWith("mozaika.wallpaper.") ||
         data === "browser.theme.toolbar-theme" ||
         data === "layout.css.prefers-color-scheme.content-override" ||
         data === "extensions.activeThemeID"
       ) {
-        scheduleBroadcastThemeUpdated();
+        scheduleBroadcastThemeUpdated({ explicitLayoutChange: isLayoutPref });
       } else if (data.startsWith("mozaika.essentials.")) {
         scheduleBroadcastEssentialsUpdated();
       }
@@ -992,6 +1525,7 @@ function ensureGlobalObservers() {
     Services.obs?.addObserver?.(gGlobalObserver, "browser-search-engine-modified");
     Services.prefs?.addObserver?.("mozaika.theme.", gGlobalObserver);
     Services.prefs?.addObserver?.("mozaika.home.", gGlobalObserver);
+    Services.prefs?.addObserver?.("mozaika.wallpaper.", gGlobalObserver);
     Services.prefs?.addObserver?.("mozaika.essentials.", gGlobalObserver);
     Services.prefs?.addObserver?.("browser.theme.toolbar-theme", gGlobalObserver);
     Services.prefs?.addObserver?.(
@@ -1104,15 +1638,16 @@ export class MozaikaNewTabParent extends ActorParentBase {
     switch (action) {
       case "GetInitialState": {
         const wsId = String(data?.workspaceId || resolveWorkspaceIdForBrowser(browser, win));
-        const [{ engines, currentEngine }, homeState, widgets] = await Promise.all([
+        const [{ engines, currentEngine }, homeStateRes, widgets] = await Promise.all([
           getSearchEnginesPayload(isPrivate, deps.SearchService),
-          readPersistedHomeState(wsId),
+          readPersistedHomeStateDetailed(wsId),
           deps.WidgetHost?.listWidgets?.().catch(() => []) || [],
         ]);
         const theme = await collectContentThemePayload(win, wsId);
         const essentials = collectEssentialsPayload(win);
         return {
           homeEnabled: getPrefBool("mozaika.home.enabled", true),
+          autoFocusSearch: getAutoFocusSearch(),
           workspaceId: wsId,
           gridPreset: getGridPreset(),
           iconSize: getIconSize(),
@@ -1121,7 +1656,8 @@ export class MozaikaNewTabParent extends ActorParentBase {
           essentials,
           engines,
           currentEngine,
-          homeState,
+          homeState: homeStateRes?.homeState ?? null,
+          homeStateReadError: Boolean(homeStateRes?.readError),
           widgets,
         };
       }
@@ -1136,13 +1672,26 @@ export class MozaikaNewTabParent extends ActorParentBase {
             homeState?.workspaceId ||
             resolveWorkspaceIdForBrowser(browser, win)
         );
-        await writePersistedHomeState(homeState, wsId);
+        const isAutoSeed = Boolean(data?.isAutoSeed);
+        const writeRes = await writePersistedHomeState(homeState, wsId, { isAutoSeed });
+        if (writeRes?.blocked === "read-error") {
+          return { ok: false, blocked: "read-error", workspaceId: wsId };
+        }
+        if (writeRes?.preservedExisting) {
+          return {
+            ok: true,
+            preservedExisting: true,
+            homeState: writeRes.homeState,
+            workspaceId: wsId,
+          };
+        }
+        const savedState = writeRes?.homeState || homeState;
         MozaikaNewTabParent.broadcast(
           "HomeStateUpdated",
-          { homeState, workspaceId: wsId },
+          { homeState: savedState, workspaceId: wsId },
           { exclude: this, workspaceId: wsId }
         );
-        return { ok: true, homeState, workspaceId: wsId };
+        return { ok: true, homeState: savedState, workspaceId: wsId };
       }
 
       case "GetSearchSuggestions": {
@@ -1207,15 +1756,59 @@ export class MozaikaNewTabParent extends ActorParentBase {
           }
         })();
 
-        const placesPromise = queryPlacesSuggestions(trimmed, 4, deps.PlacesUtils);
+        const placesPromise = queryPlacesSuggestions(trimmed, 6, deps.PlacesUtils);
 
         const [sugRes, places] = await Promise.all([suggestionPromise, placesPromise]);
+        const activeWsId = String(data?.workspaceId || resolveWorkspaceIdForBrowser(browser, win));
+        const quickAccess = collectQuickAccessSuggestions(win, trimmed, places, activeWsId, browser);
         return {
           engineName: engine?.name || String(data?.engineName || ""),
           remote: sugRes.remote,
           local: sugRes.local,
-          places,
+          places: places.slice(0, 4),
+          quickAccess,
         };
+      }
+
+      case "SwitchToTab": {
+        const gBrowser = win?.gBrowser || null;
+        const targetTabId = String(data?.tabId || "");
+        const targetUrl = String(data?.url || "").trim();
+        const targetWs = String(data?.workspaceId || "");
+        let matchedTab = null;
+        if (gBrowser?.tabs) {
+          const tabs = Array.from(gBrowser.tabs || []);
+          if (targetTabId) {
+            matchedTab = tabs.find(
+              (t) => t && !t.closing && (t.linkedPanel === targetTabId)
+            ) || null;
+          }
+          if (!matchedTab && targetUrl) {
+            matchedTab = tabs.find(
+              (t) => t && !t.closing && String(t.linkedBrowser?.currentURI?.spec || "") === targetUrl
+            ) || null;
+          }
+        }
+        if (matchedTab && gBrowser) {
+          const spatial = win?.gMozaikaSpatial || null;
+          const tabWs = targetWs || spatial?.getTabWorkspaceId?.(matchedTab) || "";
+          if (
+            tabWs &&
+            !matchedTab.pinned &&
+            spatial?.isWorkspacesEnabled?.() &&
+            spatial.getActiveWorkspaceId?.() !== tabWs
+          ) {
+            spatial.switchWorkspace?.(tabWs, { selectedTabOverride: matchedTab });
+          } else {
+            gBrowser.selectedTab = matchedTab;
+          }
+          return { ok: true, switched: true };
+        }
+        if (targetUrl && isSafeNavigationUrl(targetUrl, { allowAbout: true })) {
+          this._navigateBrowserOrTab(browser, win, targetUrl, null, "current", null);
+          return { ok: true, switched: false, url: targetUrl };
+        }
+        return { ok: false };
       }
 
       case "PerformSearch": {
@@ -1374,25 +1967,31 @@ export class MozaikaNewTabParent extends ActorParentBase {
         const op = String(data?.op || "").trim();
         const themeMgr = win?.gMozaikaTheme || null;
         const wsId = String(data?.workspaceId || resolveWorkspaceIdForBrowser(browser, win));
+        const isSpaceThemeScoped = Boolean(
+          wsId && wsId !== "ws-default" && themeMgr?.hasWorkspaceThemeOverride?.(wsId)
+        );
+        let explicitLayoutChange = false;
+        const explicitLayoutValues = {};
         switch (op) {
+          case "setWorkspaceThemeEnabled": {
+            if (wsId && wsId !== "ws-default") {
+              if (Boolean(data?.enabled)) {
+                themeMgr?.enableWorkspaceCustomTheme?.(wsId);
+              } else {
+                themeMgr?.clearWorkspaceThemeOverride?.(wsId);
+              }
+            }
+            break;
+          }
           case "setWallpaper": {
             const wpId = String(data?.wallpaperId ?? data?.value ?? "nebula");
             gWallpaperDataUriCache.clear();
-            if (wsId && wsId !== "ws-default") {
-              try {
-                const solidMatch = themeMgr?.getSolidWallpaperById?.(wpId);
-                const wpUrl =
-                  solidMatch && typeof themeMgr?.makeSolidWallpaperDataUri === "function"
-                    ? themeMgr.makeSolidWallpaperDataUri(solidMatch.color)
-                    : `resource://mozaika/src/browser/themes/wallpapers/${wpId}.svg`;
-                Services.prefs?.setStringPref?.(
-                  `mozaika.workspaces.wallpaper.${wsId}`,
-                  JSON.stringify({
-                    wallpaperId: wpId,
-                    wallpaperUrl: wpUrl,
-                  })
-                );
-              } catch (_) {}
+            if (isSpaceThemeScoped) {
+              const opts = { targetWorkspaceId: wsId };
+              if (typeof data?.keepSource === "boolean") {
+                opts.keepSource = data.keepSource;
+              }
+              themeMgr?.setWallpaper?.(wpId, opts);
             } else if (typeof data?.keepSource === "boolean") {
               themeMgr?.setWallpaper?.(wpId, { keepSource: data.keepSource });
             } else {
@@ -1400,79 +1999,122 @@ export class MozaikaNewTabParent extends ActorParentBase {
             }
             break;
           }
-          case "setVariant":
-            themeMgr?.setVariant?.(String(data?.variant ?? data?.variantId ?? data?.value ?? "tonalSpot"));
+          case "setVariant": {
+            const val = String(data?.variant ?? data?.variantId ?? data?.value ?? "tonalSpot");
+            if (isSpaceThemeScoped) {
+              themeMgr?.setVariant?.(val, { targetWorkspaceId: wsId });
+            } else {
+              themeMgr?.setVariant?.(val);
+            }
             break;
-          case "setAppearance":
-            themeMgr?.setAppearanceMode?.(
-              String(data?.appearance ?? data?.appearanceMode ?? data?.mode ?? data?.value ?? "system")
-            );
+          }
+          case "setAppearance": {
+            const val = String(data?.appearance ?? data?.appearanceMode ?? data?.mode ?? data?.value ?? "system");
+            if (isSpaceThemeScoped) {
+              themeMgr?.setAppearanceMode?.(val, { targetWorkspaceId: wsId });
+            } else {
+              themeMgr?.setAppearanceMode?.(val);
+            }
             break;
-          case "setBlur":
-            themeMgr?.setBlurEnabled?.(Boolean(data?.enabled ?? data?.blurEnabled ?? data?.value));
+          }
+          case "setBlur": {
+            const val = Boolean(data?.enabled ?? data?.blurEnabled ?? data?.value);
+            if (isSpaceThemeScoped) {
+              themeMgr?.setBlurEnabled?.(val, { targetWorkspaceId: wsId });
+            } else {
+              themeMgr?.setBlurEnabled?.(val);
+            }
             break;
-          case "setBlurIntensity":
-            themeMgr?.setBlurIntensity?.(
-              data?.intensity ?? data?.blurIntensity ?? data?.percent ?? data?.value,
-              data?.percent
-            );
+          }
+          case "setBlurIntensity": {
+            const val = data?.intensity ?? data?.blurIntensity ?? data?.percent ?? data?.value;
+            if (isSpaceThemeScoped) {
+              themeMgr?.setBlurIntensity?.(val, data?.percent, { targetWorkspaceId: wsId });
+            } else {
+              themeMgr?.setBlurIntensity?.(val, data?.percent);
+            }
             break;
+          }
           case "setCustomWallpaper":
             if (data?.dataUrl) {
               const rawDataUrl = String(data.dataUrl);
               gWallpaperDataUriCache.clear();
-              if (wsId && wsId !== "ws-default") {
-                try {
-                  Services.prefs?.setStringPref?.(
-                    `mozaika.workspaces.wallpaper.${wsId}`,
-                    JSON.stringify({
-                      wallpaperId: "custom",
-                      wallpaperUrl: rawDataUrl,
-                      seedHex: data?.seedHex || null,
-                    })
-                  );
-                } catch (_) {}
+              const fileName = data?.fileName ? String(data.fileName) : "";
+              if (isSpaceThemeScoped) {
+                themeMgr?.setCustomWallpaper?.(rawDataUrl, data?.seedHex || null, {
+                  ...(typeof data?.keepSource === "boolean" ? { keepSource: data.keepSource } : {}),
+                  ...(fileName ? { fileName } : {}),
+                  targetWorkspaceId: wsId,
+                });
+              } else if (typeof data?.keepSource === "boolean" || fileName) {
+                themeMgr?.setCustomWallpaper?.(rawDataUrl, data?.seedHex || null, {
+                  ...(typeof data?.keepSource === "boolean" ? { keepSource: data.keepSource } : {}),
+                  ...(fileName ? { fileName } : {}),
+                });
               } else {
-                const fileName = data?.fileName ? String(data.fileName) : "";
-                if (typeof data?.keepSource === "boolean" || fileName) {
-                  themeMgr?.setCustomWallpaper?.(rawDataUrl, data?.seedHex || null, {
-                    ...(typeof data?.keepSource === "boolean" ? { keepSource: data.keepSource } : {}),
-                    ...(fileName ? { fileName } : {}),
-                  });
-                } else {
-                  themeMgr?.setCustomWallpaper?.(rawDataUrl, data?.seedHex || null);
-                }
-                if (
-                  rawDataUrl.startsWith("data:") &&
-                  themeMgr?.customWallpaperData?.startsWith("file://")
-                ) {
-                  gWallpaperDataUriCache.set(themeMgr.customWallpaperData, rawDataUrl);
-                }
+                themeMgr?.setCustomWallpaper?.(rawDataUrl, data?.seedHex || null);
+              }
+              const effectiveWp =
+                isSpaceThemeScoped
+                  ? themeMgr?.getEffectiveThemeState?.(wsId)?.customWallpaperData
+                  : themeMgr?.customWallpaperData;
+              if (rawDataUrl.startsWith("data:") && effectiveWp?.startsWith("file://")) {
+                gWallpaperDataUriCache.set(effectiveWp, rawDataUrl);
               }
             }
             break;
           case "removeCustomWallpaper":
             gWallpaperDataUriCache.clear();
-            themeMgr?.removeCustomWallpaper?.();
-            break;
-          case "setUseWallpaperColors":
-            themeMgr?.setUseWallpaperColors?.(Boolean(data?.enabled ?? data?.value));
-            break;
-          case "setSeedColor":
-            if (data?.seedHex || data?.value) {
-              themeMgr?.setSeedColor?.(String(data.seedHex || data.value));
+            if (isSpaceThemeScoped) {
+              themeMgr?.removeCustomWallpaper?.({ targetWorkspaceId: wsId });
+            } else {
+              themeMgr?.removeCustomWallpaper?.();
             }
             break;
-          case "setThemeMode":
-            themeMgr?.setThemeMode?.(String(data?.mode ?? data?.value ?? "materialYou"));
+          case "setUseWallpaperColors": {
+            const val = Boolean(data?.enabled ?? data?.value);
+            if (isSpaceThemeScoped) {
+              themeMgr?.setUseWallpaperColors?.(val, { targetWorkspaceId: wsId });
+            } else {
+              themeMgr?.setUseWallpaperColors?.(val);
+            }
             break;
+          }
+          case "setSeedColor":
+            if (data?.seedHex || data?.value) {
+              const val = String(data.seedHex || data.value);
+              if (isSpaceThemeScoped) {
+                themeMgr?.setSeedColor?.(val, { targetWorkspaceId: wsId });
+              } else {
+                themeMgr?.setSeedColor?.(val);
+              }
+            }
+            break;
+          case "setThemeMode": {
+            const val = String(data?.mode ?? data?.value ?? "materialYou");
+            if (isSpaceThemeScoped) {
+              themeMgr?.setThemeMode?.(val, { targetWorkspaceId: wsId });
+            } else {
+              themeMgr?.setThemeMode?.(val);
+            }
+            break;
+          }
           case "setGridPreset": {
             const preset = String(data?.gridPreset ?? data?.preset ?? data?.value ?? "5x4");
             if (!VALID_GRID_PRESETS.has(preset)) {
               throw new Error(`Invalid gridPreset: ${preset}`);
             }
-            Services.prefs.setStringPref("mozaika.home.gridPreset", preset);
-            Services.prefs?.savePrefFile?.(null);
+            explicitLayoutChange = true;
+            explicitLayoutValues.gridPreset = preset;
+            if (!wsId || wsId === "ws-default") {
+              gSuppressLayoutPrefBroadcast = true;
+              try {
+                Services.prefs.setStringPref("mozaika.home.gridPreset", preset);
+                Services.prefs?.savePrefFile?.(null);
+              } finally {
+                gSuppressLayoutPrefBroadcast = false;
+              }
+            }
             break;
           }
           case "setIconSize": {
@@ -1480,8 +2122,17 @@ export class MozaikaNewTabParent extends ActorParentBase {
             if (!VALID_ICON_SIZES.has(size)) {
               throw new Error(`Invalid iconSize: ${size}`);
             }
-            Services.prefs.setStringPref("mozaika.home.iconSize", size);
-            Services.prefs?.savePrefFile?.(null);
+            explicitLayoutChange = true;
+            explicitLayoutValues.iconSize = size;
+            if (!wsId || wsId === "ws-default") {
+              gSuppressLayoutPrefBroadcast = true;
+              try {
+                Services.prefs.setStringPref("mozaika.home.iconSize", size);
+                Services.prefs?.savePrefFile?.(null);
+              } finally {
+                gSuppressLayoutPrefBroadcast = false;
+              }
+            }
             break;
           }
           case "setSearchPosition": {
@@ -1489,8 +2140,24 @@ export class MozaikaNewTabParent extends ActorParentBase {
             if (!VALID_SEARCH_POSITIONS.has(pos)) {
               throw new Error(`Invalid searchPosition: ${pos}`);
             }
-            Services.prefs.setStringPref("mozaika.home.searchPosition", pos);
+            explicitLayoutChange = true;
+            explicitLayoutValues.searchPosition = pos;
+            if (!wsId || wsId === "ws-default") {
+              gSuppressLayoutPrefBroadcast = true;
+              try {
+                Services.prefs.setStringPref("mozaika.home.searchPosition", pos);
+                Services.prefs?.savePrefFile?.(null);
+              } finally {
+                gSuppressLayoutPrefBroadcast = false;
+              }
+            }
+            break;
+          }
+          case "setAutoFocusSearch": {
+            const enabled = Boolean(data?.enabled ?? data?.autoFocusSearch ?? data?.value);
+            Services.prefs.setBoolPref("mozaika.home.autoFocusSearch", enabled);
             Services.prefs?.savePrefFile?.(null);
+            MozaikaNewTabParent.broadcast("AutoFocusSearchUpdated", { autoFocusSearch: enabled });
             break;
           }
           case "setHomeBlur": {
@@ -1570,19 +2237,64 @@ export class MozaikaNewTabParent extends ActorParentBase {
             Services.prefs?.savePrefFile?.(null);
             break;
           }
+          case "setWallpaperEffect": {
+            const rawEffect = data?.effect ?? data?.wallpaperEffect;
+            if (rawEffect !== undefined) {
+              const eff = String(rawEffect).trim().toLowerCase();
+              const validEffect = ["none", "snowfall"].includes(eff) ? eff : "none";
+              Services.prefs.setStringPref("mozaika.wallpaper.effect", validEffect);
+            }
+            const rawIntensity = data?.intensity ?? data?.wallpaperEffectIntensity;
+            if (rawIntensity !== undefined) {
+              const intVal = String(rawIntensity).trim().toLowerCase();
+              const validIntensity = ["light", "medium", "heavy", "storm"].includes(intVal)
+                ? intVal
+                : "medium";
+              Services.prefs.setStringPref("mozaika.wallpaper.effectIntensity", validIntensity);
+            }
+            const rawSize = data?.size ?? data?.wallpaperEffectSize;
+            if (rawSize !== undefined) {
+              const sizeVal = String(rawSize).trim().toLowerCase();
+              const validSize = ["small", "medium", "large"].includes(sizeVal)
+                ? sizeVal
+                : "medium";
+              Services.prefs.setStringPref("mozaika.wallpaper.effectSize", validSize);
+            }
+            const rawWind = data?.wind ?? data?.wallpaperEffectWind;
+            if (rawWind !== undefined) {
+              const windVal = String(rawWind).trim().toLowerCase();
+              const validWind = ["calm", "breeze", "gust", "storm"].includes(windVal)
+                ? windVal
+                : "breeze";
+              Services.prefs.setStringPref("mozaika.wallpaper.effectWind", validWind);
+            }
+            Services.prefs?.savePrefFile?.(null);
+            break;
+          }
           default:
             throw new Error(`Unknown ThemeCustomize op: ${op}`);
         }
 
         const theme = await collectContentThemePayload(win, wsId);
-        const gridPreset = getGridPreset();
-        const iconSize = getIconSize();
-        const searchPosition = getSearchPosition();
-        const payload = { ...theme, gridPreset, iconSize, searchPosition, workspaceId: wsId };
-        const isWsScopedWallpaper =
-          (op === "setWallpaper" || op === "setCustomWallpaper") && wsId && wsId !== "ws-default";
+        const gridPreset = explicitLayoutValues.gridPreset ?? getGridPreset();
+        const iconSize = explicitLayoutValues.iconSize ?? getIconSize();
+        const searchPosition = explicitLayoutValues.searchPosition ?? getSearchPosition();
+        const payload = {
+          ...theme,
+          gridPreset,
+          iconSize,
+          searchPosition,
+          workspaceId: wsId,
+          ...(explicitLayoutChange ? { explicitLayoutChange: true } : {}),
+        };
+        const isWsScopedTheme =
+          (isSpaceThemeScoped || op === "setWorkspaceThemeEnabled") &&
+          wsId &&
+          wsId !== "ws-default";
+        const isLayoutOp =
+          op === "setGridPreset" || op === "setIconSize" || op === "setSearchPosition";
         MozaikaNewTabParent.broadcast("ThemeUpdated", payload, {
-          workspaceId: isWsScopedWallpaper ? wsId : null,
+          workspaceId: isWsScopedTheme || isLayoutOp ? wsId : null,
         });
         return { theme, gridPreset, iconSize, searchPosition, workspaceId: wsId };
       }
@@ -2151,5 +2863,23 @@ export class MozaikaNewTabParent extends ActorParentBase {
     try {
       this.sendAsyncMessage("ThemeUpdated", data);
     } catch (_) {}
+  }
+
+  static pruneWorkspaces(validWorkspaceIds = []) {
+    return prunePersistedWorkspaceHomeStates(validWorkspaceIds).catch(() => false);
+  }
+
+  static focusSearchInBrowser(browser = null) {
+    let sent = false;
+    for (const actor of gActiveParents) {
+      try {
+        const actorBrowser = actor.browsingContext?.top?.embedderElement || null;
+        if (!browser || actorBrowser === browser) {
+          actor.sendAsyncMessage("FocusSearch", {});
+          sent = true;
+        }
+      } catch (_) {}
+    }
+    return sent;
   }
 }

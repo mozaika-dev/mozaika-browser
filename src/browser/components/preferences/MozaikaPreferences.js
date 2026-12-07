@@ -15,21 +15,6 @@
 
   const win = typeof window !== "undefined" ? window : globalThis;
 
-  const MOZAIKA_TOOLBAR_BUTTONS = [
-    { id: "back", pref: "mozaika.toolbar.showBack", label: "Back Button", defaultVal: true },
-    { id: "forward", pref: "mozaika.toolbar.showForward", label: "Forward Button", defaultVal: true },
-    { id: "reload", pref: "mozaika.toolbar.showReload", label: "Reload / Stop", defaultVal: true },
-    { id: "home", pref: "mozaika.toolbar.showHome", label: "Home Button", defaultVal: false },
-    { id: "sidebar", pref: "mozaika.toolbar.showSidebar", label: "Sidebar Button", defaultVal: true },
-    { id: "split", pref: "mozaika.toolbar.showSplit", label: "Split View Button", defaultVal: true },
-    { id: "palette", pref: "mozaika.toolbar.showPalette", label: "Material You Palette", defaultVal: true },
-    { id: "birdseye", pref: "mozaika.toolbar.showBirdseye", label: "Bird's-Eye Overview", defaultVal: true },
-    { id: "extensions", pref: "mozaika.toolbar.showExtensions", label: "Extensions Button", defaultVal: true },
-    { id: "downloads", pref: "mozaika.toolbar.showDownloads", label: "Downloads Button", defaultVal: true },
-    { id: "bookmarks", pref: "mozaika.toolbar.showBookmarks", label: "Bookmarks Star", defaultVal: true },
-    { id: "appmenu", pref: "mozaika.toolbar.showAppMenu", label: "Application Menu (☰)", defaultVal: true },
-  ];
-
   const MOZAIKA_CATEGORY_SVG_DARK =
     "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='%23ffffff'><path d='M2.5 2A1.5 1.5 0 0 0 1 3.5v9A1.5 1.5 0 0 0 2.5 14h11a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 13.5 2h-11zm0 1.2h4.9v9.6H2.5a.3.3 0 0 1-.3-.3v-9a.3.3 0 0 1 .3-.3zm6.1 0h4.9a.3.3 0 0 1 .3.3v4.2H8.6V3.2zm0 5.4h5.2v4.2a.3.3 0 0 1-.3.3H8.6V8.6z'/></svg>";
 
@@ -120,6 +105,10 @@
 
     getDebloat() {
       return this.win?.gMozaikaDebloat || this.win?.gMozaikaSpatial?.debloat || null;
+    }
+
+    getContextMenuManager() {
+      return this.win?.gMozaikaContextMenu || this.win?.gMozaikaSpatial?.contextMenu || null;
     }
 
     getEssentials() {
@@ -244,6 +233,32 @@
       } else if (typeof Services !== "undefined" && typeof Services.prefs?.setStringPref === "function") {
         try {
           Services.prefs.setStringPref(name, val);
+        } catch (_) {}
+      }
+    }
+
+    getPrefInt(name, fallback = 0) {
+      const spatial = this.getSpatial();
+      if (spatial && typeof spatial.getPrefInt === "function") {
+        return spatial.getPrefInt(name, fallback);
+      }
+      if (typeof Services !== "undefined" && typeof Services.prefs?.getIntPref === "function") {
+        try {
+          return Services.prefs.getIntPref(name, fallback);
+        } catch (_) {}
+      }
+      return fallback;
+    }
+
+    setPrefInt(name, value) {
+      const val = Math.round(Number(value));
+      if (!Number.isFinite(val)) return;
+      const spatial = this.getSpatial();
+      if (spatial && typeof spatial.setPrefInt === "function") {
+        spatial.setPrefInt(name, val);
+      } else if (typeof Services !== "undefined" && typeof Services.prefs?.setIntPref === "function") {
+        try {
+          Services.prefs.setIntPref(name, val);
         } catch (_) {}
       }
     }
@@ -705,6 +720,7 @@
       if (s.includes("material-you") || s.includes("blur") || s.includes("theme") || s.includes("palette")) return "theme";
       if (s.includes("home") || s.includes("newtab")) return "home";
       if (s.includes("toolbar") || s.includes("urlbar")) return "toolbar";
+      if (s.includes("contextmenu") || s.includes("context-menu") || s.includes("right-click")) return "contextmenu";
       if (s.includes("essentials") || s.includes("pin") || s.includes("dock")) return "essentials";
       if (s.includes("compact") || s.includes("sidebar")) return "compact";
       if (s.includes("search")) return "search";
@@ -748,6 +764,7 @@
         "theme",
         "home",
         "toolbar",
+        "contextmenu",
         "essentials",
         "compact",
         "search",
@@ -781,6 +798,10 @@
         }
         this.renderActivePaletteContainer(prefDoc);
         this.updateThemePreview(prefDoc, this.getTheme());
+      }
+
+      if (targetPage === "contextmenu") {
+        this.renderContextMenuEditor(prefDoc);
       }
 
       if (targetPage === "privacy") {
@@ -822,6 +843,10 @@
         }
       } else {
         try {
+          const paneScroller = prefDoc.getElementById?.("mainPrefPane");
+          if (paneScroller && typeof paneScroller.scrollTop === "number") {
+            paneScroller.scrollTop = 0;
+          }
           const scroller =
             prefDoc.querySelector?.(".main-content") ||
             prefDoc.querySelector?.("#preferences-stack > hbox") ||
@@ -833,6 +858,7 @@
         } catch (_) {}
       }
 
+      this.updateUniversalBackButton(prefDoc);
       return targetPage;
     }
 
@@ -1046,7 +1072,15 @@ ${m3VarDecls}
           max-height: 100vh !important;
           min-height: 100vh !important;
           overflow: hidden !important;
-          display: block !important;
+        }
+
+        #preferences-stack > #dialogStack,
+        #dialogStack {
+          position: fixed !important;
+          inset: 0 !important;
+          width: 100vw !important;
+          height: 100vh !important;
+          z-index: 9999 !important;
         }
 
         #preferences-stack > hbox {
@@ -1111,7 +1145,7 @@ ${m3VarDecls}
           gap: 2px !important;
         }
 
-        /* Centered Main Content Column — ONLY the opened settings pane is scrollable */
+        /* Centered Main Content Column — pinned top search bar + scrollable settings pane */
         .main-content {
           flex: 0 1 780px !important;
           width: 100% !important;
@@ -1119,11 +1153,9 @@ ${m3VarDecls}
           min-width: 0 !important;
           height: 100vh !important;
           max-height: 100vh !important;
-          overflow-y: auto !important;
-          overflow-x: hidden !important;
-          scrollbar-width: thin !important;
+          overflow: hidden !important;
           margin: 0 !important;
-          padding: 52px 12px 72px 4px !important;
+          padding: 48px 12px 0 4px !important;
           display: flex !important;
           flex-direction: column !important;
           align-items: stretch !important;
@@ -1147,16 +1179,96 @@ ${m3VarDecls}
           color: var(--md-sys-color-on-surface, ${tokens.onSurface}) !important;
         }
 
-        #search-container {
-          position: static !important;
+        .pane-container {
+          flex: 1 1 0 !important;
+          min-height: 0 !important;
+          height: 100% !important;
           display: flex !important;
+          flex-direction: column !important;
+          overflow: hidden !important;
+        }
+
+        #search-container {
+          position: relative !important;
+          top: auto !important;
+          z-index: 10 !important;
+          flex: 0 0 auto !important;
+          display: flex !important;
+          flex-direction: row !important;
+          flex-wrap: wrap !important;
           align-items: center !important;
-          justify-content: center !important;
-          padding: 0 0 12px 0 !important;
-          margin: 0 0 4px 0 !important;
+          justify-content: flex-start !important;
+          padding: 0 8px 12px 2px !important;
+          margin: 0 auto 4px auto !important;
           gap: 10px !important;
           background: transparent !important;
           box-shadow: none !important;
+        }
+
+        #search-container > nav-notice,
+        #search-container > #policies-container-content,
+        #search-container > #tls-key-logging-container-content {
+          flex: 0 0 100% !important;
+          width: 100% !important;
+          order: -1 !important;
+        }
+
+        html body #search-container > #searchInput,
+        html body #search-container > moz-input-search,
+        #search-container > #searchInput,
+        #search-container > moz-input-search {
+          flex: 1 1 0 !important;
+          min-width: 0 !important;
+          width: auto !important;
+          max-width: none !important;
+          order: 2 !important;
+        }
+
+        #mozaika-pref-universal-back {
+          order: 1 !important;
+          flex: 0 0 auto !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          width: 34px !important;
+          min-width: 34px !important;
+          max-width: 34px !important;
+          height: 34px !important;
+          min-height: 34px !important;
+          max-height: 34px !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          border-radius: 9999px !important;
+          background-color: var(--md-sys-color-surface-container-high, ${tokens.surfaceContainerHigh}) !important;
+          color: var(--md-sys-color-on-surface, ${tokens.onSurface}) !important;
+          border: 1px solid var(--md-sys-color-outline-variant, ${tokens.outlineVariant}) !important;
+          cursor: pointer !important;
+          transition: background-color 140ms ease, opacity 140ms ease, transform 120ms ease !important;
+          box-shadow: none !important;
+        }
+
+        #mozaika-pref-universal-back:hover:not(:disabled) {
+          background-color: var(--md-sys-color-surface-container-highest, ${tokens.surfaceContainerHighest}) !important;
+        }
+
+        #mozaika-pref-universal-back:active:not(:disabled) {
+          transform: scale(0.95) !important;
+        }
+
+        #mozaika-pref-universal-back:disabled {
+          opacity: 0.36 !important;
+          cursor: default !important;
+        }
+
+        #mainPrefPane {
+          flex: 1 1 0 !important;
+          min-height: 0 !important;
+          overflow-y: auto !important;
+          overflow-x: hidden !important;
+          scrollbar-width: thin !important;
+          padding: 4px 8px 72px 2px !important;
+          margin-top: 0 !important;
+          margin-bottom: 0 !important;
         }
         #policies-container {
           position: static !important;
@@ -1292,9 +1404,9 @@ ${m3VarDecls}
         }
         #mainPrefPane menulist,
         #mainPrefPane select:not(.mozaika-pref-select):not(.mozaika-privacy-hidden-select),
-        #mainPrefPane input[type="text"]:not(.mozaika-pref-text-input),
+        #mainPrefPane input[type="text"]:not(.mozaika-pref-text-input):not(.mozaika-ctx-section-title-input),
         #mainPrefPane input[type="number"],
-        #mainPrefPane input[type="search"] {
+        #mainPrefPane input[type="search"]:not(.mozaika-ctx-filter-input) {
           border-radius: 14px !important;
           background-color: var(--md-sys-color-surface-container-highest, ${tokens.surfaceContainerHighest}) !important;
           color: var(--md-sys-color-on-surface, ${tokens.onSurface}) !important;
@@ -1310,6 +1422,17 @@ ${m3VarDecls}
         #browser-icon-box-group,
         #paneBrowserIcon,
         [data-category="paneBrowserIcon"] {
+          display: none !important;
+        }
+
+        /* Hide stock Firefox Browser layout (Horizontal/Vertical tabs) option that conflicts with Mozaika Tab Bar layout */
+        setting-group[groupid="browserLayout"],
+        setting-group[data-subcategory="layout"],
+        #browserLayoutGroup,
+        #setting-control-browserLayoutRadioGroup,
+        #browserLayoutRadioGroup,
+        #browserLayoutHorizontalTabs,
+        #browserLayoutVerticalTabs {
           display: none !important;
         }
 
@@ -1330,7 +1453,7 @@ ${m3VarDecls}
         }
 
         /* Mozaika Harmonized Bento Pill Buttons across Content Preferences */
-        #mainPrefPane button:not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn),
+        #mainPrefPane button:not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill),
         #mainPrefPane button[is="highlightable-button"],
         #mainPrefPane .accessory-button,
         #mainPrefPane menulist:not(.mozaika-pref-select),
@@ -1350,13 +1473,13 @@ ${m3VarDecls}
         }
 
         /* Secondary / Tonal Bento Pill Buttons in Content */
-        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]),
+        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill),
         #mainPrefPane button.accessory-button:not(.primary) {
           background: var(--md-sys-color-secondary-container, ${tokens.secondaryContainer}) !important;
           color: var(--md-sys-color-on-secondary-container, ${tokens.onSecondaryContainer}) !important;
           border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, ${tokens.outlineVariant}) 45%, transparent) !important;
         }
-        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):hover,
+        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill):hover,
         #mainPrefPane button.accessory-button:not(.primary):hover {
           background: var(--button-background-color-hover, var(--md-sys-color-secondary-container)) !important;
           color: var(--button-text-color-hover, var(--md-sys-color-on-secondary-container)) !important;
@@ -1364,7 +1487,7 @@ ${m3VarDecls}
           border-color: var(--border-color-interactive-hover, var(--md-sys-color-outline)) !important;
           transform: translateY(-1px) !important;
         }
-        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):active,
+        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill):active,
         #mainPrefPane button.accessory-button:not(.primary):active {
           background: var(--button-background-color-active, var(--md-sys-color-primary-container)) !important;
           color: var(--button-text-color-active, var(--md-sys-color-on-primary-container)) !important;
@@ -1753,7 +1876,21 @@ ${m3VarDecls}
       const mainPrefPane = prefDoc.getElementById("mainPrefPane");
       if (!mainPrefPane) return;
 
-      // Menu / Page titles (moz-page-header) — NO Bento container box around the title
+      // Remove stock Firefox Browser layout (Horizontal / Vertical tabs) option — managed exclusively in Mozaika Settings
+      for (const stockLayoutEl of Array.from(
+        mainPrefPane.querySelectorAll?.(
+          'setting-group[groupid="browserLayout"], setting-group[data-subcategory="layout"], #browserLayoutGroup, #setting-control-browserLayoutRadioGroup, #browserLayoutRadioGroup'
+        ) || []
+      )) {
+        try {
+          stockLayoutEl.hidden = true;
+          stockLayoutEl.setAttribute?.("hidden", "true");
+          stockLayoutEl.setAttribute?.("data-hidden-from-search", "true");
+          stockLayoutEl.remove?.();
+        } catch (_) {}
+      }
+
+      // Menu / Page titles (moz-page-header) — NO Bento container box around the title, hide redundant per-page back button
       for (const el of Array.from(mainPrefPane.querySelectorAll("moz-page-header") || [])) {
         this.injectShadowBentoStyle(
           el,
@@ -1771,6 +1908,13 @@ ${m3VarDecls}
             padding: 4px 4px 10px 4px !important;
             margin: 0 !important;
             box-shadow: none !important;
+          }
+          moz-button[data-l10n-id^="back"],
+          moz-button[data-l10n-id*="back"],
+          moz-button.back-button,
+          button.back-button,
+          .back-button {
+            display: none !important;
           }
         `,
           prefDoc
@@ -2169,6 +2313,13 @@ ${m3VarDecls}
     rebrandPreferencesDocument(prefDoc) {
       if (!prefDoc) return;
       try {
+        if (prefDoc.title && /firefox\s+(?:developer\s+edition|nightly)/i.test(prefDoc.title)) {
+          prefDoc.title = prefDoc.title.replace(
+            /(?:Mozilla\s+)?Firefox\s+(?:Developer\s+Edition|Nightly)/gi,
+            "Mozaika"
+          );
+        }
+
         const aboutBtn = prefDoc.getElementById("category-about-firefox");
         if (aboutBtn) {
           if (aboutBtn.hasAttribute?.("data-l10n-id")) {
@@ -2233,6 +2384,151 @@ ${m3VarDecls}
             helpLabel.textContent = "Browser Support";
           } else {
             helpBtn.textContent = "Browser Support";
+          }
+        }
+
+        // Selectively rebrand stock Firefox Developer Edition copy to Mozaika inside mainPrefPane,
+        // intentionally preserving Firefox identity on Accounts, Sync, Share Firefox, Relay, VPN, Themes & Home.
+        const mainPrefPane = prefDoc.getElementById("mainPrefPane");
+        if (!mainPrefPane) return;
+
+        const isKeptFirefoxScope = (el) => {
+          if (!el || typeof el.closest !== "function") return false;
+          if (el.closest("#mozaika-preferences-pane")) return false;
+          if (
+            el.closest(
+              'setting-group[groupid="defaultBrowser"], setting-group[groupid="defaultBrowserSync"], #setDefaultPane, #isDefaultPane, #isNotDefaultPane, #alwaysCheckDefault'
+            )
+          ) {
+            return false;
+          }
+          if (
+            el.closest(
+              'setting-group[groupid="fxa"], setting-group[groupid="sync"], setting-group[groupid="mobilePromo"], #noFxaAccount, #fxaSyncStatus, #referrals-link'
+            )
+          ) {
+            return true;
+          }
+          const selfOrParent = el.closest?.("[id], [data-l10n-id]");
+          const marker = `${el.id || ""} ${el.getAttribute?.("data-l10n-id") || ""} ${selfOrParent?.id || ""} ${selfOrParent?.getAttribute?.("data-l10n-id") || ""}`;
+          return /(?:^|[-_])(fxa|sync(?!-select)|relay|ipprotection|vpn|share-firefox|referrals|firefox-home|home-firefox|firefox-view|firefox-suggest|addons-themes|pocket)/i.test(
+            marker
+          );
+        };
+
+        const applySelectiveString = (raw, keepFxService) => {
+          if (!raw || !/firefox/i.test(raw)) return raw;
+          if (keepFxService) {
+            return raw.replace(/(?:Mozilla\s+)?Firefox\s+(?:Developer\s+Edition|Nightly|Beta|Developer)/gi, "Firefox");
+          }
+          let out = raw.replace(
+            /(?:Mozilla\s+)?Firefox\s+(?:Developer\s+Edition|Nightly|Beta|Developer)/gi,
+            "Mozaika"
+          );
+          out = out.replace(
+            /(?<!Share\s)(?<!Mozilla\s)\bFirefox\b(?!\s+(?:Account|Accounts|Sync|Relay|Home|Suggest|View|VPN|Colorways|themes?|add-?ons?|Multi-Account))/gi,
+            "Mozaika"
+          );
+          return out;
+        };
+
+        const rebrandL10nAttrs = (el, keepFxService) => {
+          const textAttrs = ["heading", "message", "label", "description", "title", "tooltiptext", "aria-label", "placeholder"];
+          let changed = false;
+          for (const attr of textAttrs) {
+            const val = el.getAttribute?.(attr);
+            if (val && /firefox/i.test(val)) {
+              const next = applySelectiveString(val, keepFxService);
+              if (next !== val) {
+                el.setAttribute(attr, next);
+                const prop = attr === "aria-label" ? "ariaLabel" : attr;
+                if (prop in el) {
+                  try { el[prop] = next; } catch (_) {}
+                }
+                changed = true;
+                const l10nAttrs = el.getAttribute?.("data-l10n-attrs");
+                if (l10nAttrs) {
+                  const kept = l10nAttrs
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter((s) => s && s !== attr);
+                  if (kept.length > 0) {
+                    el.setAttribute("data-l10n-attrs", kept.join(","));
+                  } else {
+                    el.removeAttribute("data-l10n-attrs");
+                  }
+                }
+              }
+            }
+          }
+          if (changed && el.hasAttribute?.("data-l10n-id") && !el.getAttribute?.("data-l10n-attrs")) {
+            el.removeAttribute("data-l10n-id");
+          }
+        };
+
+        // Default Browser promos (#setDefaultPane, #isDefaultPane, #isNotDefaultPane): swap text + Kit illustration to Mozaika
+        const brandLogoLarge = this.getBrandLogoUri("resource://mozaika/branding/mozaika-128.png");
+        for (const promo of Array.from(
+          mainPrefPane.querySelectorAll?.(
+            'setting-group[groupid*="defaultBrowser" i] moz-promo, #setDefaultPane, #isDefaultPane, #isNotDefaultPane, moz-promo'
+          ) || []
+        )) {
+          const curImg = promo.getAttribute?.("imagesrc") || promo.imageSrc || "";
+          const isDefaultPromo =
+            /^(?:setDefaultPane|isDefaultPane|isNotDefaultPane)$/i.test(promo.id || "") ||
+            Boolean(promo.closest?.('setting-group[groupid*="defaultBrowser" i]')) ||
+            /kit-|illustrations\//i.test(curImg);
+          if (!isDefaultPromo) continue;
+          rebrandL10nAttrs(promo, false);
+          if (!curImg || /kit-|illustrations\/|firefox/i.test(curImg)) {
+            try { promo.setAttribute("imagesrc", brandLogoLarge); } catch (_) {}
+            try { promo.setAttribute("imagedisplay", "contain"); } catch (_) {}
+            if ("imageSrc" in promo) {
+              try { promo.imageSrc = brandLogoLarge; } catch (_) {}
+            }
+            const promoImg = promo.shadowRoot?.querySelector?.("img");
+            if (promoImg) {
+              if (promoImg.src !== brandLogoLarge) {
+                try { promoImg.src = brandLogoLarge; } catch (_) {}
+              }
+              try {
+                promoImg.style.width = "54px";
+                promoImg.style.height = "54px";
+                promoImg.style.maxWidth = "54px";
+                promoImg.style.maxHeight = "54px";
+                promoImg.style.objectFit = "contain";
+                promoImg.style.borderRadius = "14px";
+              } catch (_) {}
+            }
+          }
+        }
+
+        // Walk light DOM controls and text nodes under #mainPrefPane outside Mozaika's own pane
+        for (const el of Array.from(mainPrefPane.querySelectorAll?.("*") || [])) {
+          if (el.closest?.("#mozaika-preferences-pane")) continue;
+          const keepFxService = isKeptFirefoxScope(el);
+          rebrandL10nAttrs(el, keepFxService);
+        }
+
+        const walker = prefDoc.createTreeWalker?.(mainPrefPane, 4 /* NodeFilter.SHOW_TEXT */);
+        if (walker) {
+          let node;
+          while ((node = walker.nextNode())) {
+            const val = node.nodeValue;
+            if (!val || !/firefox/i.test(val)) continue;
+            const parent = node.parentElement || node.parentNode;
+            if (!parent) continue;
+            const tag = parent.tagName?.toLowerCase?.() || "";
+            if (tag === "script" || tag === "style" || tag === "code") continue;
+            if (parent.closest?.("#mozaika-preferences-pane")) continue;
+            const keepFxService = isKeptFirefoxScope(parent);
+            const next = applySelectiveString(val, keepFxService);
+            if (next !== val) {
+              node.nodeValue = next;
+              if (parent.hasAttribute?.("data-l10n-id")) {
+                parent.removeAttribute("data-l10n-id");
+              }
+            }
           }
         }
       } catch (_) {}
@@ -2975,6 +3271,7 @@ ${m3VarDecls}
             this.applyThemeToPreferencesDocument(prefDoc);
             this.rebrandPreferencesDocument(prefDoc);
             this.updateThemePreview(prefDoc, this.getTheme());
+            this.syncPaneControls(prefDoc);
           }
         } else if (this.isAddonsUrl(spec)) {
           const addonsDoc = tab.linkedBrowser?.contentDocument;
@@ -3204,35 +3501,9 @@ ${m3VarDecls}
             display: flex;
             align-items: center;
             gap: 12px;
-            margin: 4px 0 6px 0;
+            margin: 2px 0 8px 0;
             padding-bottom: 12px;
             border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--border-color, rgba(128, 128, 128, 0.18)));
-          }
-          .mozaika-pref-back-btn {
-            font-family: inherit;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 6px 14px;
-            border-radius: 9999px;
-            font-size: 13px;
-            font-weight: 500;
-            border: 1px solid var(--md-sys-color-outline-variant, var(--border-color, rgba(128, 128, 128, 0.22)));
-            background: var(--button-background-color, var(--md-sys-color-surface-container-high, transparent));
-            color: var(--button-text-color, var(--md-sys-color-on-surface, inherit));
-            cursor: pointer;
-            transition: all 120ms ease;
-          }
-          .mozaika-pref-back-btn:hover {
-            background: var(--button-background-color-hover, var(--md-sys-color-secondary-container)) !important;
-            color: var(--button-text-color-hover, var(--md-sys-color-on-secondary-container)) !important;
-            border-color: var(--border-color-interactive-hover, var(--md-sys-color-outline, rgba(128, 128, 128, 0.35)));
-            transform: translateX(-2px);
-          }
-          .mozaika-pref-back-btn:active {
-            background: var(--button-background-color-active, var(--md-sys-color-primary-container)) !important;
-            color: var(--button-text-color-active, var(--md-sys-color-on-primary-container)) !important;
-            transform: scale(0.98);
           }
           .mozaika-pref-subpage-title {
             font-family: inherit;
@@ -3426,21 +3697,6 @@ ${m3VarDecls}
 
           .mozaika-pref-hub-card:hover .mozaika-pref-chevron {
             transform: translateX(4px);
-          }
-
-          .mozaika-pref-hub-card-badge {
-            font-family: inherit;
-            padding: 3px 10px;
-            border-radius: 9999px;
-            font-size: 11px;
-            font-weight: 500;
-            background: var(--md-sys-color-surface-container-high, var(--in-content-button-background));
-            border: 1px solid var(--md-sys-color-outline-variant, var(--border-color));
-            color: var(--md-sys-color-on-surface, var(--in-content-page-color, inherit));
-          }
-
-          .mozaika-pref-hub-card:hover .mozaika-pref-hub-card-badge {
-            background: var(--md-sys-color-surface-container, var(--background-color-box));
           }
 
           .mozaika-pref-split-divider {
@@ -4038,6 +4294,10 @@ ${m3VarDecls}
           .mozaika-pref-segmented-item[hidden] {
             display: none !important;
           }
+          .mozaika-pref-segmented-item:has(+ .mozaika-pref-segmented-item[hidden]:last-child) {
+            border-bottom-left-radius: 24px;
+            border-bottom-right-radius: 24px;
+          }
           .mozaika-privacy-status-pill {
             display: inline-flex;
             align-items: center;
@@ -4372,6 +4632,458 @@ ${m3VarDecls}
             outline: none;
             border-color: var(--color-accent-primary, #818cf8);
           }
+
+          /* Context Menu Live Demo Studio */
+          .mozaika-ctx-toolbar-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 10px;
+          }
+          .mozaika-ctx-context-bar {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 14px;
+            padding: 8px 12px;
+            border-radius: 14px;
+            background: var(--md-sys-color-surface-container, rgba(128, 128, 128, 0.08));
+            border: 1px solid var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.14));
+          }
+          .mozaika-ctx-context-label {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--md-sys-color-on-surface-variant, rgba(128, 128, 128, 0.88));
+            margin-inline-end: 2px;
+          }
+          .mozaika-ctx-chip-pill {
+            height: 28px !important;
+            min-height: 28px !important;
+            padding: 0 11px !important;
+            border-radius: 9999px !important;
+            font-size: 11.5px !important;
+            font-weight: 600 !important;
+            font-family: inherit !important;
+            background: transparent !important;
+            color: var(--md-sys-color-on-surface-variant, inherit) !important;
+            border: 1px solid transparent !important;
+            cursor: pointer !important;
+            transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease !important;
+          }
+          .mozaika-ctx-chip-pill:hover {
+            background: color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 8%, transparent) !important;
+            color: var(--md-sys-color-on-surface, inherit) !important;
+          }
+          .mozaika-ctx-chip-pill.active {
+            background: var(--md-sys-color-primary-container, rgba(129, 140, 248, 0.24)) !important;
+            color: var(--md-sys-color-on-primary-container, inherit) !important;
+            border-color: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 38%, transparent) !important;
+          }
+          .mozaika-ctx-filter-input {
+            flex: 1 1 160px;
+            min-width: 130px;
+            max-width: 240px;
+            height: 34px;
+            padding: 0 12px;
+            border-radius: 9999px;
+            background: var(--md-sys-color-surface-container-high, rgba(128, 128, 128, 0.14));
+            color: var(--md-sys-color-on-surface, inherit);
+            border: 1px solid var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.24));
+            font-size: 12.5px;
+            font-family: inherit;
+            box-sizing: border-box;
+          }
+          .mozaika-ctx-filter-input:focus {
+            outline: none;
+            border-color: var(--md-sys-color-primary, #818cf8);
+          }
+          .mozaika-ctx-studio {
+            display: grid;
+            grid-template-columns: minmax(300px, 335px) minmax(0, 1fr);
+            gap: 18px;
+            align-items: start;
+          }
+          @media (max-width: 720px) {
+            .mozaika-ctx-studio {
+              grid-template-columns: 1fr;
+            }
+          }
+          .mozaika-ctx-zone {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-width: 0;
+          }
+          .mozaika-ctx-zone-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 0 2px;
+          }
+          .mozaika-ctx-zone-title-wrap {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            min-width: 0;
+          }
+          .mozaika-ctx-zone-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--md-sys-color-primary, inherit);
+            letter-spacing: 0.01em;
+          }
+          .mozaika-ctx-zone-count {
+            font-size: 11px;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            background: var(--md-sys-color-surface-container-high, rgba(128, 128, 128, 0.16));
+            color: var(--md-sys-color-on-surface-variant, inherit);
+          }
+          .mozaika-ctx-zone-subtitle {
+            font-size: 11.5px;
+            line-height: 1.38;
+            color: var(--md-sys-color-on-surface-variant, rgba(128, 128, 128, 0.85));
+            margin: -2px 2px 2px 2px;
+          }
+
+          /* Floating Demo Context Menu Card (Left Column) */
+          .mozaika-ctx-demo-surface {
+            padding: 12px;
+            border-radius: 20px;
+            background: radial-gradient(circle at top left, color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 10%, transparent), transparent 65%),
+                        var(--md-sys-color-surface-container-low, rgba(128, 128, 128, 0.06));
+            border: 1px dashed color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.28)) 65%, transparent);
+          }
+          .mozaika-ctx-demo-popup {
+            border-radius: 14px;
+            background: var(--md-sys-color-surface-container-high, #24242b);
+            border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) 72%, transparent);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32), 0 2px 6px rgba(0, 0, 0, 0.18);
+            padding: 6px;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-sections-list {
+            gap: 0;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-card {
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 10px;
+            overflow: visible;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-card + .mozaika-ctx-section-card:not(.mozaika-ctx-context-hidden) {
+            margin-top: 4px;
+            padding-top: 4px;
+            border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.25)) 60%, transparent);
+            border-radius: 0;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-card.drag-over-section {
+            background: color-mix(in srgb, var(--md-sys-color-primary-container, #312e81) 24%, transparent);
+            border-color: var(--md-sys-color-primary, #818cf8);
+            border-radius: 10px;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-header {
+            padding: 2px 6px 3px 6px;
+            background: transparent;
+            border-bottom: none;
+            min-height: 22px;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-title-input {
+            font-size: 10.5px !important;
+            font-weight: 700 !important;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--md-sys-color-on-surface-variant, rgba(160, 160, 175, 0.8)) !important;
+            padding: 1px 4px !important;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-header .mozaika-ctx-section-actions,
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-header .mozaika-ctx-grip {
+            display: none !important;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-header:hover .mozaika-ctx-section-actions,
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-header:hover .mozaika-ctx-grip,
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-header:focus-within .mozaika-ctx-section-actions {
+            display: inline-flex !important;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-section-items {
+            min-height: 24px;
+            gap: 1px;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-item-row {
+            padding: 5px 8px;
+            border-radius: 8px;
+            gap: 6px;
+            min-height: 30px;
+            box-sizing: border-box;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-item-row + .mozaika-ctx-item-row {
+            box-shadow: none;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-item-row:hover {
+            background: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 14%, transparent);
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-item-label {
+            font-size: 12.5px;
+            font-weight: 500;
+          }
+          .mozaika-ctx-row-controls {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            flex-shrink: 0;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-row-controls,
+          .mozaika-ctx-demo-popup .mozaika-ctx-item-row .mozaika-ctx-grip {
+            display: none !important;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-item-row:hover .mozaika-ctx-row-controls,
+          .mozaika-ctx-demo-popup .mozaika-ctx-item-row:focus-within .mozaika-ctx-row-controls {
+            display: inline-flex !important;
+          }
+          .mozaika-ctx-demo-popup .mozaika-ctx-item-row:hover .mozaika-ctx-grip {
+            display: inline-flex !important;
+          }
+          .mozaika-ctx-nav-strip-demo {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 4px;
+            width: 100%;
+          }
+          .mozaika-ctx-nav-demo-cell {
+            height: 28px;
+            border-radius: 7px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 13px;
+            font-weight: 600;
+            background: color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 6%, transparent);
+            color: var(--md-sys-color-on-surface, inherit);
+          }
+          .mozaika-ctx-demo-more-sep {
+            height: 1px;
+            margin: 5px 4px 3px 4px;
+            background: color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.3)) 70%, transparent);
+          }
+          .mozaika-ctx-demo-more-drawer {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding: 2px 0 4px 0;
+          }
+          .mozaika-ctx-demo-more-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 5px 8px;
+            border-radius: 7px;
+            font-size: 12px;
+            color: var(--md-sys-color-on-surface-variant, inherit);
+            background: color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 3%, transparent);
+          }
+          .mozaika-ctx-demo-more-btn {
+            display: flex !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            width: 100% !important;
+            min-height: 30px !important;
+            height: 30px !important;
+            padding: 4px 10px !important;
+            margin: 0 !important;
+            border-radius: 8px !important;
+            border: 1px solid transparent !important;
+            background: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 12%, transparent) !important;
+            color: var(--md-sys-color-primary, #9aa4ff) !important;
+            font-size: 12.5px !important;
+            font-weight: 600 !important;
+            font-family: inherit !important;
+            cursor: pointer !important;
+          }
+          .mozaika-ctx-demo-more-btn:hover {
+            background: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 20%, transparent) !important;
+          }
+          .mozaika-ctx-demo-more-btn.drag-over-section {
+            border-color: var(--md-sys-color-primary, #818cf8) !important;
+            background: color-mix(in srgb, var(--md-sys-color-primary-container, #312e81) 35%, transparent) !important;
+          }
+
+          /* Right Column: Expanded Tray */
+          .mozaika-ctx-sections-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+          }
+          .mozaika-ctx-context-hidden {
+            display: none !important;
+          }
+          .mozaika-ctx-section-card {
+            display: flex;
+            flex-direction: column;
+            border-radius: 16px;
+            background: var(--md-sys-color-surface-container, rgba(128, 128, 128, 0.08));
+            border: 1px solid var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.16));
+            overflow: hidden;
+            transition: border-color 140ms ease, background-color 140ms ease;
+          }
+          .mozaika-ctx-section-card.drag-over-section {
+            border-color: var(--md-sys-color-primary, #818cf8);
+            background: color-mix(in srgb, var(--md-sys-color-primary-container, #312e81) 24%, var(--md-sys-color-surface-container, transparent));
+          }
+          .mozaika-ctx-section-header {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 7px 10px;
+            background: color-mix(in srgb, var(--md-sys-color-surface-container-high, rgba(128,128,128,0.12)) 65%, transparent);
+            border-bottom: 1px solid var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.12));
+            cursor: grab;
+          }
+          .mozaika-ctx-section-title-input {
+            flex: 1 1 0;
+            min-width: 0;
+            background: transparent !important;
+            border: 1px solid transparent !important;
+            border-radius: 6px !important;
+            padding: 2px 5px !important;
+            margin: 0 !important;
+            font-family: inherit !important;
+            font-size: 12px !important;
+            font-weight: 600 !important;
+            color: var(--md-sys-color-on-surface, inherit) !important;
+            box-shadow: none !important;
+          }
+          .mozaika-ctx-section-title-input:hover {
+            border-color: var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.28)) !important;
+          }
+          .mozaika-ctx-section-title-input:focus {
+            outline: none !important;
+            background: var(--md-sys-color-surface-container-highest, rgba(128, 128, 128, 0.22)) !important;
+            border-color: var(--md-sys-color-primary, #818cf8) !important;
+          }
+          .mozaika-ctx-section-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            flex-shrink: 0;
+          }
+          .mozaika-ctx-sec-btn {
+            min-width: 22px !important;
+            width: 22px !important;
+            height: 22px !important;
+            min-height: 22px !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            border-radius: 9999px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            font-size: 10.5px !important;
+            background: transparent !important;
+            color: var(--md-sys-color-on-surface-variant, inherit) !important;
+            border: 1px solid var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.22)) !important;
+            cursor: pointer !important;
+          }
+          .mozaika-ctx-sec-btn:hover:not(:disabled) {
+            background: var(--md-sys-color-secondary-container, rgba(128, 128, 128, 0.22)) !important;
+            color: var(--md-sys-color-on-secondary-container, inherit) !important;
+          }
+          .mozaika-ctx-sec-btn:disabled {
+            opacity: 0.3 !important;
+            cursor: default !important;
+          }
+          .mozaika-ctx-section-items {
+            display: flex;
+            flex-direction: column;
+            min-height: 32px;
+          }
+          .mozaika-ctx-empty-drop {
+            padding: 10px 12px;
+            font-size: 11.5px;
+            color: var(--md-sys-color-on-surface-variant, rgba(128, 128, 128, 0.72));
+            text-align: center;
+            font-style: italic;
+          }
+          .mozaika-ctx-item-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 10px;
+            border-top: 2px solid transparent;
+            border-bottom: 2px solid transparent;
+            cursor: grab;
+            user-select: none;
+            transition: background-color 110ms ease, opacity 110ms ease;
+            position: relative;
+          }
+          .mozaika-ctx-item-row + .mozaika-ctx-item-row {
+            box-shadow: inset 0 1px 0 color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(128,128,128,0.2)) 48%, transparent);
+          }
+          .mozaika-ctx-item-row:hover {
+            background: color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 6%, transparent);
+          }
+          .mozaika-ctx-item-row.dragging {
+            opacity: 0.42;
+          }
+          .mozaika-ctx-item-row.drop-before {
+            border-top-color: var(--md-sys-color-primary, #818cf8);
+          }
+          .mozaika-ctx-item-row.drop-after {
+            border-bottom-color: var(--md-sys-color-primary, #818cf8);
+          }
+          .mozaika-ctx-grip {
+            opacity: 0.45;
+            font-size: 11px;
+            letter-spacing: -1px;
+            flex-shrink: 0;
+            user-select: none;
+          }
+          .mozaika-ctx-item-label {
+            flex: 1 1 0;
+            min-width: 0;
+            font-size: 12.5px;
+            font-weight: 500;
+            color: var(--md-sys-color-on-surface, inherit);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .mozaika-ctx-item-tag {
+            font-size: 10px;
+            font-weight: 600;
+            padding: 1px 6px;
+            border-radius: 9999px;
+            background: var(--md-sys-color-surface-container-high, rgba(128, 128, 128, 0.16));
+            color: var(--md-sys-color-on-surface-variant, inherit);
+            flex-shrink: 0;
+          }
+          .mozaika-ctx-move-btn {
+            min-width: 0 !important;
+            width: auto !important;
+            min-height: 22px !important;
+            height: 22px !important;
+            padding: 0 8px !important;
+            margin: 0 !important;
+            border-radius: 9999px !important;
+            font-size: 10.5px !important;
+            font-weight: 600 !important;
+            background: var(--md-sys-color-surface-container-high, rgba(128, 128, 128, 0.18)) !important;
+            color: var(--md-sys-color-on-surface, inherit) !important;
+            border: 1px solid var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.22)) !important;
+            cursor: pointer !important;
+            flex-shrink: 0 !important;
+          }
+          .mozaika-ctx-move-btn:hover {
+            background: var(--md-sys-color-secondary-container, rgba(128, 128, 128, 0.28)) !important;
+            color: var(--md-sys-color-on-secondary-container, inherit) !important;
+          }
         `;
         (prefDoc.head || prefDoc.documentElement).appendChild(styleEl);
       }
@@ -4450,6 +5162,23 @@ ${m3VarDecls}
           if (this._destroyed) return;
           const btn = e.target?.closest?.(".category, moz-page-nav-button") || e.target;
           const view = btn?.getAttribute?.("view") || btn?.getAttribute?.("value") || e.detail?.category;
+          const localTag = (btn?.localName || btn?.tagName || "").toLowerCase();
+          if (e.type === "click" && (localTag === "moz-page-nav-button" || localTag.endsWith(":moz-page-nav-button"))) {
+            prefDoc._mozaikaUserNavigated = true;
+            if (btn.id !== "category-mozaika") {
+              const path = e.composedPath?.() || [];
+              const hitShadowBtn = path.some((n) => n && n !== btn && (n?.localName || n?.tagName || "").toLowerCase() === "button");
+              if (!hitShadowBtn) {
+                const shadowBtn = btn.shadowRoot?.querySelector?.("button");
+                if (shadowBtn && typeof shadowBtn.click === "function") {
+                  shadowBtn.click();
+                } else if (view && typeof prefWin?.gotoPref === "function") {
+                  prefWin.gotoPref(view);
+                }
+              }
+            }
+            return;
+          }
           if (btn && btn.id !== "category-mozaika" && view !== "paneMozaika") {
             prefDoc.documentElement?.removeAttribute?.("mozaika-active-pane");
             const mozPane = prefDoc.getElementById("mozaika-preferences-pane");
@@ -4467,13 +5196,22 @@ ${m3VarDecls}
               cat.removeAttribute("selected");
               cat.selected = false;
             }
+            const paneScroller = prefDoc.getElementById?.("mainPrefPane");
+            if (paneScroller && typeof paneScroller.scrollTop === "number") {
+              paneScroller.scrollTop = 0;
+            }
             const scroller = prefDoc.querySelector?.(".main-content");
             if (scroller && typeof scroller.scrollTop === "number") {
               scroller.scrollTop = 0;
             }
+            this.updateUniversalBackButton(prefDoc);
             const winTimer = prefDoc.defaultView || this.win;
             winTimer?.setTimeout?.(() => {
-              if (!this._destroyed) this.enhanceStockFirefoxBentoDOM(prefDoc);
+              if (!this._destroyed) {
+                this.enhanceStockFirefoxBentoDOM(prefDoc);
+                this.rebrandPreferencesDocument(prefDoc);
+                this.updateUniversalBackButton(prefDoc);
+              }
             }, 35);
           }
         };
@@ -4513,9 +5251,9 @@ ${m3VarDecls}
           <!-- SUBPAGE: OVERVIEW (Android Settings Hub)                 -->
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-overview" style="display:flex; flex-direction:column; gap:4px;">
-            <!-- Section 1: Personalization & Interface -->
+            <!-- Section 1: Appearance & Home -->
             <div class="mozaika-pref-section">
-              <div class="mozaika-pref-section-title">Appearance &amp; layout</div>
+              <div class="mozaika-pref-section-title">Appearance &amp; home</div>
               <div class="mozaika-pref-segmented-group">
                 <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-theme" data-hub-target="theme">
                   <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/></svg></span>
@@ -4524,7 +5262,6 @@ ${m3VarDecls}
                     <div class="mozaika-pref-item-subtitle">Color palette, wallpapers, light or dark mode, and translucency</div>
                   </div>
                   <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-theme">Material You</span>
                     <span class="mozaika-pref-chevron">›</span>
                   </div>
                 </div>
@@ -4536,31 +5273,45 @@ ${m3VarDecls}
                     <div class="mozaika-pref-item-subtitle">New tab launcher, app grid density, icon size, and taskbar media controls</div>
                   </div>
                   <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-home">Android Home • 5x4</span>
                     <span class="mozaika-pref-chevron">›</span>
                   </div>
                 </div>
+              </div>
+            </div>
 
-                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-palette" data-hub-target="theme" data-scroll-target="mozaika-pref-active-palette-section">
-                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
-                  <div class="mozaika-pref-item-center">
-                    <div class="mozaika-pref-item-title">Color palette &amp; tokens</div>
-                    <div class="mozaika-pref-item-subtitle">Inspect active Material 3 tokens, chrome mixes, and CSS variables</div>
-                  </div>
-                  <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-palette">30+ Tokens</span>
-                    <span class="mozaika-pref-chevron">›</span>
-                  </div>
-                </div>
-
+            <!-- Section 2: Bars, Dock & Layout -->
+            <div class="mozaika-pref-section">
+              <div class="mozaika-pref-section-title">Bars, dock &amp; layout</div>
+              <div class="mozaika-pref-segmented-group">
                 <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-toolbar" data-hub-target="toolbar">
                   <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18"/><path d="M7 7.5h4"/></svg></span>
                   <div class="mozaika-pref-item-center">
                     <div class="mozaika-pref-item-title">Toolbar &amp; address bar</div>
-                    <div class="mozaika-pref-item-subtitle">Centered URL capsule, full URL display, and visible top bar controls</div>
+                    <div class="mozaika-pref-item-subtitle">Centered URL capsule, full URL display, and native toolbar customization</div>
                   </div>
                   <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-toolbar">13 Buttons</span>
+                    <span class="mozaika-pref-chevron">›</span>
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-contextmenu" data-hub-target="contextmenu">
+                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg></span>
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Context menu</div>
+                    <div class="mozaika-pref-item-subtitle">Drag to reorder right-click sections and hide extra actions under More options</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <span class="mozaika-pref-chevron">›</span>
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-compact" data-hub-target="compact">
+                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></span>
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Compact chrome &amp; sidebar</div>
+                    <div class="mozaika-pref-item-subtitle">Tab bar position, auto-hiding bars, icon rail, and workspaces</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
                     <span class="mozaika-pref-chevron">›</span>
                   </div>
                 </div>
@@ -4572,41 +5323,16 @@ ${m3VarDecls}
                     <div class="mozaika-pref-item-subtitle">Dock grid columns, dormant style, URL lock mode, and external links</div>
                   </div>
                   <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-essentials">Bento Dock</span>
-                    <span class="mozaika-pref-chevron">›</span>
-                  </div>
-                </div>
-
-                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-compact" data-hub-target="compact">
-                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></span>
-                  <div class="mozaika-pref-item-center">
-                    <div class="mozaika-pref-item-title">Compact chrome &amp; sidebar</div>
-                    <div class="mozaika-pref-item-subtitle">Auto-hiding sidebar and top bar, workspaces, and sidebar tools</div>
-                  </div>
-                  <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-compact">Zen Mode</span>
                     <span class="mozaika-pref-chevron">›</span>
                   </div>
                 </div>
               </div>
             </div>
 
-            <!-- Section 2: Navigation & 2D Canvas -->
+            <!-- Section 3: Browsing & Controls -->
             <div class="mozaika-pref-section">
-              <div class="mozaika-pref-section-title">Workspace &amp; performance</div>
+              <div class="mozaika-pref-section-title">Browsing &amp; controls</div>
               <div class="mozaika-pref-segmented-group">
-                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-search" data-hub-target="search">
-                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span>
-                  <div class="mozaika-pref-item-center">
-                    <div class="mozaika-pref-item-title">Floating search</div>
-                    <div class="mozaika-pref-item-subtitle">Centered Ctrl+T launcher, live search suggestions, and commands</div>
-                  </div>
-                  <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-search">Ctrl+T</span>
-                    <span class="mozaika-pref-chevron">›</span>
-                  </div>
-                </div>
-
                 <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-split" data-hub-target="split">
                   <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></span>
                   <div class="mozaika-pref-item-center">
@@ -4614,37 +5340,17 @@ ${m3VarDecls}
                     <div class="mozaika-pref-item-subtitle">Multi-pane tab layouts, quick topology cycling, and pane balancing</div>
                   </div>
                   <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-split">2D Canvas</span>
                     <span class="mozaika-pref-chevron">›</span>
                   </div>
                 </div>
 
-                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-performance" data-hub-target="performance">
-                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg></span>
+                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-search" data-hub-target="search">
+                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span>
                   <div class="mozaika-pref-item-center">
-                    <div class="mozaika-pref-item-title">Performance &amp; scrolling</div>
-                    <div class="mozaika-pref-item-subtitle">120Hz spring scrolling, instant fullscreen, and background CPU priority</div>
+                    <div class="mozaika-pref-item-title">Floating search</div>
+                    <div class="mozaika-pref-item-subtitle">Centered Ctrl+T &amp; + button launcher, live search suggestions, and commands</div>
                   </div>
                   <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-performance">120Hz MSD</span>
-                    <span class="mozaika-pref-chevron">›</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Section 3: Security & Reference -->
-            <div class="mozaika-pref-section">
-              <div class="mozaika-pref-section-title">Privacy &amp; controls</div>
-              <div class="mozaika-pref-segmented-group">
-                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-privacy" data-hub-target="privacy">
-                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V6l7-3z"/></svg></span>
-                  <div class="mozaika-pref-item-center">
-                    <div class="mozaika-pref-item-title">Privacy &amp; security</div>
-                    <div class="mozaika-pref-item-subtitle">Fingerprinting protection, zero telemetry, and Firefox tracking protection</div>
-                  </div>
-                  <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-privacy">Protected</span>
                     <span class="mozaika-pref-chevron">›</span>
                   </div>
                 </div>
@@ -4656,7 +5362,51 @@ ${m3VarDecls}
                     <div class="mozaika-pref-item-subtitle">Glance hover triggers, arrow split keys, and custom keybindings</div>
                   </div>
                   <div class="mozaika-pref-item-trailing">
-                    <span class="mozaika-pref-hub-card-badge" id="mozaika-hub-badge-shortcuts">Customizable</span>
+                    <span class="mozaika-pref-chevron">›</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section 4: Privacy & Performance -->
+            <div class="mozaika-pref-section">
+              <div class="mozaika-pref-section-title">Privacy &amp; performance</div>
+              <div class="mozaika-pref-segmented-group">
+                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-privacy" data-hub-target="privacy">
+                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V6l7-3z"/></svg></span>
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Privacy &amp; security</div>
+                    <div class="mozaika-pref-item-subtitle">Fingerprinting protection, zero telemetry, and Firefox tracking protection</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <span class="mozaika-pref-chevron">›</span>
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-hub-card-performance" data-hub-target="performance">
+                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg></span>
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Performance &amp; scrolling</div>
+                    <div class="mozaika-pref-item-subtitle">120Hz spring scrolling, instant fullscreen, and background CPU priority</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <span class="mozaika-pref-chevron">›</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section 5: First-Run Setup -->
+            <div class="mozaika-pref-section">
+              <div class="mozaika-pref-section-title">Setup</div>
+              <div class="mozaika-pref-segmented-group">
+                <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-pref-open-setup-wizard">
+                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.4L20 10.6l-4.5 3.6L17 20l-5-3.2L7 20l1.5-5.8L4 10.6l5.8-2.2L12 3z"/></svg></span>
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Run setup experience</div>
+                    <div class="mozaika-pref-item-subtitle">Revisit themes, tab bar layout, and feature previews in full screen</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
                     <span class="mozaika-pref-chevron">›</span>
                   </div>
                 </div>
@@ -4669,7 +5419,6 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-theme" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-theme" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Theme &amp; style</h2>
                 <p class="mozaika-pref-subpage-desc">Colors, wallpaper, appearance mode, and translucency</p>
@@ -4742,6 +5491,38 @@ ${m3VarDecls}
                 <div class="mozaika-theme-preview-caption">
                   <span id="mozaika-preview-caption-left">Dark · Material You</span>
                   <span id="mozaika-preview-caption-right">Translucent UI · 60%</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section 0: Per-Space Theme Scope -->
+            <div class="mozaika-pref-section" id="mozaika-pref-space-theme-section">
+              <div class="mozaika-pref-section-title">Space theme</div>
+              <div class="mozaika-pref-segmented-group">
+                <div class="mozaika-pref-segmented-item">
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Editing theme for</div>
+                    <div class="mozaika-pref-item-subtitle" id="mozaika-pref-theme-space-subtitle">Customize your default theme or give any space its own theme</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <select id="mozaika-pref-theme-space-select" class="mozaika-pref-select" aria-label="Space to customize theme for">
+                      <option value="ws-default">Default (Personal &amp; inherited)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item" id="mozaika-pref-space-theme-custom-row" style="display:none;">
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title" id="mozaika-pref-space-theme-custom-title">Custom theme for this space</div>
+                    <div class="mozaika-pref-item-subtitle" id="mozaika-pref-space-theme-custom-subtitle">Inheriting Default theme — enable or pick any option below to customize</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing" style="display:flex;align-items:center;gap:10px;">
+                    <button type="button" class="mozaika-theme-action-pill" id="mozaika-pref-space-theme-reset" style="display:none;">Reset</button>
+                    <label class="mozaika-m3-switch" for="mozaika-pref-space-theme-enabled" title="Use custom theme for this space">
+                      <input type="checkbox" id="mozaika-pref-space-theme-enabled" />
+                      <span class="mozaika-m3-switch-track"><span class="mozaika-m3-switch-thumb"></span></span>
+                    </label>
+                  </div>
                 </div>
               </div>
             </div>
@@ -4835,6 +5616,62 @@ ${m3VarDecls}
                     </div>
                   </div>
                   <div class="mozaika-pref-wp-grid" id="mozaika-pref-wp-grid" role="group" aria-label="Solid wallpaper colors"></div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item mozaika-theme-stack" id="mozaika-pref-wp-effect-block">
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title">Live wallpaper effects</div>
+                      <div class="mozaika-pref-item-subtitle">Add subtle animated atmosphere over your Home wallpaper</div>
+                    </div>
+                    <div class="mozaika-pref-item-trailing">
+                      <div class="mozaika-pref-blur-intensity-tabs" id="mozaika-pref-wp-effect-tabs">
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-effect-btn" data-wp-effect="none">Off</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-effect-btn" data-wp-effect="snowfall">Snowfall</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item mozaika-theme-stack" id="mozaika-pref-wp-effect-tuning-row" hidden>
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title">Snowfall density</div>
+                    </div>
+                    <div class="mozaika-pref-item-trailing">
+                      <div class="mozaika-pref-blur-intensity-tabs" id="mozaika-pref-wp-intensity-tabs">
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-intensity-btn" data-wp-intensity="light">Light</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-intensity-btn" data-wp-intensity="medium">Medium</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-intensity-btn" data-wp-intensity="heavy">Heavy</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-intensity-btn" data-wp-intensity="storm">Blizzard</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title">Snowflake size</div>
+                    </div>
+                    <div class="mozaika-pref-item-trailing">
+                      <div class="mozaika-pref-blur-intensity-tabs" id="mozaika-pref-wp-size-tabs">
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-size-btn" data-wp-size="small">Small</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-size-btn" data-wp-size="medium">Medium</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-size-btn" data-wp-size="large">Big</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title">Wind</div>
+                    </div>
+                    <div class="mozaika-pref-item-trailing">
+                      <div class="mozaika-pref-blur-intensity-tabs" id="mozaika-pref-wp-wind-tabs">
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-wind-btn" data-wp-wind="calm">Calm</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-wind-btn" data-wp-wind="breeze">Breeze</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-wind-btn" data-wp-wind="gust">Gust</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-wp-wind-btn" data-wp-wind="storm">Storm</button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -4948,7 +5785,6 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-home" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-home" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Home screen</h2>
                 <p class="mozaika-pref-subpage-desc">New tab launcher, grid layout, and icon sizing</p>
@@ -4961,7 +5797,7 @@ ${m3VarDecls}
                 <div class="mozaika-pref-segmented-item">
                   <div class="mozaika-pref-item-center">
                     <div class="mozaika-pref-item-title">Mozaika Home on new tabs</div>
-                    <div class="mozaika-pref-item-subtitle">Use Mozaika's launcher, folders, and widgets on new tabs</div>
+                    <div class="mozaika-pref-item-subtitle">Use Mozaika's launcher, folders, and widgets on new tabs. Turn off for the standard New Tab page and to hide the Home icon.</div>
                   </div>
                   <div class="mozaika-pref-item-trailing">
                     <label class="mozaika-m3-switch" for="mozaika-pref-home-enabled">
@@ -4983,12 +5819,14 @@ ${m3VarDecls}
                         <button type="button" class="mozaika-privacy-mode-btn mozaika-sync-select-btn" id="mozaika-pill-home-grid-5x4" data-sync-select="mozaika-pref-home-grid" data-sync-value="5x4">5 × 4</button>
                         <button type="button" class="mozaika-privacy-mode-btn mozaika-sync-select-btn" id="mozaika-pill-home-grid-6x4" data-sync-select="mozaika-pref-home-grid" data-sync-value="6x4">6 × 4</button>
                         <button type="button" class="mozaika-privacy-mode-btn mozaika-sync-select-btn" id="mozaika-pill-home-grid-7x5" data-sync-select="mozaika-pref-home-grid" data-sync-value="7x5">7 × 5</button>
+                        <button type="button" class="mozaika-privacy-mode-btn mozaika-sync-select-btn" id="mozaika-pill-home-grid-9x7" data-sync-select="mozaika-pref-home-grid" data-sync-value="9x7">9 × 7</button>
                       </div>
                       <select id="mozaika-pref-home-grid" class="mozaika-pref-select mozaika-privacy-hidden-select" aria-hidden="true">
                         <option value="4x4">4 × 4</option>
                         <option value="5x4">5 × 4</option>
                         <option value="6x4">6 × 4</option>
                         <option value="7x5">7 × 5</option>
+                        <option value="9x7">9 × 7</option>
                       </select>
                     </div>
                   </div>
@@ -5017,6 +5855,19 @@ ${m3VarDecls}
 
                 <div class="mozaika-pref-segmented-item">
                   <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Auto-focus search on Home</div>
+                    <div class="mozaika-pref-item-subtitle">Automatically focus the Home search widget when opening or switching to Home so you can start typing right away</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <label class="mozaika-m3-switch" for="mozaika-pref-home-autofocus-search">
+                      <input type="checkbox" id="mozaika-pref-home-autofocus-search" />
+                      <span class="mozaika-m3-switch-track"><span class="mozaika-m3-switch-thumb"></span></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item">
+                  <div class="mozaika-pref-item-center">
                     <div class="mozaika-pref-item-title">Windows taskbar media controls</div>
                     <div class="mozaika-pref-item-subtitle">Show Previous, Play/Pause, and Next controls on taskbar previews</div>
                   </div>
@@ -5036,7 +5887,6 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-toolbar" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-toolbar" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Toolbar &amp; address bar</h2>
                 <p class="mozaika-pref-subpage-desc">Address bar alignment, full URL display, and top bar controls</p>
@@ -5073,8 +5923,89 @@ ${m3VarDecls}
                 </div>
               </div>
 
-              <div class="mozaika-pref-section-title" style="margin-top:18px;">Visible toolbar buttons</div>
-              <div class="mozaika-pref-segmented-group" id="mozaika-pref-toolbar-buttons-grid"></div>
+              <div class="mozaika-pref-section-title" style="margin-top:18px;">Toolbar layout</div>
+              <div class="mozaika-pref-segmented-group">
+                <div class="mozaika-pref-segmented-item">
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Customize toolbar buttons</div>
+                    <div class="mozaika-pref-item-subtitle">Drag buttons in or out of the top toolbar using native Customize mode</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <button type="button" class="mozaika-pref-action-btn" id="mozaika-pref-open-native-customize">Customize toolbar</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ======================================================== -->
+          <!-- SUBPAGE: CONTEXT MENU (Live Demo Preview + More Shelf)   -->
+          <!-- ======================================================== -->
+          <div class="mozaika-pref-subpage" id="mozaika-subpage-contextmenu" style="display:none; flex-direction:column; gap:4px;">
+            <div class="mozaika-pref-subpage-header">
+              <div style="min-width:0; flex:1;">
+                <h2 class="mozaika-pref-subpage-title">Context menu</h2>
+                <p class="mozaika-pref-subpage-desc">Preview how the right-click menu looks and drag or move options between the main menu and “More options”</p>
+              </div>
+            </div>
+
+            <div class="mozaika-pref-section" id="mozaika-pref-contextmenu-group">
+              <div class="mozaika-ctx-toolbar-row">
+                <div class="mozaika-privacy-seg-tabs" role="group" aria-label="Context menu type">
+                  <button type="button" class="mozaika-privacy-mode-btn active" id="mozaika-ctx-tab-page" data-ctx-menu="page">Page right-click</button>
+                  <button type="button" class="mozaika-privacy-mode-btn" id="mozaika-ctx-tab-tab" data-ctx-menu="tab">Tab right-click</button>
+                </div>
+                <input type="search" id="mozaika-ctx-filter" class="mozaika-ctx-filter-input" placeholder="Search options…" aria-label="Filter context menu options" />
+                <button type="button" class="mozaika-theme-action-pill" id="mozaika-ctx-reset">Reset defaults</button>
+              </div>
+
+              <div class="mozaika-ctx-context-bar" id="mozaika-ctx-context-bar" role="group" aria-label="Right-click target preview">
+                <span class="mozaika-ctx-context-label">Show items for:</span>
+                <button type="button" class="mozaika-ctx-chip-pill active" id="mozaika-ctx-preview-always" data-ctx-preview="always">Page (Always shown)</button>
+                <button type="button" class="mozaika-ctx-chip-pill" id="mozaika-ctx-preview-link" data-ctx-preview="link">+ Link</button>
+                <button type="button" class="mozaika-ctx-chip-pill" id="mozaika-ctx-preview-text" data-ctx-preview="text">+ Text / Input</button>
+                <button type="button" class="mozaika-ctx-chip-pill" id="mozaika-ctx-preview-media" data-ctx-preview="media">+ Image / Media</button>
+                <button type="button" class="mozaika-ctx-chip-pill" id="mozaika-ctx-preview-all" data-ctx-preview="all">All options</button>
+              </div>
+
+              <div class="mozaika-ctx-studio">
+                <!-- Left Column: Realistic Demo Context Menu -->
+                <div class="mozaika-ctx-zone" id="mozaika-ctx-zone-primary" data-ctx-zone="primary">
+                  <div class="mozaika-ctx-zone-header">
+                    <div class="mozaika-ctx-zone-title-wrap">
+                      <span class="mozaika-ctx-zone-title">Demo menu</span>
+                      <span class="mozaika-ctx-zone-count" id="mozaika-ctx-primary-count">0 options</span>
+                    </div>
+                    <button type="button" class="mozaika-theme-action-pill" id="mozaika-ctx-add-primary-sec">+ Section</button>
+                  </div>
+                  <div class="mozaika-ctx-zone-subtitle" id="mozaika-ctx-primary-subtitle">What appears immediately on right-click. Drag items or use ↑ ↓ / ▾ Hide.</div>
+
+                  <div class="mozaika-ctx-demo-surface">
+                    <div class="mozaika-ctx-demo-popup" id="mozaika-ctx-demo-popup">
+                      <div class="mozaika-ctx-sections-list" id="mozaika-ctx-primary-sections"></div>
+                      <div class="mozaika-ctx-demo-more-drawer" id="mozaika-ctx-demo-more-drawer" style="display:none;"></div>
+                      <div class="mozaika-ctx-demo-more-sep" id="mozaika-ctx-demo-more-sep"></div>
+                      <button type="button" class="mozaika-ctx-demo-more-btn" id="mozaika-ctx-demo-more-btn" aria-expanded="false">
+                        <span id="mozaika-ctx-demo-more-label">More options (0)</span>
+                        <span id="mozaika-ctx-demo-more-arrow">▾</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Right Column: More options (Hidden Tray) -->
+                <div class="mozaika-ctx-zone" id="mozaika-ctx-zone-expanded" data-ctx-zone="expanded">
+                  <div class="mozaika-ctx-zone-header">
+                    <div class="mozaika-ctx-zone-title-wrap">
+                      <span class="mozaika-ctx-zone-title">More options (hidden)</span>
+                      <span class="mozaika-ctx-zone-count" id="mozaika-ctx-expanded-count">0 options</span>
+                    </div>
+                    <button type="button" class="mozaika-theme-action-pill" id="mozaika-ctx-add-expanded-sec">+ Section</button>
+                  </div>
+                  <div class="mozaika-ctx-zone-subtitle">Hidden under “More options” until clicked. Drag onto the demo menu or click “← Show” to move.</div>
+                  <div class="mozaika-ctx-sections-list" id="mozaika-ctx-expanded-sections"></div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -5083,7 +6014,6 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-essentials" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-essentials" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Pinned apps &amp; Bento dock</h2>
                 <p class="mozaika-pref-subpage-desc">Sidebar pin tiles, dormant hibernation, and URL lock behavior</p>
@@ -5270,7 +6200,6 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-compact" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-compact" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Compact chrome &amp; sidebar</h2>
                 <p class="mozaika-pref-subpage-desc">Auto-hiding bars, workspaces, and sidebar controls</p>
@@ -5302,10 +6231,10 @@ ${m3VarDecls}
                   <div class="mozaika-theme-row-header">
                     <div class="mozaika-pref-item-center">
                       <div class="mozaika-pref-item-title">Tab bar mode</div>
-                      <div class="mozaika-pref-item-subtitle">Keep full tabs visible, collapse to an icon rail, or auto-hide on hover</div>
+                      <div class="mozaika-pref-item-subtitle" id="mozaika-pref-sidebar-mode-subtitle">Keep full tabs visible, collapse to an icon rail, or auto-hide on hover</div>
                     </div>
                     <div class="mozaika-pref-item-trailing">
-                      <div class="mozaika-privacy-seg-tabs" id="mozaika-pref-sidebar-mode-tabs" role="group" aria-label="Vertical sidebar mode">
+                      <div class="mozaika-privacy-seg-tabs" id="mozaika-pref-sidebar-mode-tabs" role="group" aria-label="Tab bar mode">
                         <button type="button" class="mozaika-privacy-mode-btn mozaika-pref-sidebar-mode-btn" id="mozaika-pref-sidebar-mode-expanded" data-sidebar-mode="expanded">Expanded</button>
                         <button type="button" class="mozaika-privacy-mode-btn mozaika-pref-sidebar-mode-btn" id="mozaika-pref-sidebar-mode-rail" data-sidebar-mode="rail">Icon rail</button>
                         <button type="button" class="mozaika-privacy-mode-btn mozaika-pref-sidebar-mode-btn" id="mozaika-pref-sidebar-mode-hidden" data-sidebar-mode="hidden">Auto-hide</button>
@@ -5327,6 +6256,39 @@ ${m3VarDecls}
                         <input type="checkbox" id="mozaika-pref-sidebar-rail-hover" style="display:none;" aria-hidden="true" />
                       </div>
                     </div>
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item mozaika-theme-stack" id="mozaika-pref-tabbar-scale-row" hidden>
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title" id="mozaika-pref-tabbar-scale-title">Tab bar scale</div>
+                      <div class="mozaika-pref-item-subtitle" id="mozaika-pref-tabbar-scale-subtitle">Scale tab height, icons, pinned apps, and controls</div>
+                    </div>
+                    <div class="mozaika-pref-item-trailing">
+                      <div class="mozaika-pref-blur-intensity-tabs" id="mozaika-pref-tabbar-scale-presets" role="group" aria-label="Scale presets">
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-tabbar-scale-preset-btn" data-scale-preset="85">Compact</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-tabbar-scale-preset-btn" data-scale-preset="100">Default</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-tabbar-scale-preset-btn" data-scale-preset="120">Large</button>
+                      </div>
+                      <span id="mozaika-pref-tabbar-scale-badge" class="mozaika-slider-badge">100%</span>
+                    </div>
+                  </div>
+                  <div class="mozaika-theme-row-header">
+                    <input type="range" id="mozaika-pref-tabbar-scale-slider" class="mozaika-m3-slider" min="75" max="135" step="5" value="100" />
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item" id="mozaika-pref-horiz-autohide-row" hidden>
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Auto-hide tab bar</div>
+                    <div class="mozaika-pref-item-subtitle">Hide the top or bottom tab bar until hovered (works with both Expanded &amp; Icon rail)</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <label class="mozaika-m3-switch" for="mozaika-pref-horiz-autohide">
+                      <input type="checkbox" id="mozaika-pref-horiz-autohide" />
+                      <span class="mozaika-m3-switch-track"><span class="mozaika-m3-switch-thumb"></span></span>
+                    </label>
                   </div>
                 </div>
 
@@ -5425,16 +6387,34 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-search" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-search" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Floating search</h2>
-                <p class="mozaika-pref-subpage-desc">Centered command launcher and live autocomplete suggestions</p>
+                <p class="mozaika-pref-subpage-desc">Centered floating search bar with live suggestions and browsing history</p>
               </div>
             </div>
 
             <div class="mozaika-pref-section" id="mozaika-pref-floating-search-group">
               <div class="mozaika-pref-section-title">Triggers &amp; suggestions</div>
               <div class="mozaika-pref-segmented-group">
+                <div class="mozaika-pref-segmented-item mozaika-theme-stack">
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title">Clicking &ldquo;+&rdquo; New Tab button opens</div>
+                      <div class="mozaika-pref-item-subtitle">Choose whether clicking + in the tab bar opens a new tab page or the floating search bar</div>
+                    </div>
+                    <div class="mozaika-pref-item-trailing">
+                      <div class="mozaika-privacy-seg-tabs" role="group" aria-label="New Tab button action">
+                        <button type="button" class="mozaika-privacy-mode-btn mozaika-sync-select-btn" id="mozaika-pill-newtab-action-tab" data-sync-select="mozaika-pref-newtab-action" data-sync-value="new_tab">New page</button>
+                        <button type="button" class="mozaika-privacy-mode-btn mozaika-sync-select-btn" id="mozaika-pill-newtab-action-search" data-sync-select="mozaika-pref-newtab-action" data-sync-value="floating_search">Floating search</button>
+                      </div>
+                      <select id="mozaika-pref-newtab-action" class="mozaika-pref-select mozaika-privacy-hidden-select" aria-hidden="true">
+                        <option value="new_tab">New Tab Page</option>
+                        <option value="floating_search">Floating Search Bar</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
                 <div class="mozaika-pref-segmented-item">
                   <div class="mozaika-pref-item-center">
                     <div class="mozaika-pref-item-title">Open floating search on Ctrl+T</div>
@@ -5469,7 +6449,6 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-split" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-split" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Split View &amp; 2D canvas</h2>
                 <p class="mozaika-pref-subpage-desc">Tile up to four tabs in columns, rows, or a 2×2 grid</p>
@@ -5517,7 +6496,6 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-performance" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-performance" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Performance &amp; scrolling</h2>
                 <p class="mozaika-pref-subpage-desc">Spring scroll physics, fullscreen timing, and background CPU scheduling</p>
@@ -5574,7 +6552,6 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-privacy" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-privacy" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Privacy &amp; security</h2>
                 <p class="mozaika-pref-subpage-desc">Mozaika fingerprinting shield and zero-telemetry lockdown working alongside Firefox tracking protection.</p>
@@ -5767,7 +6744,6 @@ ${m3VarDecls}
           <!-- ======================================================== -->
           <div class="mozaika-pref-subpage" id="mozaika-subpage-shortcuts" style="display:none; flex-direction:column; gap:4px;">
             <div class="mozaika-pref-subpage-header">
-              <button type="button" class="mozaika-pref-back-btn" id="mozaika-pref-back-shortcuts" data-back="overview">← Settings</button>
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Keyboard shortcuts</h2>
                 <p class="mozaika-pref-subpage-desc">Hover preview triggers, split navigation, and custom bindings</p>
@@ -5905,10 +6881,6 @@ ${m3VarDecls}
                   <div class="mozaika-pref-item-center"><div class="mozaika-pref-item-title">Toggle Pins drawer</div></div>
                   <div class="mozaika-pref-item-trailing"><button type="button" class="mozaika-pref-kbd mozaika-pref-shortcut-btn" id="mozaika-pref-shortcut-pinsDrawer" data-shortcut="pinsDrawer">Ctrl+Space</button></div>
                 </div>
-                <div class="mozaika-pref-segmented-item">
-                  <div class="mozaika-pref-item-center"><div class="mozaika-pref-item-title">Floating search palette</div></div>
-                  <div class="mozaika-pref-item-trailing"><button type="button" class="mozaika-pref-kbd mozaika-pref-shortcut-btn" id="mozaika-pref-shortcut-floatingSearch" data-shortcut="floatingSearch">Ctrl+K</button></div>
-                </div>
               </div>
               <div style="margin-top:12px; display:flex; justify-content:flex-end;">
                 <button type="button" class="mozaika-theme-action-pill" id="mozaika-pref-shortcuts-reset">Reset defaults</button>
@@ -5936,7 +6908,7 @@ ${m3VarDecls}
         this.bindPaneEvents(prefDoc, pane);
       }
 
-      // Hook other categories so clicking General/Home/Search/Privacy hides `#mozaika-preferences-pane`
+      // Legacy XUL .category fallback hook (moz-page-nav-button is handled via onCategoryNav / gotoPref wrapper)
       if (categories._mozaikaCatHookManager !== this) {
         categories._mozaikaCatHookManager = this;
         categories._mozaikaCatHooked = true;
@@ -5946,7 +6918,14 @@ ${m3VarDecls}
           (e) => {
             if (this._destroyed) return;
             const clickedCat = e.target?.closest?.(".category") || e.target;
-            if (clickedCat && clickedCat.id && clickedCat.id !== "category-mozaika") {
+            const clickedLocal = (clickedCat?.localName || clickedCat?.tagName || "").toLowerCase();
+            if (
+              clickedCat &&
+              clickedCat.id &&
+              clickedCat.id !== "category-mozaika" &&
+              clickedLocal !== "moz-page-nav-button" &&
+              !clickedLocal.endsWith(":moz-page-nav-button")
+            ) {
               const mozPane = prefDoc.getElementById("mozaika-preferences-pane");
               if (mozPane) {
                 mozPane.hidden = true;
@@ -5981,6 +6960,8 @@ ${m3VarDecls}
               debounceTimer = null;
               if (!this._destroyed) {
                 this.enhanceStockFirefoxBentoDOM(prefDoc);
+                this.rebrandPreferencesDocument(prefDoc);
+                this.updateUniversalBackButton(prefDoc);
               }
             }, 40);
           });
@@ -5997,20 +6978,407 @@ ${m3VarDecls}
         }
       }
 
+      if (!prefDoc._mozaikaL10nReadyHooked && prefDoc.l10n?.ready?.then) {
+        prefDoc._mozaikaL10nReadyHooked = true;
+        prefDoc.l10n.ready.then(() => {
+          if (!this._destroyed) {
+            this.rebrandPreferencesDocument(prefDoc);
+            this.enhanceStockFirefoxBentoDOM(prefDoc);
+          }
+        }).catch?.(() => {});
+      }
+
+      this.injectUniversalBackButton(prefDoc);
+      this.installDefaultPaneAndBackHooks(prefDoc, prefWin);
+
       this.syncPaneControls(prefDoc);
       this.applyThemeToPreferencesDocument(prefDoc);
       this.enhanceStockFirefoxBentoDOM(prefDoc);
+      this.rebrandPreferencesDocument(prefDoc);
 
-      // 6. Auto-activate Mozaika pane if URL hash is #mozaika / #paneMozaika or url is about:mozaika
+      // 6. Auto-activate Mozaika pane on default empty/#general/#mozaika load (or about:mozaika),
+      // while preserving explicit deep links (#privacy, #sync, #search, etc.)
       const hash = String(prefDoc.location?.hash || "").toLowerCase();
       const fullUrl = String(urlHint || prefDoc.location?.href || "").toLowerCase();
-      if (
+      const isDefaultOrMozaika =
+        !hash ||
+        hash === "#" ||
+        hash === "#general" ||
         hash === "#mozaika" ||
         hash === "#panemozaika" ||
         fullUrl.includes("#mozaika") ||
-        fullUrl.startsWith("about:mozaika")
-      ) {
+        fullUrl.startsWith("about:mozaika");
+      if (isDefaultOrMozaika) {
+        if (!prefDoc._mozaikaUserNavigated) {
+          prefDoc._mozaikaStartupGuardUntil = Date.now() + 1200;
+        }
         this.activateMozaikaPane(prefDoc, prefWin);
+      }
+      this.updateUniversalBackButton(prefDoc);
+    }
+
+    getActiveSettingsView(prefDoc, prefWin) {
+      if (!prefDoc) return "";
+      if (prefDoc.documentElement?.getAttribute?.("mozaika-active-pane") === "paneMozaika") {
+        return "paneMozaika";
+      }
+      const mozPane = prefDoc.getElementById?.("mozaika-preferences-pane");
+      if (mozPane && !mozPane.hidden && mozPane.getAttribute?.("hidden") !== "true") {
+        return "paneMozaika";
+      }
+      const categories = prefDoc.getElementById?.("categories");
+      if (categories?.currentView) {
+        return String(categories.currentView);
+      }
+      const selected =
+        categories?.selectedItem ||
+        Array.from(categories?.children || []).find(
+          (c) => c?.selected === true || c?.getAttribute?.("selected") === "true"
+        );
+      return String(
+        selected?.getAttribute?.("view") ||
+          selected?.getAttribute?.("value") ||
+          prefWin?.gLastHash ||
+          ""
+      );
+    }
+
+    recordNavigationState(prefDoc, prevState, nextState) {
+      if (!prefDoc || this._mozaikaSuppressHistory || !prevState?.pane || !nextState?.pane) return;
+      if (prevState.pane === "paneSearchResults" || nextState.pane === "paneSearchResults") return;
+      if (
+        prevState.pane === nextState.pane &&
+        (prevState.pane !== "paneMozaika" || prevState.subpage === nextState.subpage)
+      ) {
+        return;
+      }
+      if (!Array.isArray(prefDoc._mozaikaNavHistory)) {
+        prefDoc._mozaikaNavHistory = [];
+      }
+      const top = prefDoc._mozaikaNavHistory[prefDoc._mozaikaNavHistory.length - 1];
+      if (top && top.pane === prevState.pane && top.subpage === prevState.subpage) {
+        return;
+      }
+      prefDoc._mozaikaNavHistory.push({
+        pane: prevState.pane,
+        subpage: prevState.pane === "paneMozaika" ? (prevState.subpage || "overview") : null,
+      });
+      if (prefDoc._mozaikaNavHistory.length > 40) {
+        prefDoc._mozaikaNavHistory.shift();
+      }
+    }
+
+    getNativeSubpageParent(view) {
+      const parentMap = {
+        paneContainers: "paneTabsBrowsing",
+        paneConnectionSecurity: "panePrivacy",
+        paneDnsOverHttps: "panePrivacy",
+        paneEtp: "panePrivacy",
+        paneEtpCustomize: "panePrivacy",
+        paneHistory: "panePrivacy",
+        paneVpnSiteRules: "panePrivacy",
+        paneManageAddresses: "panePasswordsAutofill",
+        paneManagePersonalInfo: "panePasswordsAutofill",
+        paneManagePayments: "panePasswordsAutofill",
+        paneManageMemories: "paneAi",
+        panePersonalizeSmartWindow: "paneAi",
+        paneCustomHomepage: "paneHome",
+      };
+      return parentMap[view] || "";
+    }
+
+    injectUniversalBackButton(prefDoc) {
+      if (!prefDoc) return null;
+      const searchContainer = prefDoc.getElementById?.("search-container");
+      if (!searchContainer) return null;
+      let btn = prefDoc.getElementById?.("mozaika-pref-universal-back");
+      if (!btn) {
+        btn = this.createHTML(prefDoc, "button");
+        btn.id = "mozaika-pref-universal-back";
+        btn.type = "button";
+        btn.className = "mozaika-pref-universal-back";
+        btn.setAttribute("aria-label", "Back");
+        btn.setAttribute("title", "Back");
+        this.setHTML(
+          prefDoc,
+          btn,
+          `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>`
+        );
+        const searchInput = prefDoc.getElementById?.("searchInput");
+        if (searchInput && searchInput.parentNode === searchContainer && typeof searchContainer.insertBefore === "function") {
+          searchContainer.insertBefore(btn, searchInput);
+        } else {
+          searchContainer.appendChild?.(btn);
+        }
+      }
+      if (!btn._mozaikaBackBound && typeof btn.addEventListener === "function") {
+        btn._mozaikaBackBound = true;
+        const backOpts = this.createListenerOptions(btn, "_mozaikaUniversalBackCtrl");
+        const onBackClick = () => {
+          if (this._destroyed) return;
+          this.navigateBackInPreferences(prefDoc, prefDoc.defaultView || this.win);
+        };
+        if (backOpts) {
+          btn.addEventListener("click", onBackClick, backOpts);
+        } else {
+          btn.addEventListener("click", onBackClick);
+        }
+      }
+      return btn;
+    }
+
+    updateUniversalBackButton(prefDoc) {
+      if (!prefDoc) return;
+      const btn = prefDoc.getElementById?.("mozaika-pref-universal-back");
+      if (!btn) return;
+      const prefWin = prefDoc.defaultView || this.win;
+      const activeView = this.getActiveSettingsView(prefDoc, prefWin);
+      const searchInput = prefDoc.getElementById?.("searchInput");
+      const hasSearch = Boolean(searchInput?.value && String(searchInput.value).trim());
+      const inSearch = activeView === "paneSearchResults" || hasSearch;
+      const inMozaikaSubpage = activeView === "paneMozaika" && this.activeSubpage && this.activeSubpage !== "overview";
+      const hasHistory = Array.isArray(prefDoc._mozaikaNavHistory) && prefDoc._mozaikaNavHistory.length > 0;
+      const hasNativeHeaderBack = Boolean(
+        Array.from(prefDoc.querySelectorAll?.("#mainPrefPane moz-page-header") || []).find((h) => {
+          const rect = h.getBoundingClientRect?.();
+          return rect && rect.height > 0 && h.shadowRoot?.querySelector?.('moz-button[data-l10n-id*="back"], .back-button');
+        })
+      );
+      const canGoBack = Boolean(inSearch || inMozaikaSubpage || hasHistory || hasNativeHeaderBack);
+      btn.disabled = !canGoBack;
+      btn.setAttribute?.("aria-disabled", String(!canGoBack));
+      const label = inSearch
+        ? "Clear search"
+        : inMozaikaSubpage
+          ? "Back to Mozaika"
+          : hasHistory || hasNativeHeaderBack
+            ? "Back"
+            : "Back";
+      btn.setAttribute?.("title", label);
+      btn.setAttribute?.("aria-label", label);
+    }
+
+    navigateBackInPreferences(prefDoc, prefWin = null) {
+      if (!prefDoc) return false;
+      const winTarget = prefWin || prefDoc.defaultView || this.win;
+      const activeView = this.getActiveSettingsView(prefDoc, winTarget);
+      const searchInput = prefDoc.getElementById?.("searchInput");
+      const hasSearch = Boolean(searchInput?.value && String(searchInput.value).trim());
+
+      if (activeView === "paneSearchResults" || hasSearch) {
+        if (searchInput) {
+          searchInput.value = "";
+          try { searchInput.dispatchEvent(new Event("input", { bubbles: true })); } catch (_) {}
+          try { searchInput.dispatchEvent(new Event("search", { bubbles: true })); } catch (_) {}
+        }
+        const preSearch = prefDoc._mozaikaPreSearchState;
+        prefDoc._mozaikaPreSearchState = null;
+        if (preSearch?.pane === "paneMozaika") {
+          this.activeSubpage = preSearch.subpage || "overview";
+          this.activateMozaikaPane(prefDoc, winTarget);
+        }
+        this.updateUniversalBackButton(prefDoc);
+        return true;
+      }
+
+      if (activeView === "paneMozaika" && this.activeSubpage && this.activeSubpage !== "overview") {
+        let targetSubpage = "overview";
+        if (Array.isArray(prefDoc._mozaikaNavHistory) && prefDoc._mozaikaNavHistory.length > 0) {
+          const top = prefDoc._mozaikaNavHistory[prefDoc._mozaikaNavHistory.length - 1];
+          if (top?.pane === "paneMozaika") {
+            prefDoc._mozaikaNavHistory.pop();
+            targetSubpage = top.subpage || "overview";
+          }
+        }
+        this._mozaikaSuppressHistory = true;
+        try {
+          this.setSubpage(prefDoc, targetSubpage);
+        } finally {
+          this._mozaikaSuppressHistory = false;
+        }
+        this.updateUniversalBackButton(prefDoc);
+        return true;
+      }
+
+      if (Array.isArray(prefDoc._mozaikaNavHistory) && prefDoc._mozaikaNavHistory.length > 0) {
+        const prev = prefDoc._mozaikaNavHistory.pop();
+        this._mozaikaSuppressHistory = true;
+        try {
+          if (prev.pane === "paneMozaika") {
+            this.activeSubpage = prev.subpage || "overview";
+            this.activateMozaikaPane(prefDoc, winTarget);
+          } else if (typeof winTarget?.gotoPref === "function") {
+            winTarget.gotoPref(prev.pane);
+          }
+        } finally {
+          this._mozaikaSuppressHistory = false;
+        }
+        this.updateUniversalBackButton(prefDoc);
+        return true;
+      }
+
+      const visHeader = Array.from(prefDoc.querySelectorAll?.("#mainPrefPane moz-page-header") || []).find((h) => {
+        const rect = h.getBoundingClientRect?.();
+        return rect && rect.height > 0 && h.shadowRoot?.querySelector?.('moz-button[data-l10n-id*="back"], .back-button');
+      });
+      if (visHeader) {
+        const shadowBack = visHeader.shadowRoot.querySelector('moz-button[data-l10n-id*="back"], .back-button');
+        if (shadowBack && typeof shadowBack.click === "function") {
+          shadowBack.click();
+          this.updateUniversalBackButton(prefDoc);
+          return true;
+        }
+      }
+
+      const fallbackParent = this.getNativeSubpageParent(activeView);
+      if (fallbackParent && fallbackParent !== activeView && typeof winTarget?.gotoPref === "function") {
+        this._mozaikaSuppressHistory = true;
+        try {
+          winTarget.gotoPref(fallbackParent);
+        } finally {
+          this._mozaikaSuppressHistory = false;
+        }
+        this.updateUniversalBackButton(prefDoc);
+        return true;
+      }
+
+      if (activeView !== "paneMozaika") {
+        this._mozaikaSuppressHistory = true;
+        try {
+          this.activeSubpage = "overview";
+          this.activateMozaikaPane(prefDoc, winTarget);
+        } finally {
+          this._mozaikaSuppressHistory = false;
+        }
+        this.updateUniversalBackButton(prefDoc);
+        return true;
+      }
+
+      this.updateUniversalBackButton(prefDoc);
+      return false;
+    }
+
+    installDefaultPaneAndBackHooks(prefDoc, prefWin) {
+      if (!prefDoc || prefDoc._mozaikaHooksInstalled) return;
+      prefDoc._mozaikaHooksInstalled = true;
+      const opts = this.createListenerOptions(prefDoc, "_mozaikaDefaultBackHooksCtrl");
+      const self = this;
+
+      const categories = prefDoc.getElementById?.("categories");
+      const mainPrefPane = prefDoc.getElementById?.("mainPrefPane");
+      const searchInput = prefDoc.getElementById?.("searchInput");
+
+      const markUserNav = (ev) => {
+        if (self._destroyed) return;
+        if (ev?.isTrusted === false) return;
+        prefDoc._mozaikaUserNavigated = true;
+      };
+      if (categories && typeof categories.addEventListener === "function") {
+        categories.addEventListener("pointerdown", markUserNav, { ...(opts || {}), capture: true });
+        categories.addEventListener("keydown", markUserNav, { ...(opts || {}), capture: true });
+      }
+      if (mainPrefPane && typeof mainPrefPane.addEventListener === "function") {
+        mainPrefPane.addEventListener("click", markUserNav, { ...(opts || {}), capture: true });
+      }
+      if (searchInput && typeof searchInput.addEventListener === "function") {
+        const onSearchEvt = () => {
+          if (self._destroyed) return;
+          prefDoc._mozaikaUserNavigated = true;
+          const val = String(searchInput.value || "").trim();
+          const curView = self.getActiveSettingsView(prefDoc, prefWin);
+          if (val && curView !== "paneSearchResults" && !prefDoc._mozaikaPreSearchState) {
+            prefDoc._mozaikaPreSearchState = {
+              pane: curView || "paneMozaika",
+              subpage: curView === "paneMozaika" ? (self.activeSubpage || "overview") : null,
+            };
+          } else if (!val && prefDoc._mozaikaPreSearchState?.pane === "paneMozaika") {
+            const restoreSub = prefDoc._mozaikaPreSearchState.subpage || "overview";
+            prefDoc._mozaikaPreSearchState = null;
+            const timerWin = prefDoc.defaultView || self.win;
+            timerWin?.setTimeout?.(() => {
+              if (!self._destroyed && !String(searchInput.value || "").trim()) {
+                self.activeSubpage = restoreSub;
+                self.activateMozaikaPane(prefDoc, prefWin);
+              }
+            }, 25);
+          }
+          self.updateUniversalBackButton(prefDoc);
+        };
+        searchInput.addEventListener("input", onSearchEvt, opts);
+        searchInput.addEventListener("search", onSearchEvt, opts);
+      }
+
+      if (prefWin && typeof prefWin.gotoPref === "function" && !prefWin._mozaikaGotoPrefWrapped) {
+        const origGotoPref = prefWin.gotoPref.bind(prefWin);
+        prefWin._mozaikaGotoPrefWrapped = true;
+        prefWin.gotoPref = function (aCategory, ...rest) {
+          if (self._destroyed) {
+            return origGotoPref(aCategory, ...rest);
+          }
+          const req = String(aCategory || "");
+          const hash = String(prefDoc.location?.hash || "").toLowerCase();
+          const startupBlocking =
+            !self._mozaikaInActivate &&
+            !prefDoc._mozaikaUserNavigated &&
+            Date.now() < (prefDoc._mozaikaStartupGuardUntil || 0) &&
+            (!hash || hash === "#" || hash === "#general" || hash === "#mozaika" || hash === "#panemozaika") &&
+            (!req || req === "paneSync" || req === "paneGeneral");
+          if (startupBlocking) {
+            self.activateMozaikaPane(prefDoc, prefWin);
+            return undefined;
+          }
+
+          const prevPane = self.getActiveSettingsView(prefDoc, prefWin);
+          const prevSub = prevPane === "paneMozaika" ? (self.activeSubpage || "overview") : null;
+          const nextPane = req || "paneMozaika";
+
+          if (!self._mozaikaInActivate && nextPane === "paneMozaika") {
+            self.recordNavigationState(
+              prefDoc,
+              { pane: prevPane, subpage: prevSub },
+              { pane: "paneMozaika", subpage: self.activeSubpage || "overview" }
+            );
+            self.activateMozaikaPane(prefDoc, prefWin);
+            return undefined;
+          }
+
+          if (nextPane !== "paneMozaika") {
+            self.recordNavigationState(
+              prefDoc,
+              { pane: prevPane, subpage: prevSub },
+              { pane: nextPane, subpage: null }
+            );
+            prefDoc.documentElement?.removeAttribute?.("mozaika-active-pane");
+            const mozPane = prefDoc.getElementById?.("mozaika-preferences-pane");
+            if (mozPane) {
+              mozPane.hidden = true;
+              mozPane.setAttribute?.("hidden", "true");
+            }
+            const cat = prefDoc.getElementById?.("category-mozaika");
+            if (cat) {
+              cat.removeAttribute?.("selected");
+              cat.selected = false;
+            }
+          }
+
+          const res = origGotoPref(aCategory, ...rest);
+          if (nextPane !== "paneMozaika") {
+            const paneScroller = prefDoc.getElementById?.("mainPrefPane");
+            if (paneScroller && typeof paneScroller.scrollTop === "number") {
+              paneScroller.scrollTop = 0;
+            }
+          }
+          const timerWin = prefDoc.defaultView || self.win;
+          timerWin?.setTimeout?.(() => {
+            if (!self._destroyed) {
+              self.rebrandPreferencesDocument(prefDoc);
+              self.enhanceStockFirefoxBentoDOM(prefDoc);
+              self.updateUniversalBackButton(prefDoc);
+            }
+          }, 25);
+          self.updateUniversalBackButton(prefDoc);
+          return res;
+        };
       }
     }
 
@@ -6041,19 +7409,148 @@ ${m3VarDecls}
           const targetSubpage = card.dataset?.hubTarget;
           const scrollTarget = card.dataset?.scrollTarget || null;
           if (targetSubpage) {
+            this.recordNavigationState(
+              prefDoc,
+              { pane: "paneMozaika", subpage: this.activeSubpage || "overview" },
+              { pane: "paneMozaika", subpage: targetSubpage }
+            );
             this.setSubpage(prefDoc, targetSubpage, scrollTarget);
           }
         });
       });
 
-      // Subpage Back to Settings Buttons
-      const backBtns = prefDoc.querySelectorAll
-        ? prefDoc.querySelectorAll(".mozaika-pref-back-btn")
-        : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-pref-back-btn") || []);
-      Array.from(backBtns).forEach((btn) => {
-        bindEvt(btn, "click", () => {
-          this.setSubpage(prefDoc, "overview");
+      // Universal Top Back Button (ensure bound even if bindPaneEvents re-runs without injectUniversalBackButton)
+      const universalBackBtn = prefDoc.getElementById?.("mozaika-pref-universal-back");
+      if (universalBackBtn && !universalBackBtn._mozaikaBackBound) {
+        universalBackBtn._mozaikaBackBound = true;
+        bindEvt(universalBackBtn, "click", () => {
+          this.navigateBackInPreferences(prefDoc, prefDoc.defaultView || this.win);
         });
+      }
+
+      // Context Menu Live Demo Studio Controls
+      const ctxTabPage = prefDoc.getElementById("mozaika-ctx-tab-page");
+      const ctxTabTab = prefDoc.getElementById("mozaika-ctx-tab-tab");
+      const switchCtxMenuTab = (menuKey) => {
+        prefDoc._mozaikaCtxActiveMenu = menuKey === "tab" ? "tab" : "page";
+        prefDoc._mozaikaCtxDemoMoreOpen = false;
+        ctxTabPage?.classList?.toggle?.("active", prefDoc._mozaikaCtxActiveMenu === "page");
+        ctxTabTab?.classList?.toggle?.("active", prefDoc._mozaikaCtxActiveMenu === "tab");
+        this.renderContextMenuEditor(prefDoc);
+      };
+      bindEvt(ctxTabPage, "click", () => switchCtxMenuTab("page"));
+      bindEvt(ctxTabTab, "click", () => switchCtxMenuTab("tab"));
+
+      for (const pillId of [
+        "mozaika-ctx-preview-always",
+        "mozaika-ctx-preview-link",
+        "mozaika-ctx-preview-text",
+        "mozaika-ctx-preview-media",
+        "mozaika-ctx-preview-all",
+      ]) {
+        const btn = prefDoc.getElementById(pillId);
+        bindEvt(btn, "click", () => {
+          prefDoc._mozaikaCtxPreviewFilter = btn.getAttribute("data-ctx-preview") || "always";
+          this.renderContextMenuEditor(prefDoc);
+        });
+      }
+
+      const demoMoreBtn = prefDoc.getElementById("mozaika-ctx-demo-more-btn");
+      bindEvt(demoMoreBtn, "click", () => {
+        prefDoc._mozaikaCtxDemoMoreOpen = !prefDoc._mozaikaCtxDemoMoreOpen;
+        this.renderContextMenuEditor(prefDoc);
+      });
+      bindEvt(demoMoreBtn, "dragover", (e) => {
+        const st = prefDoc._mozaikaCtxDragState;
+        if (!st || st.kind !== "item") return;
+        e.preventDefault?.();
+        demoMoreBtn.classList?.add?.("drag-over-section");
+      });
+      bindEvt(demoMoreBtn, "dragleave", () => {
+        demoMoreBtn.classList?.remove?.("drag-over-section");
+      });
+      bindEvt(demoMoreBtn, "drop", (e) => {
+        const st = prefDoc._mozaikaCtxDragState;
+        const draggedId = st?.kind === "item" ? st.itemId : e.dataTransfer?.getData?.("text/plain");
+        demoMoreBtn.classList?.remove?.("drag-over-section");
+        if (!draggedId || draggedId.startsWith("section:")) return;
+        e.preventDefault?.();
+        prefDoc._mozaikaCtxDragState = null;
+        const ctxMgr = this.getContextMenuManager();
+        if (!ctxMgr) return;
+        const activeMenu = prefDoc._mozaikaCtxActiveMenu === "tab" ? "tab" : "page";
+        const cfg = ctxMgr.getConfig();
+        const firstExpSec = cfg[activeMenu]?.expanded?.[0];
+        if (firstExpSec) {
+          ctxMgr.moveItem(activeMenu, draggedId, "expanded", firstExpSec.id, 0);
+          this.renderContextMenuEditor(prefDoc);
+        }
+      });
+
+      const ctxFilterInput = prefDoc.getElementById("mozaika-ctx-filter");
+      bindEvt(ctxFilterInput, "input", () => {
+        this.renderContextMenuEditor(prefDoc);
+      });
+      bindEvt(ctxFilterInput, "search", () => {
+        this.renderContextMenuEditor(prefDoc);
+      });
+
+      const ctxResetBtn = prefDoc.getElementById("mozaika-ctx-reset");
+      bindEvt(ctxResetBtn, "click", () => {
+        const ctxMgr = this.getContextMenuManager();
+        if (!ctxMgr) return;
+        const activeMenu = prefDoc._mozaikaCtxActiveMenu === "tab" ? "tab" : "page";
+        ctxMgr.resetConfig(activeMenu);
+        this.renderContextMenuEditor(prefDoc);
+      });
+
+      const ctxAddPrimarySec = prefDoc.getElementById("mozaika-ctx-add-primary-sec");
+      bindEvt(ctxAddPrimarySec, "click", () => {
+        const ctxMgr = this.getContextMenuManager();
+        if (!ctxMgr) return;
+        const activeMenu = prefDoc._mozaikaCtxActiveMenu === "tab" ? "tab" : "page";
+        ctxMgr.addSection(activeMenu, "primary", "New section");
+        this.renderContextMenuEditor(prefDoc);
+      });
+
+      const ctxAddExpandedSec = prefDoc.getElementById("mozaika-ctx-add-expanded-sec");
+      bindEvt(ctxAddExpandedSec, "click", () => {
+        const ctxMgr = this.getContextMenuManager();
+        if (!ctxMgr) return;
+        const activeMenu = prefDoc._mozaikaCtxActiveMenu === "tab" ? "tab" : "page";
+        ctxMgr.addSection(activeMenu, "expanded", "New section");
+        this.renderContextMenuEditor(prefDoc);
+      });
+
+      // Per-Space Theme Scope Selector & Toggle
+      const selThemeSpace = prefDoc.getElementById("mozaika-pref-theme-space-select");
+      bindEvt(selThemeSpace, "change", () => {
+        prefDoc._mozaikaSelectedThemeWsId = selThemeSpace.value || "ws-default";
+        this.syncPaneControls(prefDoc);
+      });
+
+      const chkSpaceThemeEnabled = prefDoc.getElementById("mozaika-pref-space-theme-enabled");
+      bindEvt(chkSpaceThemeEnabled, "change", () => {
+        const theme = this.getTheme();
+        const wsId = this.getSelectedThemeWorkspaceId(prefDoc);
+        if (wsId && wsId !== "ws-default") {
+          if (chkSpaceThemeEnabled.checked) {
+            theme?.enableWorkspaceCustomTheme?.(wsId);
+          } else {
+            theme?.clearWorkspaceThemeOverride?.(wsId);
+          }
+        }
+        this.syncPaneControls(prefDoc);
+      });
+
+      const btnSpaceThemeReset = prefDoc.getElementById("mozaika-pref-space-theme-reset");
+      bindEvt(btnSpaceThemeReset, "click", () => {
+        const theme = this.getTheme();
+        const wsId = this.getSelectedThemeWorkspaceId(prefDoc);
+        if (wsId && wsId !== "ws-default") {
+          theme?.clearWorkspaceThemeOverride?.(wsId);
+        }
+        this.syncPaneControls(prefDoc);
       });
 
       // Use Wallpaper Colors Toggle
@@ -6061,10 +7558,13 @@ ${m3VarDecls}
       bindEvt(chkUseWpColors, "change", () => {
         const theme = this.getTheme();
         const enabled = Boolean(chkUseWpColors.checked);
+        const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
         if (typeof theme?.setUseWallpaperColors === "function") {
-          theme.setUseWallpaperColors(enabled);
+          targetOpt ? theme.setUseWallpaperColors(enabled, targetOpt) : theme.setUseWallpaperColors(enabled);
         } else if (typeof theme?.setThemeSource === "function") {
-          theme.setThemeSource(enabled ? "wallpaper" : "accent");
+          targetOpt
+            ? theme.setThemeSource(enabled ? "wallpaper" : "accent", targetOpt)
+            : theme.setThemeSource(enabled ? "wallpaper" : "accent");
         }
         this.syncPaneControls(prefDoc);
       });
@@ -6073,7 +7573,9 @@ ${m3VarDecls}
       const chkUseFxTheme = prefDoc.getElementById("mozaika-pref-use-fx-theme");
       bindEvt(chkUseFxTheme, "change", () => {
         const theme = this.getTheme();
-        theme?.setThemeMode(chkUseFxTheme.checked ? "firefox" : "materialYou");
+        const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
+        const modeVal = chkUseFxTheme.checked ? "firefox" : "materialYou";
+        targetOpt ? theme?.setThemeMode(modeVal, targetOpt) : theme?.setThemeMode(modeVal);
         this.syncPaneControls(prefDoc);
       });
 
@@ -6105,10 +7607,14 @@ ${m3VarDecls}
 
       bindEvt(prefDoc.getElementById("mozaika-pref-wp-remove"), "click", () => {
         const theme = this.getTheme();
+        const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
         if (typeof theme?.removeCustomWallpaper === "function") {
-          theme.removeCustomWallpaper();
+          targetOpt ? theme.removeCustomWallpaper(targetOpt) : theme.removeCustomWallpaper();
         } else {
-          theme?.setWallpaper?.(theme?.isDark ? "solid-pure-black" : "solid-pure-white", { keepSource: true });
+          theme?.setWallpaper?.(theme?.isDark ? "solid-pure-black" : "solid-pure-white", {
+            keepSource: true,
+            ...(targetOpt || {}),
+          });
         }
         this.syncPaneControls(prefDoc);
       });
@@ -6122,7 +7628,9 @@ ${m3VarDecls}
           const img = new this.win.Image();
           img.onload = () => {
             const theme = this.getTheme();
-            const keepSource = Boolean(theme && theme.source === "accent");
+            const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
+            const effState = this._getThemeViewState(prefDoc, theme);
+            const keepSource = Boolean(effState && effState.source === "accent");
             try {
               const canvas = this.win.document.createElement("canvas");
               canvas.width = 128;
@@ -6131,10 +7639,18 @@ ${m3VarDecls}
               ctx.drawImage(img, 0, 0, 128, 128);
               const engine = theme?.getEngine();
               const extractedSeed = engine?.extractSeedFromCanvas(canvas) || "#818cf8";
-              theme?.setCustomWallpaper(dataUrl, extractedSeed, { keepSource, fileName: file.name });
+              theme?.setCustomWallpaper(dataUrl, extractedSeed, {
+                keepSource,
+                fileName: file.name,
+                ...(targetOpt || {}),
+              });
               this.syncPaneControls(prefDoc);
             } catch (_) {
-              theme?.setCustomWallpaper(dataUrl, "#818cf8", { keepSource, fileName: file.name });
+              theme?.setCustomWallpaper(dataUrl, "#818cf8", {
+                keepSource,
+                fileName: file.name,
+                ...(targetOpt || {}),
+              });
               this.syncPaneControls(prefDoc);
             }
           };
@@ -6146,6 +7662,63 @@ ${m3VarDecls}
         } catch (_) {}
       });
 
+      // Live Wallpaper Effects (Mini Wallpaper Engine)
+      const wpEffectBtns = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-pref-wp-effect-btn")
+        : [];
+      Array.from(wpEffectBtns).forEach((btn) => {
+        bindEvt(btn, "click", () => {
+          const val = btn.dataset?.wpEffect || "none";
+          try {
+            Services.prefs.setStringPref("mozaika.wallpaper.effect", val);
+            Services.prefs?.savePrefFile?.(null);
+          } catch (_) {}
+          this.syncPaneControls(prefDoc);
+        });
+      });
+
+      const wpIntensityBtns = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-pref-wp-intensity-btn")
+        : [];
+      Array.from(wpIntensityBtns).forEach((btn) => {
+        bindEvt(btn, "click", () => {
+          const val = btn.dataset?.wpIntensity || "medium";
+          try {
+            Services.prefs.setStringPref("mozaika.wallpaper.effectIntensity", val);
+            Services.prefs?.savePrefFile?.(null);
+          } catch (_) {}
+          this.syncPaneControls(prefDoc);
+        });
+      });
+
+      const wpSizeBtns = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-pref-wp-size-btn")
+        : [];
+      Array.from(wpSizeBtns).forEach((btn) => {
+        bindEvt(btn, "click", () => {
+          const val = btn.dataset?.wpSize || "medium";
+          try {
+            Services.prefs.setStringPref("mozaika.wallpaper.effectSize", val);
+            Services.prefs?.savePrefFile?.(null);
+          } catch (_) {}
+          this.syncPaneControls(prefDoc);
+        });
+      });
+
+      const wpWindBtns = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-pref-wp-wind-btn")
+        : [];
+      Array.from(wpWindBtns).forEach((btn) => {
+        bindEvt(btn, "click", () => {
+          const val = btn.dataset?.wpWind || "breeze";
+          try {
+            Services.prefs.setStringPref("mozaika.wallpaper.effectWind", val);
+            Services.prefs?.savePrefFile?.(null);
+          } catch (_) {}
+          this.syncPaneControls(prefDoc);
+        });
+      });
+
       // Appearance Mode Tabs
       const appBtns = prefDoc.querySelectorAll
         ? prefDoc.querySelectorAll(".mozaika-pref-appearance-btn")
@@ -6154,7 +7727,9 @@ ${m3VarDecls}
         bindEvt(btn, "click", () => {
           const mode = btn.dataset?.mode || btn.dataset?.appmode;
           if (mode) {
-            this.getTheme()?.setAppearanceMode(mode);
+            const theme = this.getTheme();
+            const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
+            targetOpt ? theme?.setAppearanceMode(mode, targetOpt) : theme?.setAppearanceMode(mode);
             this.syncPaneControls(prefDoc);
           }
         });
@@ -6164,8 +7739,11 @@ ${m3VarDecls}
       const chkBlurEnabled = prefDoc.getElementById("mozaika-pref-blur-enabled");
       bindEvt(chkBlurEnabled, "change", () => {
         const theme = this.getTheme();
+        const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
         if (theme?.setBlurEnabled) {
-          theme.setBlurEnabled(Boolean(chkBlurEnabled.checked));
+          targetOpt
+            ? theme.setBlurEnabled(Boolean(chkBlurEnabled.checked), targetOpt)
+            : theme.setBlurEnabled(Boolean(chkBlurEnabled.checked));
         } else if (typeof Services !== "undefined" && Services.prefs) {
           Services.prefs.setBoolPref("mozaika.theme.blur", Boolean(chkBlurEnabled.checked));
         }
@@ -6180,13 +7758,17 @@ ${m3VarDecls}
           const intensity = btn.dataset?.intensity;
           if (!intensity) return;
           const theme = this.getTheme();
+          const effState = this._getThemeViewState(prefDoc, theme);
           // Never implicitly turn Translucent UI back ON when clicking intensity while blur is OFF.
-          if (!this.isBlurEnabled(theme)) {
+          if (!this.isBlurEnabled(effState)) {
             this.syncPaneControls(prefDoc);
             return;
           }
+          const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
           if (theme) {
-            theme.setBlurIntensity?.(intensity);
+            targetOpt
+              ? theme.setBlurIntensity?.(intensity, null, targetOpt)
+              : theme.setBlurIntensity?.(intensity);
           } else if (typeof Services !== "undefined" && Services.prefs) {
             Services.prefs.setStringPref("mozaika.theme.blurIntensity", intensity);
           }
@@ -6198,14 +7780,18 @@ ${m3VarDecls}
       const prefBlurBadge = prefDoc.getElementById("mozaika-pref-blur-pct-badge");
       bindEvt(prefBlurSlider, "input", (e) => {
         const theme = this.getTheme();
-        if (!this.isBlurEnabled(theme)) {
+        const effState = this._getThemeViewState(prefDoc, theme);
+        if (!this.isBlurEnabled(effState)) {
           this.syncPaneControls(prefDoc);
           return;
         }
         const val = parseInt(e.target.value, 10);
         if (prefBlurBadge) prefBlurBadge.textContent = `${val}%`;
+        const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
         if (theme) {
-          theme.setBlurIntensity?.(val);
+          targetOpt
+            ? theme.setBlurIntensity?.(val, null, targetOpt)
+            : theme.setBlurIntensity?.(val);
         } else if (typeof Services !== "undefined" && Services.prefs) {
           Services.prefs.setIntPref("mozaika.theme.blurIntensityPercent", val);
         }
@@ -6218,7 +7804,9 @@ ${m3VarDecls}
 
       const applySeed = (val) => {
         if (/^#[0-9a-fA-F]{6}$/.test(val)) {
-          this.getTheme()?.setSeedColor(val);
+          const theme = this.getTheme();
+          const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
+          targetOpt ? theme?.setSeedColor(val, targetOpt) : theme?.setSeedColor(val);
           this.syncPaneControls(prefDoc);
         }
       };
@@ -6252,7 +7840,7 @@ ${m3VarDecls}
 
       const selHomeGrid = prefDoc.getElementById("mozaika-pref-home-grid");
       bindEvt(selHomeGrid, "change", () => {
-        const preset = ["4x4", "5x4", "6x4", "7x5"].includes(selHomeGrid.value)
+        const preset = ["4x4", "5x4", "6x4", "7x5", "9x7"].includes(selHomeGrid.value)
           ? selHomeGrid.value
           : "5x4";
         this.setPrefString("mozaika.home.gridPreset", preset);
@@ -6268,13 +7856,32 @@ ${m3VarDecls}
         this.syncHomeControls(prefDoc);
       });
 
+      const chkHomeAutoFocus = prefDoc.getElementById("mozaika-pref-home-autofocus-search");
+      bindEvt(chkHomeAutoFocus, "change", () => {
+        const nextVal = Boolean(chkHomeAutoFocus.checked);
+        this.setPrefBool("mozaika.home.autoFocusSearch", nextVal);
+        try {
+          const cu =
+            this.win?.ChromeUtils || (typeof ChromeUtils !== "undefined" ? ChromeUtils : null);
+          if (typeof cu?.importESModule === "function") {
+            const mod = cu.importESModule(
+              "resource://mozaika/src/browser/components/newtab/MozaikaNewTabParent.sys.mjs"
+            );
+            mod?.MozaikaNewTabParent?.broadcast?.("AutoFocusSearchUpdated", {
+              autoFocusSearch: nextVal,
+            });
+          }
+        } catch (_) {}
+        this.syncHomeControls(prefDoc);
+      });
+
       const chkTaskbarMedia = prefDoc.getElementById("mozaika-pref-taskbar-media-controls");
       bindEvt(chkTaskbarMedia, "change", () => {
         this.setPrefBool("mozaika.taskbar.mediaControls", Boolean(chkTaskbarMedia.checked));
         this.syncHomeControls(prefDoc);
       });
 
-      // Toolbar & Address Bar Controls (Helium Style)
+      // Toolbar & Address Bar Controls
       const chkUrlbarCentered = prefDoc.getElementById("mozaika-pref-urlbar-centered");
       bindEvt(chkUrlbarCentered, "change", () => {
         const spatial = this.getSpatial();
@@ -6295,6 +7902,27 @@ ${m3VarDecls}
           Services.prefs.setBoolPref("browser.urlbar.trimURLs", !Boolean(chkFullUrl.checked));
         }
         this.syncPaneControls(prefDoc);
+      });
+
+      const btnNativeCustomize = prefDoc.getElementById("mozaika-pref-open-native-customize");
+      bindEvt(btnNativeCustomize, "click", () => {
+        try {
+          if (typeof this.win.gCustomizeMode?.enter === "function") {
+            this.win.gCustomizeMode.enter();
+          }
+        } catch (_) {}
+      });
+
+      const btnOpenSetupWizard = prefDoc.getElementById("mozaika-pref-open-setup-wizard");
+      bindEvt(btnOpenSetupWizard, "click", () => {
+        try {
+          if (this.win.gMozaikaSetup?.open) {
+            this.win.gMozaikaSetup.open({ startStep: 0 });
+          } else if (typeof this.win.MozaikaSetupWizard === "function") {
+            this.win.gMozaikaSetup = new this.win.MozaikaSetupWizard(this.win);
+            this.win.gMozaikaSetup.open({ startStep: 0 });
+          }
+        } catch (_) {}
       });
 
       const chkSidebar = prefDoc.getElementById("mozaika-pref-compact-sidebar");
@@ -6350,6 +7978,21 @@ ${m3VarDecls}
         });
       });
 
+      const chkHorizAutohide = prefDoc.getElementById("mozaika-pref-horiz-autohide");
+      bindEvt(chkHorizAutohide, "change", () => {
+        const checked = Boolean(chkHorizAutohide.checked);
+        const spatial = this.getSpatial();
+        if (spatial?.setHorizontalTabbarAutoHide) {
+          spatial.setHorizontalTabbarAutoHide(checked);
+        } else {
+          this.setPrefBool("mozaika.tabbar.horizontalAutoHide", checked);
+          if (checked) {
+            this.setPrefBool("mozaika.compact.topbar", true);
+          }
+        }
+        this.syncPaneControls(prefDoc);
+      });
+
       const chkRailHover = prefDoc.getElementById("mozaika-pref-sidebar-rail-hover");
       bindEvt(chkRailHover, "change", () => {
         const spatial = this.getSpatial();
@@ -6374,6 +8017,52 @@ ${m3VarDecls}
             this.setPrefBool("mozaika.sidebar.railExpandOnHover", expandOnHover);
           }
           this.syncPaneControls(prefDoc);
+        });
+      });
+
+      const tabbarScaleSlider = prefDoc.getElementById("mozaika-pref-tabbar-scale-slider");
+      const tabbarScaleBadge = prefDoc.getElementById("mozaika-pref-tabbar-scale-badge");
+      const applyTabbarScaleVal = (rawVal) => {
+        const spatial = this.getSpatial();
+        const isVert = spatial?.isVerticalTabsEnabled
+          ? spatial.isVerticalTabsEnabled()
+          : this.getPrefBool("sidebar.verticalTabs", true);
+        const activeMode = spatial?.getDockDisplayMode
+          ? spatial.getDockDisplayMode()
+          : isVert
+            ? this.getPrefBool("mozaika.compact.sidebar", false)
+              ? "hidden"
+              : this.getPrefBool("mozaika.sidebar.collapsedRail", false)
+                ? "rail"
+                : "expanded"
+            : this.getPrefString("mozaika.tabbar.horizontalMode", "expanded") === "rail"
+              ? "rail"
+              : "expanded";
+        const isRailMode = activeMode === "rail";
+        const clamped = isRailMode
+          ? spatial?.setRailScale
+            ? spatial.setRailScale(rawVal)
+            : Math.max(75, Math.min(135, Math.round(Number(rawVal) || 100)))
+          : spatial?.setHorizontalTabbarScale
+            ? spatial.setHorizontalTabbarScale(rawVal)
+            : Math.max(75, Math.min(130, Math.round(Number(rawVal) || 100)));
+        if (!spatial?.setRailScale && isRailMode) {
+          this.setPrefInt("mozaika.tabbar.railScale", clamped);
+        } else if (!spatial?.setHorizontalTabbarScale && !isRailMode) {
+          this.setPrefInt("mozaika.tabbar.horizontalScale", clamped);
+        }
+        if (tabbarScaleBadge) tabbarScaleBadge.textContent = `${clamped}%`;
+        this.syncPaneControls(prefDoc);
+      };
+      bindEvt(tabbarScaleSlider, "input", (e) => {
+        applyTabbarScaleVal(parseInt(e.target.value, 10));
+      });
+      prefDoc.querySelectorAll?.(".mozaika-pref-tabbar-scale-preset-btn")?.forEach((btn) => {
+        bindEvt(btn, "click", () => {
+          const preset = parseInt(btn.getAttribute("data-scale-preset"), 10);
+          if (Number.isFinite(preset)) {
+            applyTabbarScaleVal(preset);
+          }
         });
       });
 
@@ -6559,6 +8248,19 @@ ${m3VarDecls}
           Services.prefs.setBoolPref("mozaika.workspaces.scrollWheel", on);
         }
         this.syncPaneControls(prefDoc);
+      });
+
+      const selNewTabAction = prefDoc.getElementById("mozaika-pref-newtab-action");
+      bindEvt(selNewTabAction, "change", () => {
+        const val =
+          selNewTabAction.value === "floating_search" ? "floating_search" : "new_tab";
+        const spatial = this.getSpatial();
+        if (spatial?.setNewTabButtonAction) {
+          spatial.setNewTabButtonAction(val, { silent: true });
+        } else {
+          this.setPrefString("mozaika.newtab.action", val);
+        }
+        this.syncSegmentedSelectButtons(prefDoc);
       });
 
       const chkFloatCtrlT = prefDoc.getElementById("mozaika-pref-floating-search-ctrl-t");
@@ -6912,6 +8614,42 @@ ${m3VarDecls}
       }
     }
 
+    getSelectedThemeWorkspaceId(prefDoc) {
+      const spatial = this.getSpatial();
+      const wsList = Array.isArray(spatial?.getWorkspaces?.()) ? spatial.getWorkspaces() : [];
+      const activeWsId = spatial?.getActiveWorkspaceId?.() || "ws-default";
+      const stored = prefDoc?._mozaikaSelectedThemeWsId;
+      if (stored && (stored === "ws-default" || wsList.some((w) => w && w.id === stored))) {
+        return stored;
+      }
+      return activeWsId || "ws-default";
+    }
+
+    _getThemeMutationTargetOpt(prefDoc, theme) {
+      if (!theme || typeof theme.setWorkspaceThemeOverride !== "function") {
+        return null;
+      }
+      const wsId = this.getSelectedThemeWorkspaceId(prefDoc);
+      if (wsId && wsId !== "ws-default") {
+        return { targetWorkspaceId: wsId };
+      }
+      const activeWsId =
+        typeof theme.getActiveWorkspaceId === "function" ? theme.getActiveWorkspaceId() : "ws-default";
+      if (activeWsId !== "ws-default" && theme.hasWorkspaceThemeOverride?.(activeWsId)) {
+        return { targetWorkspaceId: "ws-default" };
+      }
+      return null;
+    }
+
+    _getThemeViewState(prefDoc, theme) {
+      if (!theme) return null;
+      const wsId = this.getSelectedThemeWorkspaceId(prefDoc);
+      if (typeof theme.computeThemePresentationForWorkspace === "function") {
+        return theme.computeThemePresentationForWorkspace(wsId);
+      }
+      return theme;
+    }
+
     syncPaneControls(prefDoc) {
       if (this._destroyed || !prefDoc) return;
       this.applyThemeToPreferencesDocument(prefDoc);
@@ -6920,9 +8658,65 @@ ${m3VarDecls}
       const debloat = this.getDebloat();
 
       if (theme) {
-        const isFx = theme.mode === "firefox";
-        const isWp = !isFx && theme.source === "wallpaper";
-        const isAcc = !isFx && theme.source === "accent";
+        const selectedWsId = this.getSelectedThemeWorkspaceId(prefDoc);
+        if (prefDoc) prefDoc._mozaikaSelectedThemeWsId = selectedWsId;
+        const wsList = Array.isArray(spatial?.getWorkspaces?.()) ? spatial.getWorkspaces() : [];
+        const selThemeSpace = prefDoc.getElementById("mozaika-pref-theme-space-select");
+        if (selThemeSpace) {
+          const prevVal = selectedWsId;
+          selThemeSpace.replaceChildren();
+          const defaultOpt = prefDoc.createElement("option");
+          defaultOpt.value = "ws-default";
+          const personalWs = wsList.find((w) => w && w.id === "ws-default");
+          defaultOpt.textContent = `Default (${personalWs?.name || "Personal"} & inherited)`;
+          selThemeSpace.appendChild(defaultOpt);
+          for (const ws of wsList) {
+            if (!ws || !ws.id || ws.id === "ws-default") continue;
+            const opt = prefDoc.createElement("option");
+            opt.value = ws.id;
+            const hasOverride = Boolean(theme.hasWorkspaceThemeOverride?.(ws.id));
+            opt.textContent = hasOverride ? `${ws.name} (Custom theme)` : `${ws.name} (Inheriting)`;
+            selThemeSpace.appendChild(opt);
+          }
+          selThemeSpace.value = prevVal;
+        }
+
+        const spaceSection = prefDoc.getElementById("mozaika-pref-space-theme-section");
+        if (spaceSection?.style) {
+          spaceSection.style.display = wsList.length > 1 || selectedWsId !== "ws-default" ? "" : "none";
+        }
+        const customSpaceRow = prefDoc.getElementById("mozaika-pref-space-theme-custom-row");
+        const chkSpaceThemeEnabled = prefDoc.getElementById("mozaika-pref-space-theme-enabled");
+        const btnSpaceThemeReset = prefDoc.getElementById("mozaika-pref-space-theme-reset");
+        const customSpaceTitle = prefDoc.getElementById("mozaika-pref-space-theme-custom-title");
+        const customSpaceSub = prefDoc.getElementById("mozaika-pref-space-theme-custom-subtitle");
+        const selectedWsObj = wsList.find((w) => w && w.id === selectedWsId) || null;
+        const selectedWsName = selectedWsObj?.name || (selectedWsId === "ws-default" ? "Personal" : "Space");
+        const hasSelectedSpaceOverride = Boolean(
+          selectedWsId !== "ws-default" && theme.hasWorkspaceThemeOverride?.(selectedWsId)
+        );
+        if (customSpaceRow?.style) {
+          customSpaceRow.style.display = selectedWsId !== "ws-default" ? "flex" : "none";
+        }
+        if (customSpaceTitle) {
+          customSpaceTitle.textContent = `Custom theme for ${selectedWsName}`;
+        }
+        if (customSpaceSub) {
+          customSpaceSub.textContent = hasSelectedSpaceOverride
+            ? `Editing ${selectedWsName}'s independent colors, wallpaper & mode`
+            : `Inheriting Default theme — enable or pick any option below to style ${selectedWsName}`;
+        }
+        if (chkSpaceThemeEnabled) {
+          chkSpaceThemeEnabled.checked = hasSelectedSpaceOverride;
+        }
+        if (btnSpaceThemeReset?.style) {
+          btnSpaceThemeReset.style.display = hasSelectedSpaceOverride ? "inline-flex" : "none";
+        }
+
+        const viewTheme = this._getThemeViewState(prefDoc, theme) || theme;
+        const isFx = viewTheme.mode === "firefox";
+        const isWp = !isFx && viewTheme.source === "wallpaper";
+        const isAcc = !isFx && viewTheme.source === "accent";
 
         // Toggles: Use wallpaper colors & Use Firefox theme
         const chkUseWpColors = prefDoc.getElementById("mozaika-pref-use-wp-colors");
@@ -6948,7 +8742,7 @@ ${m3VarDecls}
         }
 
         // Appearance Mode buttons (calm tonal active state — zero neon inline fills)
-        const currentAppearance = theme.appearanceMode || "system";
+        const currentAppearance = viewTheme.appearanceMode || "system";
         const syncAppBtns = prefDoc.querySelectorAll
           ? prefDoc.querySelectorAll(".mozaika-pref-appearance-btn")
           : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-pref-appearance-btn") || []);
@@ -6963,11 +8757,11 @@ ${m3VarDecls}
         });
 
         // Translucent UI Toggle, Presets & Continuous Slider
-        const isBlurOn = this.isBlurEnabled(theme);
+        const isBlurOn = this.isBlurEnabled(viewTheme);
         const canAdjustBlur = isBlurOn && !isFx;
-        const currentBlurInt = theme.blurIntensity || "balanced";
+        const currentBlurInt = viewTheme.blurIntensity || "balanced";
         const currentBlurPct =
-          theme.blurIntensityPercent ||
+          viewTheme.blurIntensityPercent ||
           (currentBlurInt === "subtle" ? 30 : currentBlurInt === "deep" ? 90 : 60);
 
         const chkBlur = prefDoc.getElementById("mozaika-pref-blur-enabled");
@@ -7015,7 +8809,9 @@ ${m3VarDecls}
         if (fxBlock) fxBlock.style.display = isFx ? "flex" : "none";
 
         // Active Seed & Android 3-Segment Circular Color Palette Picker
-        const currentSeed = String(theme.getEffectiveSeed?.() || "#818cf8").toLowerCase();
+        const currentSeed = String(
+          viewTheme.effectiveSeed || viewTheme.seedHex || theme.getEffectiveSeed?.() || "#818cf8"
+        ).toLowerCase();
         const palettes = Array.isArray(theme.COLOR_PALETTES) && theme.COLOR_PALETTES.length
           ? theme.COLOR_PALETTES
           : [
@@ -7052,6 +8848,7 @@ ${m3VarDecls}
           paletteGrid.replaceChildren();
           const defaults = palettes.filter((p) => p.group === "default");
           const chromatic = palettes.filter((p) => p.group !== "default");
+          const viewDark = Boolean(viewTheme.isDark);
 
           const appendWheel = (p) => {
             const btn = this.createHTML(prefDoc, "button");
@@ -7065,12 +8862,14 @@ ${m3VarDecls}
             btn.setAttribute("aria-pressed", selected ? "true" : "false");
             const wheelColors =
               typeof theme.getPaletteWheelColors === "function"
-                ? theme.getPaletteWheelColors(p.seed, Boolean(theme.isDark))
-                : { top: p.seed, bottomLeft: theme.isDark ? "#121215" : "#ffffff", bottomRight: p.seed };
-            this.setHTML(prefDoc, btn, this.buildPaletteWheelSvg(wheelColors, selected, Boolean(theme.isDark)));
+                ? theme.getPaletteWheelColors(p.seed, viewDark)
+                : { top: p.seed, bottomLeft: viewDark ? "#121215" : "#ffffff", bottomRight: p.seed };
+            this.setHTML(prefDoc, btn, this.buildPaletteWheelSvg(wheelColors, selected, viewDark));
             btn.addEventListener("click", () => {
               if (this._destroyed) return;
-              this.getTheme()?.setSeedColor(p.seed);
+              const liveTheme = this.getTheme();
+              const targetOpt = this._getThemeMutationTargetOpt(prefDoc, liveTheme);
+              targetOpt ? liveTheme?.setSeedColor(p.seed, targetOpt) : liveTheme?.setSeedColor(p.seed);
               this.syncPaneControls(prefDoc);
             });
             paletteGrid.appendChild(btn);
@@ -7099,9 +8898,9 @@ ${m3VarDecls}
           if (isCustomActive) {
             const customWheel =
               typeof theme.getPaletteWheelColors === "function"
-                ? theme.getPaletteWheelColors(currentSeed, Boolean(theme.isDark))
-                : { top: currentSeed, bottomLeft: theme.isDark ? "#121215" : "#ffffff", bottomRight: currentSeed };
-            this.setHTML(prefDoc, customBtn, this.buildPaletteWheelSvg(customWheel, true, Boolean(theme.isDark)));
+                ? theme.getPaletteWheelColors(currentSeed, viewDark)
+                : { top: currentSeed, bottomLeft: viewDark ? "#121215" : "#ffffff", bottomRight: currentSeed };
+            this.setHTML(prefDoc, customBtn, this.buildPaletteWheelSvg(customWheel, true, viewDark));
           } else {
             this.setHTML(
               prefDoc,
@@ -7128,7 +8927,7 @@ ${m3VarDecls}
             neutral: "Neutral",
           };
           for (const v of theme.VARIANTS) {
-            const active = theme.variant === v.id;
+            const active = viewTheme.variant === v.id;
             const chip = this.createHTML(prefDoc, "button");
             chip.type = "button";
             chip.className = `mozaika-theme-style-chip${active ? " active" : ""}`;
@@ -7145,7 +8944,9 @@ ${m3VarDecls}
             );
             chip.addEventListener("click", () => {
               if (this._destroyed) return;
-              this.getTheme()?.setVariant(v.id);
+              const liveTheme = this.getTheme();
+              const targetOpt = this._getThemeMutationTargetOpt(prefDoc, liveTheme);
+              targetOpt ? liveTheme?.setVariant(v.id, targetOpt) : liveTheme?.setVariant(v.id);
               this.syncPaneControls(prefDoc);
             });
             varRow.appendChild(chip);
@@ -7156,19 +8957,22 @@ ${m3VarDecls}
         const customStrip = prefDoc.getElementById("mozaika-pref-custom-wp-strip");
         const customThumb = prefDoc.getElementById("mozaika-pref-custom-wp-thumb");
         const customNameEl = prefDoc.getElementById("mozaika-pref-custom-wp-name");
-        const hasCustomWp = theme.wallpaperId === "custom" && Boolean(theme.customWallpaperData);
+        const hasCustomWp = viewTheme.wallpaperId === "custom" && Boolean(viewTheme.customWallpaperData);
         if (customStrip) {
           customStrip.style.display = hasCustomWp ? "flex" : "none";
         }
         if (customNameEl && hasCustomWp) {
           customNameEl.textContent =
-            typeof theme.getCustomWallpaperLabel === "function"
+            viewTheme.customWallpaperName ||
+            (typeof theme.getCustomWallpaperLabel === "function"
               ? theme.getCustomWallpaperLabel()
-              : theme.customWallpaperName || "Custom wallpaper";
+              : "Custom wallpaper");
         }
         if (customThumb && hasCustomWp) {
+          const isSameAsActive =
+            !theme.getActiveWorkspaceId || selectedWsId === theme.getActiveWorkspaceId();
           const renderUrl =
-            typeof theme.getCustomWallpaperPreviewUrl === "function"
+            isSameAsActive && typeof theme.getCustomWallpaperPreviewUrl === "function"
               ? theme.getCustomWallpaperPreviewUrl((resolved) => {
                   if (this._destroyed || !resolved) return;
                   const thumbNow = prefDoc.getElementById("mozaika-pref-custom-wp-thumb");
@@ -7178,7 +8982,7 @@ ${m3VarDecls}
                   }
                   this.updateThemePreview(prefDoc, this.getTheme());
                 })
-              : theme.customWallpaperData;
+              : viewTheme.customWallpaperData;
           if (renderUrl) {
             customThumb.src = renderUrl;
             customThumb.style.display = "block";
@@ -7203,9 +9007,9 @@ ${m3VarDecls}
               ];
         if (wpGrid) {
           wpGrid.replaceChildren();
-          const isDarkBg = Boolean(theme.isDark);
+          const isDarkBg = Boolean(viewTheme.isDark);
           for (const w of solidWallpapers) {
-            const selected = !isFx && theme.wallpaperId === w.id;
+            const selected = !isFx && viewTheme.wallpaperId === w.id;
             const sw = this.createHTML(prefDoc, "button");
             sw.type = "button";
             sw.className = `mozaika-theme-solid-btn${selected ? " active" : ""}`;
@@ -7226,29 +9030,62 @@ ${m3VarDecls}
             sw.addEventListener("click", () => {
               if (this._destroyed) return;
               const activeTheme = this.getTheme();
-              const keepSource = Boolean(activeTheme && activeTheme.source === "accent");
-              activeTheme?.setWallpaper(w.id, { keepSource });
+              const effState = this._getThemeViewState(prefDoc, activeTheme);
+              const keepSource = Boolean(effState && effState.source === "accent");
+              const targetOpt = this._getThemeMutationTargetOpt(prefDoc, activeTheme);
+              activeTheme?.setWallpaper(w.id, { keepSource, ...(targetOpt || {}) });
               this.syncPaneControls(prefDoc);
             });
             wpGrid.appendChild(sw);
           }
         }
 
+        // Sync Live Wallpaper Effects controls
+        let wpEffect = "none";
+        let wpIntensity = "medium";
+        let wpSize = "medium";
+        let wpWind = "breeze";
+        try {
+          wpEffect = Services.prefs.getStringPref("mozaika.wallpaper.effect", "none").trim().toLowerCase();
+          wpIntensity = Services.prefs.getStringPref("mozaika.wallpaper.effectIntensity", "medium").trim().toLowerCase();
+          wpSize = Services.prefs.getStringPref("mozaika.wallpaper.effectSize", "medium").trim().toLowerCase();
+          wpWind = Services.prefs.getStringPref("mozaika.wallpaper.effectWind", "breeze").trim().toLowerCase();
+        } catch (_) {}
+        if (!["none", "snowfall"].includes(wpEffect)) wpEffect = "none";
+        if (!["light", "medium", "heavy", "storm"].includes(wpIntensity)) wpIntensity = "medium";
+        if (!["small", "medium", "large"].includes(wpSize)) wpSize = "medium";
+        if (!["calm", "breeze", "gust", "storm"].includes(wpWind)) wpWind = "breeze";
+
+        Array.from(prefDoc.querySelectorAll?.(".mozaika-pref-wp-effect-btn") || []).forEach((btn) => {
+          const isAct = btn.dataset?.wpEffect === wpEffect;
+          btn.classList.toggle("active", isAct);
+          btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+        });
+        const wpTuningRow = prefDoc.getElementById("mozaika-pref-wp-effect-tuning-row");
+        if (wpTuningRow) {
+          wpTuningRow.hidden = wpEffect === "none";
+        }
+        Array.from(prefDoc.querySelectorAll?.(".mozaika-pref-wp-intensity-btn") || []).forEach((btn) => {
+          const isAct = btn.dataset?.wpIntensity === wpIntensity;
+          btn.classList.toggle("active", isAct);
+          btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+        });
+        Array.from(prefDoc.querySelectorAll?.(".mozaika-pref-wp-size-btn") || []).forEach((btn) => {
+          const isAct = btn.dataset?.wpSize === wpSize;
+          btn.classList.toggle("active", isAct);
+          btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+        });
+        Array.from(prefDoc.querySelectorAll?.(".mozaika-pref-wp-wind-btn") || []).forEach((btn) => {
+          const isAct = btn.dataset?.wpWind === wpWind;
+          btn.classList.toggle("active", isAct);
+          btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+        });
+
         // Update Seed Inputs
         const seedInput = prefDoc.getElementById("mozaika-pref-seed-input");
         const seedColor = prefDoc.getElementById("mozaika-pref-seed-color");
         if (seedInput && currentSeed.startsWith("#")) seedInput.value = currentSeed.toUpperCase();
         if (seedColor && currentSeed.startsWith("#")) seedColor.value = currentSeed;
-
-        // Overview Hub Badge
-        const hubThemeBadge = prefDoc.getElementById("mozaika-hub-badge-theme");
-        if (hubThemeBadge) {
-          hubThemeBadge.textContent = isFx
-            ? "Firefox"
-            : isWp
-              ? "From wallpaper"
-              : matchedPalette?.name || "Custom";
-        }
 
         // Populate Firefox themes if in firefox mode
         const fxSelect = prefDoc.getElementById("mozaika-pref-fx-select");
@@ -7294,61 +9131,6 @@ ${m3VarDecls}
         }
       }
 
-      const btnGrid = prefDoc.getElementById("mozaika-pref-toolbar-buttons-grid");
-      if (btnGrid) {
-        btnGrid.replaceChildren();
-        const buttons = this.win.MOZAIKA_TOOLBAR_BUTTONS || MOZAIKA_TOOLBAR_BUTTONS;
-        for (const b of buttons) {
-          const item = this.createHTML(prefDoc, "label");
-          item.className = "mozaika-pref-segmented-item mozaika-pref-btn-toggle-item";
-          item.htmlFor = `mozaika-pref-btn-${b.id}`;
-
-          const isChecked = spatial?.isToolbarButtonVisible
-            ? spatial.isToolbarButtonVisible(b.id)
-            : (typeof Services !== "undefined" && Services.prefs?.getPrefType?.(b.pref) === 128
-                ? Services.prefs.getBoolPref(b.pref)
-                : b.defaultVal);
-
-          const centerCol = this.createHTML(prefDoc, "div");
-          centerCol.className = "mozaika-pref-item-center";
-          const title = this.createHTML(prefDoc, "div");
-          title.className = "mozaika-pref-item-title";
-          title.textContent = b.label;
-          centerCol.appendChild(title);
-
-          const chk = this.createHTML(prefDoc, "input");
-          chk.type = "checkbox";
-          chk.id = `mozaika-pref-btn-${b.id}`;
-          chk.checked = Boolean(isChecked);
-          chk.addEventListener("change", () => {
-            if (spatial?.setToolbarButtonVisible) {
-              spatial.setToolbarButtonVisible(b.id, chk.checked);
-            } else if (typeof Services !== "undefined" && Services.prefs) {
-              Services.prefs.setBoolPref(b.pref, Boolean(chk.checked));
-            }
-          });
-
-          const trailingCol = this.createHTML(prefDoc, "div");
-          trailingCol.className = "mozaika-pref-item-trailing";
-
-          const switchWrap = this.createHTML(prefDoc, "span");
-          switchWrap.className = "mozaika-m3-switch";
-          const switchTrack = this.createHTML(prefDoc, "span");
-          switchTrack.className = "mozaika-m3-switch-track";
-          const switchThumb = this.createHTML(prefDoc, "span");
-          switchThumb.className = "mozaika-m3-switch-thumb";
-          switchTrack.appendChild(switchThumb);
-
-          switchWrap.appendChild(chk);
-          switchWrap.appendChild(switchTrack);
-          trailingCol.appendChild(switchWrap);
-
-          item.appendChild(centerCol);
-          item.appendChild(trailingCol);
-          btnGrid.appendChild(item);
-        }
-      }
-
       const chkSidebar = prefDoc.getElementById("mozaika-pref-compact-sidebar");
       if (chkSidebar && spatial) {
         chkSidebar.checked = Boolean(spatial.compactSidebar);
@@ -7376,15 +9158,20 @@ ${m3VarDecls}
         btn.setAttribute?.("aria-pressed", isActive ? "true" : "false");
       });
 
+      const isVerticalAxis = spatial?.isVerticalTabsEnabled
+        ? spatial.isVerticalTabsEnabled()
+        : this.getPrefBool("sidebar.verticalTabs", true);
       const activeSidebarMode = spatial?.getDockDisplayMode
         ? spatial.getDockDisplayMode()
-        : this.getPrefBool("sidebar.verticalTabs", true)
+        : isVerticalAxis
           ? this.getPrefBool("mozaika.compact.sidebar", false)
             ? "hidden"
             : this.getPrefBool("mozaika.sidebar.collapsedRail", false)
               ? "rail"
               : "expanded"
-          : this.getPrefString("mozaika.tabbar.horizontalMode", "expanded");
+          : this.getPrefString("mozaika.tabbar.horizontalMode", "expanded") === "rail"
+            ? "rail"
+            : "expanded";
       const sidebarModeSyncIds = [
         ["mozaika-pref-sidebar-mode-expanded", "expanded"],
         ["mozaika-pref-sidebar-mode-rail", "rail"],
@@ -7393,10 +9180,38 @@ ${m3VarDecls}
       sidebarModeSyncIds.forEach(([id, modeVal]) => {
         const btn = prefDoc.getElementById(id);
         if (!btn) return;
+        if (modeVal === "hidden") {
+          btn.hidden = !isVerticalAxis;
+          if (btn.style) btn.style.display = isVerticalAxis ? "" : "none";
+        }
         const isActive = modeVal === activeSidebarMode;
         btn.classList?.toggle?.("active", isActive);
         btn.setAttribute?.("aria-pressed", isActive ? "true" : "false");
       });
+      const modeSubtitleEl = prefDoc.getElementById("mozaika-pref-sidebar-mode-subtitle");
+      if (modeSubtitleEl) {
+        modeSubtitleEl.textContent = isVerticalAxis
+          ? "Keep full tabs visible, collapse to an icon rail, or auto-hide on hover"
+          : "Choose between a full horizontal tab strip or a compact icon rail";
+      }
+
+      const horizAutohideEnabled = spatial?.isHorizontalTabbarAutoHide
+        ? spatial.isHorizontalTabbarAutoHide()
+        : this.getPrefBool(
+            "mozaika.tabbar.horizontalAutoHide",
+            this.getPrefString("mozaika.tabbar.horizontalMode", "expanded") === "hidden"
+          );
+      const horizAutohideRow = prefDoc.getElementById("mozaika-pref-horiz-autohide-row");
+      if (horizAutohideRow) {
+        horizAutohideRow.hidden = isVerticalAxis;
+        if (horizAutohideRow.style) {
+          horizAutohideRow.style.display = isVerticalAxis ? "none" : "";
+        }
+      }
+      const chkHorizAutohide = prefDoc.getElementById("mozaika-pref-horiz-autohide");
+      if (chkHorizAutohide) {
+        chkHorizAutohide.checked = Boolean(horizAutohideEnabled);
+      }
 
       const railHoverRow = prefDoc.getElementById("mozaika-pref-sidebar-rail-hover-row");
       if (railHoverRow) {
@@ -7421,6 +9236,56 @@ ${m3VarDecls}
       if (railHoverBtn) {
         railHoverBtn.classList?.toggle?.("active", railHoverEnabled);
         railHoverBtn.setAttribute?.("aria-pressed", railHoverEnabled ? "true" : "false");
+      }
+
+      const scaleRow = prefDoc.getElementById("mozaika-pref-tabbar-scale-row");
+      const showScaleRow =
+        activeSidebarMode === "rail" || (!isVerticalAxis && activeSidebarMode === "expanded");
+      if (scaleRow) {
+        scaleRow.hidden = !showScaleRow;
+        if (scaleRow.style) {
+          scaleRow.style.display = showScaleRow ? "" : "none";
+        }
+      }
+      if (showScaleRow) {
+        const isRailScale = activeSidebarMode === "rail";
+        const maxScale = isRailScale ? 135 : 130;
+        const curScale = isRailScale
+          ? spatial?.getRailScale
+            ? spatial.getRailScale()
+            : Math.max(75, Math.min(135, Math.round(this.getPrefInt("mozaika.tabbar.railScale", 100))))
+          : spatial?.getHorizontalTabbarScale
+            ? spatial.getHorizontalTabbarScale()
+            : Math.max(75, Math.min(130, Math.round(this.getPrefInt("mozaika.tabbar.horizontalScale", 100))));
+        const scaleTitle = prefDoc.getElementById("mozaika-pref-tabbar-scale-title");
+        const scaleSub = prefDoc.getElementById("mozaika-pref-tabbar-scale-subtitle");
+        const scaleSlider = prefDoc.getElementById("mozaika-pref-tabbar-scale-slider");
+        const scaleBadge = prefDoc.getElementById("mozaika-pref-tabbar-scale-badge");
+        if (scaleTitle) {
+          scaleTitle.textContent = isRailScale ? "Icon rail scale" : "Tab bar scale";
+        }
+        if (scaleSub) {
+          scaleSub.textContent = isRailScale
+            ? isVerticalAxis
+              ? "Scale rail width, icon tiles, pinned apps, folders, and badges (75%–135%)"
+              : "Scale rail icons, hover wave tabs, pinned apps, and bar height (75%–135%)"
+            : "Scale tab height, favicons, labels, pinned apps, and controls (75%–130%)";
+        }
+        if (scaleSlider) {
+          scaleSlider.min = "75";
+          scaleSlider.max = String(maxScale);
+          scaleSlider.step = "5";
+          scaleSlider.value = String(curScale);
+        }
+        if (scaleBadge) {
+          scaleBadge.textContent = `${curScale}%`;
+        }
+        prefDoc.querySelectorAll?.(".mozaika-pref-tabbar-scale-preset-btn")?.forEach((btn) => {
+          const p = parseInt(btn.getAttribute("data-scale-preset"), 10);
+          const isAct = p === curScale;
+          btn.classList?.toggle?.("active", isAct);
+          btn.setAttribute?.("aria-pressed", isAct ? "true" : "false");
+        });
       }
 
       // Sync Pinned Essential Apps & URL Lock state
@@ -7568,7 +9433,8 @@ ${m3VarDecls}
             : "pushdown");
       const topbarStyleWrap = prefDoc.getElementById("mozaika-pref-compact-topbar-style-tabs");
       if (topbarStyleWrap && topbarStyleWrap.style) {
-        topbarStyleWrap.style.opacity = spatial?.compactTopbar ? "1" : "0.65";
+        const horizHiddenOn = Boolean(!isVerticalAxis && horizAutohideEnabled);
+        topbarStyleWrap.style.opacity = spatial?.compactTopbar || horizHiddenOn ? "1" : "0.65";
       }
       const syncTopbarStyleBtns = prefDoc.querySelectorAll
         ? prefDoc.querySelectorAll(".mozaika-pref-topbar-style-btn")
@@ -7607,6 +9473,15 @@ ${m3VarDecls}
       }
 
       this.renderVerticalMenuToolsPrefsList(prefDoc, spatial);
+
+      const selNewTabAction = prefDoc.getElementById("mozaika-pref-newtab-action");
+      if (selNewTabAction) {
+        const curAct = spatial?.getNewTabButtonAction
+          ? spatial.getNewTabButtonAction()
+          : this.getPrefString("mozaika.newtab.action", "new_tab");
+        selNewTabAction.value = curAct === "floating_search" ? "floating_search" : "new_tab";
+        this.syncSegmentedSelectButtons(prefDoc);
+      }
 
       const chkFloatCtrlT = prefDoc.getElementById("mozaika-pref-floating-search-ctrl-t");
       if (chkFloatCtrlT && spatial) {
@@ -7743,79 +9618,6 @@ ${m3VarDecls}
         txtWhitelist.value = wl;
       }
 
-      // Sync Overview Hub Status Badges
-      const badgeTheme = prefDoc.getElementById("mozaika-hub-badge-theme");
-      if (badgeTheme) {
-        const blurText = this.isBlurEnabled(theme)
-          ? `Blur ${theme?.blurIntensityPercent || 60}%`
-          : "Blur Off";
-        badgeTheme.textContent = `${theme?.mode === "firefox" ? "Firefox Theme" : "Material You"} • ${blurText}`;
-      }
-
-      const badgePalette = prefDoc.getElementById("mozaika-hub-badge-palette");
-      if (badgePalette) {
-        const variantLabel = theme?.variant || "tonalSpot";
-        badgePalette.textContent = `30 M3 + UI (${variantLabel})`;
-      }
-
-      const badgeToolbar = prefDoc.getElementById("mozaika-hub-badge-toolbar");
-      if (badgeToolbar) {
-        const isCentered = spatial?.isUrlbarCentered ? spatial.isUrlbarCentered() : true;
-        badgeToolbar.textContent = `${isCentered ? "Centered" : "Default"} • 12 Buttons`;
-      }
-
-      const badgeEssentials = prefDoc.getElementById("mozaika-hub-badge-essentials");
-      if (badgeEssentials) {
-        const essOn = essentials ? essentials.enabled : true;
-        badgeEssentials.textContent = essOn ? "Bento Dock Active" : "Dormant";
-      }
-
-      const badgeCompact = prefDoc.getElementById("mozaika-hub-badge-compact");
-      if (badgeCompact) {
-        const sideOn = spatial?.compactSidebar;
-        const railOn = spatial?.sidebarCollapsedRail;
-        const railHover = spatial?.sidebarRailExpandOnHover !== false;
-        const topOn = spatial?.compactTopbar;
-        const topStyle = spatial?.getCompactTopbarStyle ? spatial.getCompactTopbarStyle() : "pushdown";
-        badgeCompact.textContent = railOn
-          ? railHover
-            ? "Icon Rail • Hover"
-            : "Icon Rail"
-          : sideOn || topOn
-            ? topOn && topStyle === "floating"
-              ? "Auto-Hide • Floating"
-              : "Auto-Hide Active"
-            : "Standard View";
-      }
-
-      const badgeSearch = prefDoc.getElementById("mozaika-hub-badge-search");
-      if (badgeSearch) {
-        const ctrlT = spatial ? spatial.getPrefBool("mozaika.floating_search.ctrl_t", true) : true;
-        badgeSearch.textContent = ctrlT ? "Ctrl+T Active" : "Standard New Tab";
-      }
-
-      const badgeSplit = prefDoc.getElementById("mozaika-hub-badge-split");
-      if (badgeSplit) {
-        badgeSplit.textContent = "Multi-Tab Canvas";
-      }
-
-      const badgePerf = prefDoc.getElementById("mozaika-hub-badge-performance");
-      if (badgePerf) {
-        const profile = spatial?.getScrollingProfile ? spatial.getScrollingProfile() : "msd-120hz";
-        badgePerf.textContent = profile === "stock" ? "Stock Firefox" : "120Hz MSD Spring";
-      }
-
-      const badgePrivacy = prefDoc.getElementById("mozaika-hub-badge-privacy");
-      if (badgePrivacy) {
-        const mode = spatial?.getFarblingMode ? spatial.getFarblingMode() : "balanced";
-        badgePrivacy.textContent = mode !== "disabled" ? "✓ Protected" : "Disabled";
-      }
-
-      const badgeShortcuts = prefDoc.getElementById("mozaika-hub-badge-shortcuts");
-      if (badgeShortcuts) {
-        badgeShortcuts.textContent = "Customizable";
-      }
-
       const selPeekAct = prefDoc.getElementById("mozaika-pref-peek-activation");
       if (selPeekAct) {
         const prefs = typeof Services !== "undefined" ? Services.prefs : null;
@@ -7867,7 +9669,512 @@ ${m3VarDecls}
       if (this.activeSubpage === "theme") {
         this.renderActivePaletteContainer(prefDoc);
       }
+      if (this.activeSubpage === "contextmenu") {
+        this.renderContextMenuEditor(prefDoc);
+      }
       this.updateFarblingTestBox(prefDoc);
+    }
+
+    renderContextMenuEditor(prefDoc) {
+      if (!prefDoc) return;
+      const primaryWrap = prefDoc.getElementById("mozaika-ctx-primary-sections");
+      const expandedWrap = prefDoc.getElementById("mozaika-ctx-expanded-sections");
+      if (!primaryWrap || !expandedWrap) return;
+
+      const ctxMgr = this.getContextMenuManager();
+      if (!ctxMgr || typeof ctxMgr.getConfig !== "function") {
+        primaryWrap.textContent = "Context menu manager unavailable in this window.";
+        expandedWrap.textContent = "";
+        return;
+      }
+
+      const activeMenu = prefDoc._mozaikaCtxActiveMenu === "tab" ? "tab" : "page";
+      const cfg = ctxMgr.getConfig();
+      const menuCfg = cfg[activeMenu];
+      const catalogMap = ctxMgr.getCatalogMap(activeMenu);
+      const filterRaw = String(prefDoc.getElementById("mozaika-ctx-filter")?.value || "").trim().toLowerCase();
+      if (!prefDoc._mozaikaCtxPreviewFilter) {
+        prefDoc._mozaikaCtxPreviewFilter = "always";
+      }
+      const previewFilter =
+        activeMenu === "tab" || filterRaw
+          ? "all"
+          : prefDoc._mozaikaCtxPreviewFilter || "always";
+
+      const contextBar = prefDoc.getElementById("mozaika-ctx-context-bar");
+      if (contextBar) {
+        contextBar.style.display = activeMenu === "page" ? "flex" : "none";
+      }
+      for (const pillId of [
+        "mozaika-ctx-preview-always",
+        "mozaika-ctx-preview-link",
+        "mozaika-ctx-preview-text",
+        "mozaika-ctx-preview-media",
+        "mozaika-ctx-preview-all",
+      ]) {
+        const pill = prefDoc.getElementById(pillId);
+        pill?.classList?.toggle?.("active", pill.getAttribute("data-ctx-preview") === previewFilter);
+      }
+
+      const matchesPreviewContext = (def) => {
+        if (!def) return false;
+        if (activeMenu === "tab" || previewFilter === "all") return true;
+        const targets = Array.isArray(def.targets) ? def.targets : ["always"];
+        if (previewFilter === "always") return targets.includes("always");
+        return targets.includes("always") || targets.includes(previewFilter);
+      };
+
+      const countMatchingItems = (sections) => {
+        let count = 0;
+        for (const sec of sections) {
+          for (const id of sec.items) {
+            const def = catalogMap.get(id);
+            if (def && matchesPreviewContext(def)) count++;
+          }
+        }
+        return count;
+      };
+
+      const totalPrimary = menuCfg.primary.reduce((sum, s) => sum + s.items.length, 0);
+      const totalExpanded = menuCfg.expanded.reduce((sum, s) => sum + s.items.length, 0);
+      const previewPrimaryCount = countMatchingItems(menuCfg.primary);
+      const previewExpandedCount = countMatchingItems(menuCfg.expanded);
+
+      const primaryCountEl = prefDoc.getElementById("mozaika-ctx-primary-count");
+      const expandedCountEl = prefDoc.getElementById("mozaika-ctx-expanded-count");
+      if (primaryCountEl) {
+        primaryCountEl.textContent =
+          activeMenu === "page" && previewFilter !== "all"
+            ? `${previewPrimaryCount} shown (${totalPrimary} total)`
+            : `${totalPrimary} ${totalPrimary === 1 ? "option" : "options"}`;
+      }
+      if (expandedCountEl) {
+        expandedCountEl.textContent =
+          activeMenu === "page" && previewFilter !== "all"
+            ? `${previewExpandedCount} here (${totalExpanded} total)`
+            : `${totalExpanded} ${totalExpanded === 1 ? "option" : "options"}`;
+      }
+
+      const primarySub = prefDoc.getElementById("mozaika-ctx-primary-subtitle");
+      if (primarySub) {
+        primarySub.textContent =
+          activeMenu === "tab"
+            ? "Shown when right-clicking a tab. Drag rows or click ▾ Hide to tuck into More options."
+            : previewFilter === "always"
+              ? "Default items always shown on a webpage right-click. Switch pills above to preview Link, Text, or Image menus."
+              : previewFilter === "all"
+                ? "Showing all sections across every target. Drag items or click ▾ Hide."
+                : "Previewing how the popup looks here. Drag items to reorder or click ▾ Hide.";
+      }
+
+      const ctxTabPage = prefDoc.getElementById("mozaika-ctx-tab-page");
+      const ctxTabTab = prefDoc.getElementById("mozaika-ctx-tab-tab");
+      ctxTabPage?.classList?.toggle?.("active", activeMenu === "page");
+      ctxTabTab?.classList?.toggle?.("active", activeMenu === "tab");
+
+      if (!prefDoc._mozaikaCtxDragState) {
+        prefDoc._mozaikaCtxDragState = null;
+      }
+      const clearDropIndicators = () => {
+        for (const el of prefDoc.querySelectorAll?.(".drop-before, .drop-after, .drag-over-section") || []) {
+          el.classList?.remove?.("drop-before", "drop-after", "drag-over-section");
+        }
+      };
+
+      const renderZone = (zoneName, sections, container) => {
+        if (typeof container.replaceChildren === "function") {
+          container.replaceChildren();
+        } else {
+          container.textContent = "";
+        }
+
+        sections.forEach((sec, secIdx) => {
+          const allSecItems = sec.items
+            .map((itemId) => ({ itemId, def: catalogMap.get(itemId) }))
+            .filter(({ def }) => Boolean(def));
+
+          const visibleSecItems = allSecItems.filter(({ def }) => {
+            if (filterRaw) {
+              return (
+                def.label.toLowerCase().includes(filterRaw) ||
+                def.context.toLowerCase().includes(filterRaw) ||
+                def.id.toLowerCase().includes(filterRaw)
+              );
+            }
+            return matchesPreviewContext(def);
+          });
+
+          const sectionHiddenByFilter = Boolean(filterRaw && visibleSecItems.length === 0);
+          if (sectionHiddenByFilter) return;
+
+          const sectionHiddenByPreview = Boolean(!filterRaw && visibleSecItems.length === 0 && allSecItems.length > 0);
+
+          const card = this.createHTML(prefDoc, "div");
+          card.className = sectionHiddenByPreview
+            ? "mozaika-ctx-section-card mozaika-ctx-context-hidden"
+            : "mozaika-ctx-section-card";
+          card.setAttribute("data-ctx-zone", zoneName);
+          card.setAttribute("data-ctx-section-id", sec.id);
+
+          // Section Header (inline rename + reorder + safe merge-remove)
+          const header = this.createHTML(prefDoc, "div");
+          header.className = "mozaika-ctx-section-header";
+          header.setAttribute("draggable", "true");
+
+          const secGrip = this.createHTML(prefDoc, "span");
+          secGrip.className = "mozaika-ctx-grip";
+          secGrip.textContent = "⋮⋮";
+          header.appendChild(secGrip);
+
+          const titleInput = this.createHTML(prefDoc, "input");
+          titleInput.type = "text";
+          titleInput.className = "mozaika-ctx-section-title-input";
+          titleInput.value = sec.title;
+          titleInput.setAttribute("aria-label", "Section name");
+          const commitRename = () => {
+            const nextTitle = String(titleInput.value || "").trim();
+            if (nextTitle && nextTitle !== sec.title) {
+              ctxMgr.renameSection(activeMenu, zoneName, sec.id, nextTitle);
+              sec.title = nextTitle;
+            } else {
+              titleInput.value = sec.title;
+            }
+          };
+          titleInput.addEventListener("blur", commitRename);
+          titleInput.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+              commitRename();
+              titleInput.blur?.();
+            }
+          });
+          titleInput.addEventListener("mousedown", (ev) => ev.stopPropagation?.());
+          header.appendChild(titleInput);
+
+          const actions = this.createHTML(prefDoc, "div");
+          actions.className = "mozaika-ctx-section-actions";
+
+          const makeSecBtn = (label, title, disabled, onClick) => {
+            const b = this.createHTML(prefDoc, "button");
+            b.type = "button";
+            b.className = "mozaika-ctx-sec-btn";
+            b.textContent = label;
+            b.title = title;
+            b.setAttribute("aria-label", title);
+            b.disabled = Boolean(disabled);
+            b.addEventListener("click", (ev) => {
+              ev.preventDefault?.();
+              ev.stopPropagation?.();
+              onClick();
+            });
+            return b;
+          };
+
+          actions.appendChild(
+            makeSecBtn("↑", "Move section up", secIdx === 0, () => {
+              ctxMgr.moveSection(activeMenu, zoneName, sec.id, secIdx - 1);
+              this.renderContextMenuEditor(prefDoc);
+            })
+          );
+          actions.appendChild(
+            makeSecBtn("↓", "Move section down", secIdx === sections.length - 1, () => {
+              ctxMgr.moveSection(activeMenu, zoneName, sec.id, secIdx + 1);
+              this.renderContextMenuEditor(prefDoc);
+            })
+          );
+          if (sections.length > 1) {
+            actions.appendChild(
+              makeSecBtn(
+                "×",
+                "Remove section (keeps all options by merging into adjacent section)",
+                false,
+                () => {
+                  ctxMgr.removeSectionAndMerge(activeMenu, zoneName, sec.id);
+                  this.renderContextMenuEditor(prefDoc);
+                }
+              )
+            );
+          }
+
+          header.appendChild(actions);
+          card.appendChild(header);
+
+          // Drag section header to reorder sections within the same zone
+          header.addEventListener("dragstart", (e) => {
+            const targetTag = (e.target?.localName || e.target?.tagName || "").toLowerCase();
+            if (targetTag === "input" || targetTag === "button") {
+              e.preventDefault?.();
+              return;
+            }
+            prefDoc._mozaikaCtxDragState = {
+              kind: "section",
+              zone: zoneName,
+              sectionId: sec.id,
+            };
+            try { e.dataTransfer?.setData?.("text/plain", `section:${sec.id}`); } catch (_) {}
+            card.style.opacity = "0.55";
+          });
+          header.addEventListener("dragend", () => {
+            prefDoc._mozaikaCtxDragState = null;
+            card.style.opacity = "";
+            clearDropIndicators();
+          });
+
+          // Items list inside this section
+          const itemsWrap = this.createHTML(prefDoc, "div");
+          itemsWrap.className = "mozaika-ctx-section-items";
+
+          if (allSecItems.length === 0) {
+            const emptyHint = this.createHTML(prefDoc, "div");
+            emptyHint.className = "mozaika-ctx-empty-drop";
+            emptyHint.textContent = "Drop options here";
+            itemsWrap.appendChild(emptyHint);
+          }
+
+          allSecItems.forEach(({ itemId, def }) => {
+            const realIdx = sec.items.indexOf(itemId);
+            const matchesFilterOrPreview = filterRaw
+              ? def.label.toLowerCase().includes(filterRaw) ||
+                def.context.toLowerCase().includes(filterRaw) ||
+                def.id.toLowerCase().includes(filterRaw)
+              : matchesPreviewContext(def);
+
+            const row = this.createHTML(prefDoc, "div");
+            row.className = matchesFilterOrPreview
+              ? "mozaika-ctx-item-row"
+              : "mozaika-ctx-item-row mozaika-ctx-context-hidden";
+            row.setAttribute("draggable", "true");
+            row.setAttribute("data-ctx-item-id", itemId);
+            row.setAttribute("data-ctx-zone", zoneName);
+            row.setAttribute("data-ctx-section-id", sec.id);
+
+            const grip = this.createHTML(prefDoc, "span");
+            grip.className = "mozaika-ctx-grip";
+            grip.textContent = "⋮⋮";
+            row.appendChild(grip);
+
+            if (zoneName === "primary" && def.isNavStrip) {
+              const strip = this.createHTML(prefDoc, "div");
+              strip.className = "mozaika-ctx-nav-strip-demo";
+              strip.title = def.label;
+              for (const glyph of ["←", "→", "↻", "☆"]) {
+                const cell = this.createHTML(prefDoc, "span");
+                cell.className = "mozaika-ctx-nav-demo-cell";
+                cell.textContent = glyph;
+                strip.appendChild(cell);
+              }
+              row.appendChild(strip);
+            } else {
+              const lbl = this.createHTML(prefDoc, "span");
+              lbl.className = "mozaika-ctx-item-label";
+              lbl.textContent = def.label;
+              row.appendChild(lbl);
+            }
+
+            if (
+              activeMenu === "page" &&
+              !def.isNavStrip &&
+              (zoneName === "expanded" || previewFilter === "all")
+            ) {
+              const tag = this.createHTML(prefDoc, "span");
+              tag.className = "mozaika-ctx-item-tag";
+              tag.textContent = def.context;
+              row.appendChild(tag);
+            }
+
+            const controls = this.createHTML(prefDoc, "span");
+            controls.className = "mozaika-ctx-row-controls";
+
+            const makeRowNudge = (label, title, targetIdx, disabled) => {
+              const nb = this.createHTML(prefDoc, "button");
+              nb.type = "button";
+              nb.className = "mozaika-ctx-sec-btn mozaika-ctx-row-nudge";
+              nb.textContent = label;
+              nb.title = title;
+              nb.disabled = Boolean(disabled);
+              nb.addEventListener("click", (ev) => {
+                ev.preventDefault?.();
+                ev.stopPropagation?.();
+                ctxMgr.moveItem(activeMenu, itemId, zoneName, sec.id, targetIdx);
+                this.renderContextMenuEditor(prefDoc);
+              });
+              return nb;
+            };
+
+            const visIdx = visibleSecItems.findIndex((x) => x.itemId === itemId);
+            const prevVis = visIdx > 0 ? visibleSecItems[visIdx - 1] : null;
+            const nextVis =
+              visIdx >= 0 && visIdx < visibleSecItems.length - 1
+                ? visibleSecItems[visIdx + 1]
+                : null;
+            const prevIdx = prevVis ? sec.items.indexOf(prevVis.itemId) : realIdx - 1;
+            const nextIdx = nextVis ? sec.items.indexOf(nextVis.itemId) + 1 : realIdx + 2;
+
+            controls.appendChild(makeRowNudge("↑", "Move option up", Math.max(0, prevIdx), visIdx <= 0));
+            controls.appendChild(
+              makeRowNudge("↓", "Move option down", nextIdx, visIdx < 0 || visIdx >= visibleSecItems.length - 1)
+            );
+
+            const moveBtn = this.createHTML(prefDoc, "button");
+            moveBtn.type = "button";
+            moveBtn.className = "mozaika-ctx-move-btn";
+            moveBtn.textContent = zoneName === "primary" ? "▾ Hide" : "← Show";
+            moveBtn.title =
+              zoneName === "primary"
+                ? "Hide in expandable More options menu"
+                : "Show directly in main right-click menu";
+            moveBtn.addEventListener("click", (ev) => {
+              ev.preventDefault?.();
+              ev.stopPropagation?.();
+              ctxMgr.toggleItemZone(activeMenu, itemId);
+              this.renderContextMenuEditor(prefDoc);
+            });
+            controls.appendChild(moveBtn);
+            row.appendChild(controls);
+
+            row.addEventListener("dragstart", (e) => {
+              e.stopPropagation?.();
+              prefDoc._mozaikaCtxDragState = {
+                kind: "item",
+                itemId,
+                zone: zoneName,
+                sectionId: sec.id,
+              };
+              try { e.dataTransfer?.setData?.("text/plain", itemId); } catch (_) {}
+              row.classList?.add?.("dragging");
+            });
+
+            row.addEventListener("dragend", () => {
+              prefDoc._mozaikaCtxDragState = null;
+              row.classList?.remove?.("dragging");
+              clearDropIndicators();
+            });
+
+            row.addEventListener("dragover", (e) => {
+              const st = prefDoc._mozaikaCtxDragState;
+              if (!st || st.kind !== "item" || st.itemId === itemId) return;
+              e.preventDefault?.();
+              e.stopPropagation?.();
+              clearDropIndicators();
+              const rect = row.getBoundingClientRect?.();
+              const after = rect && typeof e.clientY === "number" ? e.clientY > rect.top + rect.height / 2 : false;
+              row.classList?.add?.(after ? "drop-after" : "drop-before");
+              card.classList?.add?.("drag-over-section");
+            });
+
+            row.addEventListener("drop", (e) => {
+              const st = prefDoc._mozaikaCtxDragState;
+              const draggedId = st?.kind === "item" ? st.itemId : e.dataTransfer?.getData?.("text/plain");
+              if (!draggedId || draggedId === itemId || draggedId.startsWith("section:")) return;
+              e.preventDefault?.();
+              e.stopPropagation?.();
+              const rect = row.getBoundingClientRect?.();
+              const after = rect && typeof e.clientY === "number" ? e.clientY > rect.top + rect.height / 2 : false;
+              const targetIdx = after ? realIdx + 1 : realIdx;
+              clearDropIndicators();
+              prefDoc._mozaikaCtxDragState = null;
+              ctxMgr.moveItem(activeMenu, draggedId, zoneName, sec.id, targetIdx);
+              this.renderContextMenuEditor(prefDoc);
+            });
+
+            itemsWrap.appendChild(row);
+          });
+
+          card.appendChild(itemsWrap);
+
+          // Card-level drop (empty section, drop below last item, or section reorder)
+          card.addEventListener("dragover", (e) => {
+            const st = prefDoc._mozaikaCtxDragState;
+            if (!st) return;
+            if (st.kind === "section" && (st.zone !== zoneName || st.sectionId === sec.id)) return;
+            e.preventDefault?.();
+            clearDropIndicators();
+            card.classList?.add?.("drag-over-section");
+          });
+
+          card.addEventListener("dragleave", (e) => {
+            if (!card.contains?.(e.relatedTarget)) {
+              card.classList?.remove?.("drag-over-section");
+            }
+          });
+
+          card.addEventListener("drop", (e) => {
+            const st = prefDoc._mozaikaCtxDragState;
+            e.preventDefault?.();
+            clearDropIndicators();
+            prefDoc._mozaikaCtxDragState = null;
+            if (st?.kind === "section" && st.zone === zoneName && st.sectionId !== sec.id) {
+              ctxMgr.moveSection(activeMenu, zoneName, st.sectionId, secIdx);
+              this.renderContextMenuEditor(prefDoc);
+              return;
+            }
+            const draggedId = st?.kind === "item" ? st.itemId : e.dataTransfer?.getData?.("text/plain");
+            if (draggedId && !draggedId.startsWith("section:")) {
+              ctxMgr.moveItem(activeMenu, draggedId, zoneName, sec.id, sec.items.length);
+              this.renderContextMenuEditor(prefDoc);
+            }
+          });
+
+          container.appendChild(card);
+        });
+      };
+
+      renderZone("primary", menuCfg.primary, primaryWrap);
+      renderZone("expanded", menuCfg.expanded, expandedWrap);
+
+      // Update live Demo Popup footer "More options (N)" + inline expanded preview drawer
+      const demoMoreBtn = prefDoc.getElementById("mozaika-ctx-demo-more-btn");
+      const demoMoreLabel = prefDoc.getElementById("mozaika-ctx-demo-more-label");
+      const demoMoreArrow = prefDoc.getElementById("mozaika-ctx-demo-more-arrow");
+      const demoMoreDrawer = prefDoc.getElementById("mozaika-ctx-demo-more-drawer");
+      const isDemoMoreOpen = Boolean(prefDoc._mozaikaCtxDemoMoreOpen);
+
+      if (demoMoreLabel) {
+        demoMoreLabel.textContent = isDemoMoreOpen
+          ? "Show less"
+          : `More options (${previewExpandedCount})`;
+      }
+      if (demoMoreArrow) {
+        demoMoreArrow.textContent = isDemoMoreOpen ? "▴" : "▾";
+      }
+      if (demoMoreBtn) {
+        demoMoreBtn.setAttribute("aria-expanded", isDemoMoreOpen ? "true" : "false");
+      }
+      if (demoMoreDrawer) {
+        if (typeof demoMoreDrawer.replaceChildren === "function") {
+          demoMoreDrawer.replaceChildren();
+        } else {
+          demoMoreDrawer.textContent = "";
+        }
+        demoMoreDrawer.style.display = isDemoMoreOpen ? "flex" : "none";
+        if (isDemoMoreOpen) {
+          for (const sec of menuCfg.expanded) {
+            for (const id of sec.items) {
+              const def = catalogMap.get(id);
+              if (!def || !matchesPreviewContext(def)) continue;
+              const dRow = this.createHTML(prefDoc, "div");
+              dRow.className = "mozaika-ctx-demo-more-item";
+              const dLbl = this.createHTML(prefDoc, "span");
+              dLbl.className = "mozaika-ctx-item-label";
+              dLbl.textContent = def.label;
+              dRow.appendChild(dLbl);
+
+              const promoteBtn = this.createHTML(prefDoc, "button");
+              promoteBtn.type = "button";
+              promoteBtn.className = "mozaika-ctx-move-btn";
+              promoteBtn.textContent = "↑ Main";
+              promoteBtn.title = "Promote to main right-click menu";
+              promoteBtn.addEventListener("click", (ev) => {
+                ev.preventDefault?.();
+                ev.stopPropagation?.();
+                ctxMgr.toggleItemZone(activeMenu, id);
+                this.renderContextMenuEditor(prefDoc);
+              });
+              dRow.appendChild(promoteBtn);
+              demoMoreDrawer.appendChild(dRow);
+            }
+          }
+        }
+      }
     }
 
     renderVerticalMenuToolsPrefsList(prefDoc, spatial) {
@@ -8049,7 +10356,7 @@ ${m3VarDecls}
       if (this._destroyed || !prefDoc) return;
       const enabled = this.getPrefBool("mozaika.home.enabled", true);
       const rawGrid = this.getPrefString("mozaika.home.gridPreset", "5x4");
-      const gridPreset = ["4x4", "5x4", "6x4", "7x5"].includes(rawGrid) ? rawGrid : "5x4";
+      const gridPreset = ["4x4", "5x4", "6x4", "7x5", "9x7"].includes(rawGrid) ? rawGrid : "5x4";
       const rawIconSize = this.getPrefString("mozaika.home.iconSize", "medium");
       const iconSize = ["small", "medium", "large"].includes(rawIconSize) ? rawIconSize : "medium";
 
@@ -8068,6 +10375,11 @@ ${m3VarDecls}
         selHomeIconSize.value = iconSize;
       }
 
+      const chkHomeAutoFocus = prefDoc.getElementById("mozaika-pref-home-autofocus-search");
+      if (chkHomeAutoFocus) {
+        chkHomeAutoFocus.checked = this.getPrefBool("mozaika.home.autoFocusSearch", true);
+      }
+
       const chkTaskbarMedia = prefDoc.getElementById("mozaika-pref-taskbar-media-controls");
       if (chkTaskbarMedia) {
         const isWin =
@@ -8078,10 +10390,6 @@ ${m3VarDecls}
         chkTaskbarMedia.checked = this.getPrefBool("mozaika.taskbar.mediaControls", true);
       }
 
-      const badgeHome = prefDoc.getElementById("mozaika-hub-badge-home");
-      if (badgeHome) {
-        badgeHome.textContent = enabled ? `Android Home • ${gridPreset}` : "Firefox Stock";
-      }
       this.syncSegmentedSelectButtons(prefDoc);
     }
 
@@ -8330,10 +10638,12 @@ ${m3VarDecls}
     updateThemePreview(prefDoc, theme) {
       if (!prefDoc || !prefDoc.getElementById("mozaika-preview-window")) return;
       const tokens = this.getThemeTokens(prefDoc);
-      const isDark = theme ? Boolean(theme.isDark) : Boolean(tokens.isDark);
-      const isFx = theme?.mode === "firefox";
-      const variant = theme?.variant || "tonalSpot";
+      const viewTheme = this._getThemeViewState(prefDoc, theme) || theme;
+      const isDark = viewTheme ? Boolean(viewTheme.isDark) : Boolean(tokens.isDark);
+      const isFx = viewTheme?.mode === "firefox";
+      const variant = viewTheme?.variant || "tonalSpot";
       const scheme =
+        (!isFx && viewTheme?.scheme) ||
         (!isFx && theme?.activeSchemes?.[variant]) ||
         (!isFx && theme?.activeSchemes?.tonalSpot) ||
         tokens.scheme ||
@@ -8348,14 +10658,42 @@ ${m3VarDecls}
               pillFg: scheme.onPrimaryContainer || tokens.onPrimaryContainer,
             };
 
-      const isBlurOn = !isFx && this.isBlurEnabled(theme);
-      const blurPct = Number(theme?.blurIntensityPercent) || 60;
+      const isBlurOn = !isFx && this.isBlurEnabled(viewTheme);
+      const blurPct = Number(viewTheme?.blurIntensityPercent) || 60;
       const surfaceMix = Math.round(92 - blurPct * 0.32);
 
-      const previewInfo =
-        typeof theme?.getActiveWallpaperPreview === "function"
-          ? theme.getActiveWallpaperPreview()
-          : { type: "surface", value: scheme.surface || tokens.surface, label: "Theme surface" };
+      let previewInfo;
+      if (viewTheme && viewTheme !== theme) {
+        const solidMatch = theme?.getSolidWallpaperById?.(viewTheme.wallpaperId);
+        if (viewTheme.wallpaperId === "custom" && viewTheme.customWallpaperData) {
+          const isSameAsActive =
+            !theme.getActiveWorkspaceId ||
+            viewTheme.workspaceId === theme.getActiveWorkspaceId();
+          const renderableValue =
+            isSameAsActive && typeof theme.getCustomWallpaperPreviewUrl === "function"
+              ? theme.getCustomWallpaperPreviewUrl()
+              : viewTheme.customWallpaperData;
+          previewInfo = {
+            type: "image",
+            value: renderableValue || viewTheme.customWallpaperData,
+            renderableValue,
+            label: viewTheme.customWallpaperName || "Custom wallpaper",
+          };
+        } else if (solidMatch) {
+          previewInfo = { type: "solid", value: solidMatch.color, label: solidMatch.name };
+        } else {
+          previewInfo = {
+            type: "surface",
+            value: scheme.surface || tokens.surface,
+            label: "Theme surface",
+          };
+        }
+      } else {
+        previewInfo =
+          typeof theme?.getActiveWallpaperPreview === "function"
+            ? theme.getActiveWallpaperPreview()
+            : { type: "surface", value: scheme.surface || tokens.surface, label: "Theme surface" };
+      }
       const hasBackdrop =
         !isFx && (previewInfo.type === "image" || previewInfo.type === "solid");
 
@@ -8493,15 +10831,26 @@ ${m3VarDecls}
       // Caption text
       const capLeft = prefDoc.getElementById("mozaika-preview-caption-left");
       const capRight = prefDoc.getElementById("mozaika-preview-caption-right");
-      const currentSeed = String(theme?.getEffectiveSeed?.() || "#818cf8").toLowerCase();
+      const selectedWsId = this.getSelectedThemeWorkspaceId(prefDoc);
+      const wsList = Array.isArray(this.getSpatial()?.getWorkspaces?.())
+        ? this.getSpatial().getWorkspaces()
+        : [];
+      const wsObj = wsList.find((w) => w && w.id === selectedWsId);
+      const wsPrefix =
+        selectedWsId && selectedWsId !== "ws-default" && wsObj?.name
+          ? `${wsObj.name} · `
+          : "";
+      const currentSeed = String(
+        viewTheme?.effectiveSeed || viewTheme?.seedHex || theme?.getEffectiveSeed?.() || "#818cf8"
+      ).toLowerCase();
       const matchedPal = theme?.COLOR_PALETTES?.find?.((p) => p.seed.toLowerCase() === currentSeed);
       const modeLabel = isDark ? "Dark" : "Light";
       const palLabel = isFx
         ? "Firefox theme"
-        : theme?.source === "wallpaper"
+        : viewTheme?.source === "wallpaper"
           ? `${matchedPal?.name || previewInfo.label} · From wallpaper`
           : matchedPal?.name || `Custom ${currentSeed.toUpperCase()}`;
-      if (capLeft) capLeft.textContent = `${modeLabel} · ${palLabel}`;
+      if (capLeft) capLeft.textContent = `${wsPrefix}${modeLabel} · ${palLabel}`;
       if (capRight) {
         capRight.textContent = isFx
           ? "Native chrome"
@@ -8950,13 +11299,16 @@ ${m3VarDecls}
 
       const categories = prefDoc.getElementById("categories");
       const catItem = prefDoc.getElementById("category-mozaika");
-      const mainPrefPane = prefDoc.getElementById("mainPrefPane");
       const mozPane = prefDoc.getElementById("mozaika-preferences-pane");
 
       if (prefWin && typeof prefWin.gotoPref === "function") {
+        this._mozaikaInActivate = true;
         try {
           prefWin.gotoPref("paneMozaika");
-        } catch (_) {}
+        } catch (_) {
+        } finally {
+          this._mozaikaInActivate = false;
+        }
       }
 
       // Mark mozaika-active-pane on root to cleanly hide native sections via CSS
@@ -8992,6 +11344,7 @@ ${m3VarDecls}
       }
 
       this.syncPaneControls(prefDoc);
+      this.rebrandPreferencesDocument(prefDoc);
 
       if (this._pendingScrollSectionId) {
         const targetId = this._pendingScrollSectionId;
@@ -9001,6 +11354,7 @@ ${m3VarDecls}
       } else {
         this.setSubpage(prefDoc, this.activeSubpage || "overview");
       }
+      this.updateUniversalBackButton(prefDoc);
     }
   }
 

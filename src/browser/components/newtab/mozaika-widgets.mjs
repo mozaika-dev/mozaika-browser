@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+import { mountSearchBar } from "./mozaika-search.mjs";
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000;
 const WIDGET_FETCH_TIMEOUT_MS = 20000;
@@ -237,6 +239,35 @@ export const BUILTIN_WIDGETS = Object.freeze([
           { value: "secondary", label: "Secondary Tint" },
           { value: "tertiary", label: "Warm Accent" },
         ],
+      },
+    ],
+  },
+  {
+    id: "builtin:search",
+    name: "Search Bar",
+    author: "Mozaika",
+    version: "1.0.0",
+    description:
+      "Movable Material You search bar with live suggestions, pinned apps, bookmarks, and open tabs.",
+    defaultSize: "4x1",
+    supportedSizes: ["2x1", "3x1", "4x1", "5x1", "6x1", "3x2", "4x2", "5x2"],
+    permissions: [],
+    allowedDomains: [],
+    builtin: true,
+    settingsSchema: [
+      {
+        key: "showQuickStrip",
+        type: "boolean",
+        label: "Show pinned, tabs & bookmarks strip",
+        description: "Show matching pinned apps, open tabs, bookmarks, and Home shortcuts below search suggestions.",
+        default: true,
+      },
+      {
+        key: "transparentContainer",
+        type: "boolean",
+        label: "Floating pill (no card box)",
+        description: "Display the search pill cleanly over your wallpaper without an outer widget card.",
+        default: true,
       },
     ],
   },
@@ -1100,6 +1131,7 @@ export function WidgetManager(bridgeOrOptions, maybeCallbacks = {}) {
     onOpenUrl: opts.onOpenUrl || null,
     onWidgetsChanged: opts.onWidgetsChanged || null,
   };
+  this._searchContext = opts.searchContext || null;
 
   this._settingsBackdropEl = opts.settingsBackdropEl || null;
   this._settingsModalEl = opts.settingsModalEl || null;
@@ -1235,10 +1267,12 @@ WidgetManager.prototype.mountWidget = function (containerEl, rawInstance, option
     "mozaika-widget-media",
     "mozaika-widget-note",
     "mozaika-widget-tasks",
+    "mozaika-widget-search",
     "mozaika-widget-community"
   );
   if (card.dataset) {
     delete card.dataset.noContainer;
+    delete card.dataset.searchOpen;
     delete card.dataset.showDate;
     delete card.dataset.clockStyle;
     delete card.dataset.clockLayout;
@@ -1254,6 +1288,8 @@ WidgetManager.prototype.mountWidget = function (containerEl, rawInstance, option
     card.dataset.rowspan = String(instance.rowSpan);
   }
   card.style?.removeProperty?.("--mozaika-clock-scale");
+  card.style?.removeProperty?.("--mozaika-clock-cqi");
+  card.style?.removeProperty?.("--mozaika-clock-h-fit");
 
   if (instance.widgetId === "builtin:clock") {
     card.classList?.add("mozaika-widget-clock");
@@ -1274,6 +1310,10 @@ WidgetManager.prototype.mountWidget = function (containerEl, rawInstance, option
   if (instance.widgetId === "builtin:tasks") {
     card.classList?.add("mozaika-widget-tasks");
     return this._mountTasksWidget(doc, card, bodyHost, instance, options);
+  }
+  if (instance.widgetId === "builtin:search") {
+    card.classList?.add("mozaika-widget-search");
+    return this._mountSearchWidget(doc, card, bodyHost, instance, options);
   }
   card.classList?.add("mozaika-widget-community");
   return this._mountCommunityWidget(doc, card, bodyHost, def, instance);
@@ -1355,7 +1395,16 @@ WidgetManager.prototype.unmountWidget = function (instanceId) {
   }
 };
 
+WidgetManager.prototype.flushPendingSaves = function () {
+  for (const entry of this._mounted.values()) {
+    try {
+      entry?.flush?.();
+    } catch (_) {}
+  }
+};
+
 WidgetManager.prototype.unmountAll = function () {
+  this.flushPendingSaves();
   for (const id of Array.from(this._mounted.keys())) {
     this.unmountWidget(id);
   }
@@ -1393,7 +1442,20 @@ WidgetManager.prototype._mountClockWidget = function (doc, card, bodyHost, insta
       noContainer: noContainer ? "true" : "false",
     },
   });
+  const clockCharCqi =
+    showSeconds && !format24h ? 17.5 : showSeconds ? 21 : !format24h ? 22.5 : 27;
+  const clockHFit =
+    !showDate || noContainer
+      ? 62
+      : clockLayout === "wide"
+        ? 50
+        : clockLayout === "tall"
+          ? 44
+          : 38;
+
   root.style?.setProperty?.("--mozaika-clock-scale", String(clockScale / 100));
+  root.style?.setProperty?.("--mozaika-clock-cqi", String(clockCharCqi));
+  root.style?.setProperty?.("--mozaika-clock-h-fit", `${clockHFit}cqh`);
   if (card) {
     card.dataset.size = size;
     card.dataset.colspan = String(colSpan);
@@ -1403,6 +1465,8 @@ WidgetManager.prototype._mountClockWidget = function (doc, card, bodyHost, insta
     card.dataset.showDate = showDate ? "true" : "false";
     card.dataset.noContainer = noContainer ? "true" : "false";
     card.style?.setProperty?.("--mozaika-clock-scale", String(clockScale / 100));
+    card.style?.setProperty?.("--mozaika-clock-cqi", String(clockCharCqi));
+    card.style?.setProperty?.("--mozaika-clock-h-fit", `${clockHFit}cqh`);
   }
 
   const hoursEl = createEl(doc, "span", { className: "mozaika-clock-hours" });
@@ -2863,6 +2927,7 @@ WidgetManager.prototype._mountNoteWidget = function (doc, card, bodyHost, instan
   bodyHost.replaceChildren(root);
 
   let saveTimer = null;
+  let dirty = false;
   let disposed = false;
   let cardDraggableWas = null;
 
@@ -2872,6 +2937,7 @@ WidgetManager.prototype._mountNoteWidget = function (doc, card, bodyHost, instan
       win.clearTimeout(saveTimer);
       saveTimer = null;
     }
+    dirty = false;
     const nextPatch = {
       title: String(titleInput.value ?? ""),
       content: String(textarea.value ?? ""),
@@ -2911,12 +2977,13 @@ WidgetManager.prototype._mountNoteWidget = function (doc, card, bodyHost, instan
   };
   const onEditableInput = () => {
     if (isPreview || disposed) return;
+    dirty = true;
     if (saveTimer !== null) {
       win.clearTimeout(saveTimer);
     }
     saveTimer = win.setTimeout(() => {
       saveTimer = null;
-      commitInline(false);
+      commitInline(true);
     }, 220);
   };
   const stopDragPropagation = (e) => {
@@ -2944,7 +3011,13 @@ WidgetManager.prototype._mountNoteWidget = function (doc, card, bodyHost, instan
     instance,
     containerEl: card,
     bodyHost,
+    flush() {
+      if (!isPreview && !disposed && (dirty || saveTimer !== null)) {
+        commitInline(true);
+      }
+    },
     cleanup() {
+      this.flush();
       disposed = true;
       if (saveTimer !== null) {
         win.clearTimeout(saveTimer);
@@ -3103,6 +3176,7 @@ WidgetManager.prototype._mountTasksWidget = function (doc, card, bodyHost, insta
       win.clearTimeout(saveTimer);
       saveTimer = null;
     }
+    dirty = false;
     const nextPatch = {
       title: String(titleInput.value ?? ""),
       items: items.map((it) => ({ id: it.id, text: it.text, done: Boolean(it.done) })),
@@ -3118,14 +3192,16 @@ WidgetManager.prototype._mountTasksWidget = function (doc, card, bodyHost, insta
     }
   };
 
+  let dirty = false;
   const scheduleCommit = () => {
     if (isPreview || disposed) return;
+    dirty = true;
     if (saveTimer !== null) {
       win.clearTimeout(saveTimer);
     }
     saveTimer = win.setTimeout(() => {
       saveTimer = null;
-      commitTasks(false);
+      commitTasks(true);
     }, 220);
   };
 
@@ -3345,7 +3421,13 @@ WidgetManager.prototype._mountTasksWidget = function (doc, card, bodyHost, insta
     instance,
     containerEl: card,
     bodyHost,
+    flush() {
+      if (!isPreview && !disposed && (dirty || saveTimer !== null)) {
+        commitTasks(true);
+      }
+    },
     cleanup() {
+      this.flush();
       disposed = true;
       if (saveTimer !== null) {
         win.clearTimeout(saveTimer);
@@ -4034,6 +4116,142 @@ WidgetManager.prototype.openSettingsModal = function (rawInstance, options = {})
     focusTargetEl.focus();
   } else {
     closeBtn.focus();
+  }
+};
+
+// =============================================================================
+// Built-in Widget 6: Search Bar ("builtin:search")
+// =============================================================================
+
+WidgetManager.prototype._mountSearchWidget = function (doc, card, bodyHost, instance, options = {}) {
+  const settings = instance.settings || {};
+  const isPreview = Boolean(options.preview);
+  const transparent = settings.transparentContainer !== false;
+  const showQuickStrip = settings.showQuickStrip !== false;
+
+  if (card.dataset) {
+    card.dataset.noContainer = transparent ? "true" : "false";
+    delete card.dataset.searchOpen;
+  }
+
+  bodyHost.replaceChildren();
+
+  if (isPreview) {
+    const previewWrap = createEl(doc, "div", { className: "mozaika-search-widget-preview" }, [
+      createEl(doc, "div", { className: "mozaika-search-widget-preview-pill" }, [
+        createEl(doc, "span", { className: "mozaika-search-widget-preview-dot" }),
+        createEl(doc, "span", {
+          className: "mozaika-search-widget-preview-text",
+          textContent: "Search web, tabs & bookmarks…",
+        }),
+        createEl(doc, "span", { className: "mozaika-search-widget-preview-btn" }),
+      ]),
+    ]);
+    bodyHost.appendChild(previewWrap);
+    const entry = {
+      id: instance.id,
+      kind: "search",
+      instance,
+      containerEl: card,
+      bodyHost,
+      controller: null,
+      cleanup: () => {
+        bodyHost.replaceChildren();
+      },
+    };
+    this._mounted.set(instance.id, entry);
+    return entry;
+  }
+
+  const mountEl = createEl(doc, "div", {
+    className: "mozaika-search-widget-mount",
+    dataset: { instanceId: instance.id },
+  });
+  bodyHost.appendChild(mountEl);
+
+  const ctx = this._searchContext || {};
+  const engines = typeof ctx.getEngines === "function" ? ctx.getEngines() : [];
+  const currentEngine = typeof ctx.getCurrentEngine === "function" ? ctx.getCurrentEngine() : null;
+
+  const controller = mountSearchBar(mountEl, this.bridge, {
+    engines,
+    currentEngine,
+    isWidget: true,
+    showQuickStrip,
+    onBeforeNavigate: ctx.onBeforeNavigate || null,
+    getHomeItems: ctx.getHomeItems || null,
+    onDropdownToggle: (isOpen) => {
+      if (card.dataset) {
+        if (isOpen) card.dataset.searchOpen = "true";
+        else delete card.dataset.searchOpen;
+      }
+      const pageEl = card.closest?.(".mozaika-home-page");
+      if (pageEl?.dataset) {
+        if (isOpen) pageEl.dataset.searchOpen = "true";
+        else delete pageEl.dataset.searchOpen;
+      }
+      if (typeof ctx.onDropdownToggle === "function") {
+        ctx.onDropdownToggle(isOpen, instance.id);
+      }
+    },
+  });
+
+  const entry = {
+    id: instance.id,
+    kind: "search",
+    instance,
+    containerEl: card,
+    bodyHost,
+    controller,
+    cleanup: () => {
+      if (card.dataset) delete card.dataset.searchOpen;
+      const pageEl = card.closest?.(".mozaika-home-page");
+      if (pageEl?.dataset) delete pageEl.dataset.searchOpen;
+      try {
+        controller?.destroy?.();
+      } catch (_) {}
+      bodyHost.replaceChildren();
+    },
+  };
+  this._mounted.set(instance.id, entry);
+  return entry;
+};
+
+WidgetManager.prototype.focusSearchWidget = function (preferredPageIndex = null) {
+  let fallbackEntry = null;
+  for (const entry of this._mounted.values()) {
+    if (entry.kind !== "search" || !entry.controller) continue;
+    if (!fallbackEntry) fallbackEntry = entry;
+    const pIdx = Number(entry.containerEl?.dataset?.pageIndex);
+    if (preferredPageIndex === null || pIdx === preferredPageIndex) {
+      entry.controller.focus();
+      return true;
+    }
+  }
+  if (fallbackEntry?.controller) {
+    fallbackEntry.controller.focus();
+    return true;
+  }
+  return false;
+};
+
+WidgetManager.prototype.closeSearchDropdowns = function () {
+  for (const entry of this._mounted.values()) {
+    if (entry.kind === "search" && entry.controller) {
+      try {
+        entry.controller.closeDropdown();
+      } catch (_) {}
+    }
+  }
+};
+
+WidgetManager.prototype.updateSearchEngines = function (payload) {
+  for (const entry of this._mounted.values()) {
+    if (entry.kind === "search" && entry.controller) {
+      try {
+        entry.controller.updateEngines(payload);
+      } catch (_) {}
+    }
   }
 };
 

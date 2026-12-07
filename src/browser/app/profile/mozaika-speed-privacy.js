@@ -290,5 +290,4 @@ user_pref("mozaika.home.gridPreset", "5x4");
 user_pref("mozaika.home.iconSize", "medium");
 user_pref("mozaika.taskbar.mediaControls", true);
 user_pref("mozaika.media.sidebarCompact", true);
-user_pref("mozaika.toolbar.showMedia", true);
 user_pref("mozaika.dev.hotReload", false);

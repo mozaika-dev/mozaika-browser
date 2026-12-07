@@ -14,15 +14,25 @@ $MozaikaRoot = Split-Path -Parent $PSScriptRoot
 $RuntimeDir = Join-Path $MozaikaRoot ".runtime\firefox-dev"
 $RuntimeExe = Join-Path $RuntimeDir "firefox.exe"
 
-# Close any running instance of our isolated .runtime\firefox-dev\firefox.exe
-Get-Process -Name "firefox" -ErrorAction SilentlyContinue | Where-Object {
-    $_.Path -eq $RuntimeExe
-} | Stop-Process -Force -ErrorAction SilentlyContinue
-
-for ($i = 0; $i -lt 15; $i++) {
-    $running = Get-Process -Name "firefox" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $RuntimeExe }
-    if (-not $running) { break }
-    Start-Sleep -Milliseconds 200
+# Gracefully close any running instance of our isolated runtime first so SessionStore writes cleanly
+$RuntimeMozExe = Join-Path $RuntimeDir "mozaika.exe"
+$runningTargets = @(Get-Process -Name "firefox","mozaika" -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -eq $RuntimeExe -or $_.Path -eq $RuntimeMozExe
+})
+if ($runningTargets.Count -gt 0) {
+    foreach ($p in $runningTargets) {
+        try { [void]$p.CloseMainWindow() } catch {}
+    }
+    for ($i = 0; $i -lt 25; $i++) {
+        $still = @(Get-Process -Name "firefox","mozaika" -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -eq $RuntimeExe -or $_.Path -eq $RuntimeMozExe
+        })
+        if ($still.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    Get-Process -Name "firefox","mozaika" -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -eq $RuntimeExe -or $_.Path -eq $RuntimeMozExe
+    } | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
 # Auto-provision portable Firefox Dev Edition runtime if not yet copied

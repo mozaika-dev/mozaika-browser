@@ -4,12 +4,21 @@
 
 import { mountSearchBar } from "./mozaika-search.mjs";
 import { createWidgetManager } from "./mozaika-widgets.mjs";
+import {
+  createWallpaperEngine,
+  WALLPAPER_EFFECTS,
+  WALLPAPER_EFFECT_INTENSITIES,
+  WALLPAPER_EFFECT_SIZES,
+  WALLPAPER_EFFECT_WINDS,
+  normalizeWallpaperEffectConfig,
+} from "./mozaika-wallpaper-engine.mjs";
 
 export const GRID_PRESETS = Object.freeze({
   "4x4": { id: "4x4", cols: 4, rows: 4, label: "4×4 Large" },
   "5x4": { id: "5x4", cols: 5, rows: 4, label: "5×4 Balanced" },
   "6x4": { id: "6x4", cols: 6, rows: 4, label: "6×4 Compact" },
   "7x5": { id: "7x5", cols: 7, rows: 5, label: "7×5 Dense" },
+  "9x7": { id: "9x7", cols: 9, rows: 7, label: "9×7 Centered" },
 });
 
 const PRESET_DENSITY_PROFILES = Object.freeze({
@@ -52,6 +61,18 @@ const PRESET_DENSITY_PROFILES = Object.freeze({
     maxCols: 18,
     minRows: 2,
     maxRows: 9,
+  },
+  "9x7": {
+    targetCellW: 96,
+    targetCellH: 82,
+    minCellW: 66,
+    minCellH: 64,
+    minCols: 3,
+    maxCols: 21,
+    minRows: 3,
+    maxRows: 11,
+    forceOddCols: true,
+    forceOddRows: true,
   },
 });
 
@@ -204,6 +225,16 @@ export function getGridDimensions(preset = "5x4") {
   return { cols: def.cols, rows: def.rows };
 }
 
+function snapToOddGridCount(rawIdeal, minBound, maxBound) {
+  const hi = Math.max(1, maxBound);
+  if (hi < 3) return hi;
+  const maxOdd = hi % 2 === 1 ? hi : hi - 1;
+  const minEvenSafe = Math.max(3, minBound);
+  const minOdd = Math.min(maxOdd, minEvenSafe % 2 === 1 ? minEvenSafe : minEvenSafe + 1);
+  const nearestOdd = 2 * Math.round((rawIdeal - 1) / 2) + 1;
+  return Math.max(minOdd, Math.min(maxOdd, nearestOdd));
+}
+
 export function computeResponsiveGridDimensions(
   preset = "5x4",
   viewportWidth = 0,
@@ -220,19 +251,19 @@ export function computeResponsiveGridDimensions(
     return {
       cols: base.cols,
       rows: base.rows,
-      cellWidth: 148,
-      cellHeight: 140,
-      gapX: 14,
-      gapY: 12,
-      minRowHeight: 92,
+      cellWidth: validPreset === "9x7" ? 96 : 148,
+      cellHeight: validPreset === "9x7" ? 84 : 140,
+      gapX: validPreset === "9x7" ? 10 : 14,
+      gapY: validPreset === "9x7" ? 10 : 12,
+      minRowHeight: validPreset === "9x7" ? 64 : 92,
     };
   }
 
   const iconDelta = iconSize === "large" ? 14 : iconSize === "small" ? -8 : 0;
-  const effTargetW = Math.max(88, profile.targetCellW + iconDelta);
-  const effTargetH = Math.max(88, profile.targetCellH + iconDelta);
-  const effMinW = Math.max(72, profile.minCellW + Math.max(0, iconDelta));
-  const effMinH = Math.max(76, profile.minCellH + Math.max(0, iconDelta));
+  const effTargetW = Math.max(80, profile.targetCellW + iconDelta);
+  const effTargetH = Math.max(76, profile.targetCellH + iconDelta);
+  const effMinW = Math.max(64, profile.minCellW + Math.max(0, iconDelta));
+  const effMinH = Math.max(62, profile.minCellH + Math.max(0, iconDelta));
 
   const padX = Math.max(8, Math.min(18, Math.round(w * 0.012)));
   const padY = Math.max(6, Math.min(14, Math.round(h * 0.011)));
@@ -243,22 +274,44 @@ export function computeResponsiveGridDimensions(
   const gapY = Math.max(8, Math.min(16, Math.round(h * 0.013)));
 
   const maxSafeCols = Math.max(2, Math.floor((innerW + gapX) / (effMinW + gapX)));
-  const idealCols = Math.max(
-    profile.minCols,
-    Math.min(profile.maxCols, Math.round((innerW + gapX) / (effTargetW + gapX)))
-  );
-  const cols = Math.max(2, Math.min(maxSafeCols, idealCols));
+  const rawIdealCols = (innerW + gapX) / (effTargetW + gapX);
+  let cols;
+  if (profile.forceOddCols) {
+    cols = snapToOddGridCount(
+      rawIdealCols,
+      profile.minCols,
+      Math.min(maxSafeCols, profile.maxCols)
+    );
+  } else {
+    const idealCols = Math.max(
+      profile.minCols,
+      Math.min(profile.maxCols, Math.round(rawIdealCols))
+    );
+    cols = Math.max(2, Math.min(maxSafeCols, idealCols));
+  }
 
   const maxSafeRows = Math.max(2, Math.floor((innerH + gapY) / (effMinH + gapY)));
-  const idealRows = Math.max(
-    profile.minRows,
-    Math.min(profile.maxRows, Math.round((innerH + gapY) / (effTargetH + gapY)))
-  );
-  const rows = Math.max(2, Math.min(maxSafeRows, idealRows));
+  const rawIdealRows = (innerH + gapY) / (effTargetH + gapY);
+  let rows;
+  if (profile.forceOddRows) {
+    rows = snapToOddGridCount(
+      rawIdealRows,
+      profile.minRows,
+      Math.min(maxSafeRows, profile.maxRows)
+    );
+  } else {
+    const idealRows = Math.max(
+      profile.minRows,
+      Math.min(profile.maxRows, Math.round(rawIdealRows))
+    );
+    rows = Math.max(2, Math.min(maxSafeRows, idealRows));
+  }
 
-  const cellWidth = Math.max(64, Math.floor((innerW - gapX * Math.max(0, cols - 1)) / cols));
-  const cellHeight = Math.max(68, Math.floor((innerH - gapY * Math.max(0, rows - 1)) / rows));
-  const minRowHeight = Math.max(76, Math.min(104, effMinH - 6));
+  const cellWidth = Math.max(56, Math.floor((innerW - gapX * Math.max(0, cols - 1)) / cols));
+  const cellHeight = Math.max(58, Math.floor((innerH - gapY * Math.max(0, rows - 1)) / rows));
+  const minRowHeight = profile.forceOddRows
+    ? Math.max(60, Math.min(92, effMinH - 4))
+    : Math.max(76, Math.min(104, effMinH - 6));
 
   return {
     cols,
@@ -286,7 +339,10 @@ export function projectPageItemsForViewport(items = [], activeCols = 5, activeRo
     const row = Math.max(0, Number(rawItem.row) || 0);
     const candidate = { ...rawItem, col, row, colSpan: spanC, rowSpan: spanR };
 
-    if (col + spanC <= cols && !placed.some((existing) => itemsOverlap(candidate, existing))) {
+    if (
+      col + spanC <= cols &&
+      !placed.some((existing) => itemsOverlap(candidate, existing))
+    ) {
       placed.push(candidate);
     } else {
       deferred.push(candidate);
@@ -634,11 +690,25 @@ export function createDefaultHomeState({
   };
 
   pages[0].items.push({
+    id: "widget-search-default",
+    type: "widget",
+    widgetId: "builtin:search",
+    col: 0,
+    row: 0,
+    colSpan: Math.min(4, cols),
+    rowSpan: 1,
+    settings: {
+      showQuickStrip: true,
+      transparentContainer: true,
+    },
+  });
+
+  pages[0].items.push({
     id: "widget-clock-default",
     type: "widget",
     widgetId: "builtin:clock",
     col: 0,
-    row: 0,
+    row: 1,
     colSpan: 2,
     rowSpan: 1,
     settings: {
@@ -654,7 +724,7 @@ export function createDefaultHomeState({
     type: "widget",
     widgetId: "builtin:weather",
     col: 2,
-    row: 0,
+    row: 1,
     colSpan: 2,
     rowSpan: 1,
     settings: {
@@ -668,7 +738,7 @@ export function createDefaultHomeState({
   const seenUrls = new Set();
   const appList = Array.isArray(essentials) ? essentials : [];
   let nextCol = 0;
-  let nextRow = 1;
+  let nextRow = 2;
   for (const ess of appList) {
     if (!ess || !ess.url || seenUrls.has(ess.url)) continue;
     seenUrls.add(ess.url);
@@ -700,6 +770,7 @@ export function createDefaultHomeState({
     gridPreset: validPreset,
     iconSize: validIconSize,
     searchPosition: validSearchPosition,
+    searchWidgetMigrated: true,
     activePage: 0,
     rev: 0,
     pages,
@@ -793,6 +864,7 @@ export function normalizeHomeState(
     gridPreset,
     iconSize,
     searchPosition,
+    searchWidgetMigrated: Boolean(rawState.searchWidgetMigrated),
     activePage: Math.max(0, Math.min(pages.length - 1, Number(rawState.activePage) || 0)),
     rev: Number(rawState.rev) || 0,
     pages,
@@ -1003,11 +1075,16 @@ function setModalOpen(el, isOpen) {
 
 const state = {
   homeState: createDefaultHomeState(),
+  workspaceId: null,
+  hydratedFromParent: false,
+  homeStateReadError: false,
+  pendingSaveDirty: false,
   theme: null,
   essentials: { enabled: true, apps: [] },
   engines: [],
   currentEngine: null,
   installedWidgets: [],
+  autoFocusSearch: true,
   editMode: false,
   resizingWidgetId: null,
   openFolderId: null,
@@ -1020,7 +1097,9 @@ const state = {
 
 let searchController = null;
 let widgetManager = null;
+let wallpaperEngine = null;
 let saveDebounceTimer = null;
+let backgroundHydrateTimer = null;
 let toastTimer = null;
 let folderCloseTimer = null;
 let launchHandoffTimer = null;
@@ -1036,6 +1115,27 @@ let lastResponsiveGridShapeSig = "";
 const mountedWidgetEls = new Map(); // instanceId -> { el, pageIdx, signature }
 const drawerPreviewIds = new Set();
 const pageElsById = new Map(); // pageId -> HTMLElement
+let widgetResizeObserver = null;
+
+function ensureWidgetResizeObserver() {
+  if (widgetResizeObserver || typeof ResizeObserver !== "function") {
+    return widgetResizeObserver;
+  }
+  widgetResizeObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const target = entry?.target;
+      if (!target?.style) continue;
+      const box = entry.borderBoxSize?.[0];
+      const w = box ? box.inlineSize : entry.contentRect?.width || 0;
+      const h = box ? box.blockSize : entry.contentRect?.height || 0;
+      if (w > 10 && h > 10) {
+        target.style.setProperty("--mozaika-widget-w", `${Math.round(w)}px`);
+        target.style.setProperty("--mozaika-widget-h", `${Math.round(h)}px`);
+      }
+    }
+  });
+  return widgetResizeObserver;
+}
 
 const dom = {};
 
@@ -1043,6 +1143,7 @@ function cacheDom() {
   const ids = {
     backdrop: "mozaika-home-backdrop",
     backdropImg: "mozaika-home-backdrop-img",
+    wallpaperEngineCanvas: "mozaika-wallpaper-engine-canvas",
     shell: "mozaika-home-shell",
     topbar: "mozaika-home-topbar",
     editBanner: "mozaika-home-edit-banner",
@@ -1262,6 +1363,17 @@ function applyTheme(theme) {
     }
   }
 
+  const wpEffectCfg = normalizeWallpaperEffectConfig({
+    effect: theme.wallpaperEffect,
+    intensity: theme.wallpaperEffectIntensity,
+    size: theme.wallpaperEffectSize,
+    wind: theme.wallpaperEffectWind,
+  });
+  wallpaperEngine?.setConfig?.({
+    ...wpEffectCfg,
+    isDark,
+  });
+
   widgetManager?.syncTheme?.({
     ...theme,
     blurEnabled: homeBlurResolved.blurEnabled,
@@ -1295,6 +1407,10 @@ function buildFallbackTheme() {
     seedHex: "#000000",
     wallpaperId: "solid-pure-black",
     wallpaperUrl: "",
+    wallpaperEffect: "none",
+    wallpaperEffectIntensity: "medium",
+    wallpaperEffectSize: "medium",
+    wallpaperEffectWind: "breeze",
     variant: "tonalSpot",
     appearanceMode: "dark",
     colorPalettes: DEFAULT_COLOR_PALETTES,
@@ -1336,7 +1452,7 @@ function measureViewportBox() {
     return { width: rect.width, height: rect.height };
   }
   const w = Math.max(0, (window.innerWidth || 0) - 48);
-  const h = Math.max(0, (window.innerHeight || 0) - 160);
+  const h = Math.max(0, (window.innerHeight || 0) - 44);
   return { width: w, height: h };
 }
 
@@ -1370,12 +1486,31 @@ function syncGridRootAttributes() {
   setVarIfChanged("--home-rows", String(dims.rows));
   setVarIfChanged("--mozaika-grid-cols", String(dims.cols));
   setVarIfChanged("--mozaika-grid-rows", String(dims.rows));
+  setVarIfChanged("--home-cell-w", `${dims.cellWidth}px`);
+  setVarIfChanged("--home-cell-h", `${dims.cellHeight}px`);
   setVarIfChanged("--home-grid-gap-x", `${dims.gapX}px`);
   setVarIfChanged("--home-grid-gap-y", `${dims.gapY}px`);
   setVarIfChanged("--home-min-row-height", `${dims.minRowHeight}px`);
+  if (dims.cols % 2 === 1 && dims.rows % 2 === 1) {
+    root.setAttribute("data-grid-centered", "true");
+  } else {
+    root.removeAttribute("data-grid-centered");
+  }
 
   const baseIconSize =
-    iconSize === "small" ? 46 : iconSize === "large" ? (preset === "7x5" ? 56 : 66) : 56;
+    iconSize === "small"
+      ? preset === "9x7"
+        ? 40
+        : 46
+      : iconSize === "large"
+        ? preset === "9x7"
+          ? 48
+          : preset === "7x5"
+            ? 56
+            : 66
+        : preset === "9x7"
+          ? 46
+          : 56;
   const maxIconByCell = Math.max(
     30,
     Math.floor(Math.min(dims.cellWidth - 18, dims.cellHeight - 38))
@@ -1408,22 +1543,64 @@ function syncGridRootAttributes() {
 // Persistence & State Mutation
 // ============================================================================
 
-function persistHomeState({ immediate = true } = {}) {
+function persistHomeState({ immediate = true, isAutoSeed = false } = {}) {
+  if (!state.hydratedFromParent || state.homeStateReadError) {
+    console.warn("[MozaikaHome] Skipping SaveHomeState until hydrated without read errors.");
+    return;
+  }
   const nextRev = (state.lastLocalSaveRev || 0) + 1;
   state.lastLocalSaveRev = nextRev;
   state.homeState.rev = nextRev;
 
   const sendSave = () => {
-    request("SaveHomeState", { homeState: state.homeState }).catch((err) => {
-      console.warn("[MozaikaHome] SaveHomeState warning:", err);
-    });
+    state.pendingSaveDirty = false;
+    request("SaveHomeState", {
+      homeState: state.homeState,
+      workspaceId: state.workspaceId || undefined,
+      isAutoSeed: Boolean(isAutoSeed),
+    })
+      .then((res) => {
+        if (res?.preservedExisting && res.homeState) {
+          state.homeState = normalizeHomeState(
+            res.homeState,
+            state.homeState.gridPreset,
+            state.homeState.iconSize,
+            state.essentials?.apps,
+            state.homeState.searchPosition
+          );
+          state.lastLocalSaveRev = Math.max(
+            state.lastLocalSaveRev || 0,
+            Number(state.homeState.rev) || 0
+          );
+          renderGridAndFooter();
+        }
+      })
+      .catch((err) => {
+        console.warn("[MozaikaHome] SaveHomeState warning:", err);
+      });
   };
 
   clearTimeout(saveDebounceTimer);
+  saveDebounceTimer = null;
   if (immediate) {
     sendSave();
   } else {
-    saveDebounceTimer = setTimeout(sendSave, 180);
+    state.pendingSaveDirty = true;
+    saveDebounceTimer = setTimeout(() => {
+      saveDebounceTimer = null;
+      sendSave();
+    }, 180);
+  }
+}
+
+function flushPendingHomeStateSave() {
+  try {
+    widgetManager?.flushPendingSaves?.();
+  } catch (_) {}
+  if (saveDebounceTimer !== null || state.pendingSaveDirty) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+    persistHomeState({ immediate: true });
   }
 }
 
@@ -1770,6 +1947,8 @@ function removeGridItem(itemId) {
   const loc = findItemLocation(itemId);
   if (!loc) return false;
   if (loc.item.type === "widget") {
+    const cached = mountedWidgetEls.get(itemId);
+    if (cached?.el) widgetResizeObserver?.unobserve?.(cached.el);
     widgetManager?.unmountWidget?.(itemId);
     mountedWidgetEls.delete(itemId);
   }
@@ -1887,7 +2066,11 @@ function setGridPreset(preset) {
   syncGridRootAttributes();
   persistHomeState();
   renderGridAndFooter();
-  request("ThemeCustomize", { op: "setGridPreset", gridPreset: preset }).catch(() => {});
+  request("ThemeCustomize", {
+    op: "setGridPreset",
+    gridPreset: preset,
+    workspaceId: state.workspaceId || undefined,
+  }).catch(() => {});
   if (state.drawerOpen && state.drawerTab === "appearance") {
     renderCustomizeAppearancePanel();
   }
@@ -1920,7 +2103,11 @@ function setSearchPosition(position) {
   syncGridRootAttributes();
   persistHomeState();
   renderGridPages();
-  request("ThemeCustomize", { op: "setSearchPosition", searchPosition: pos }).catch(() => {});
+  request("ThemeCustomize", {
+    op: "setSearchPosition",
+    searchPosition: pos,
+    workspaceId: state.workspaceId || undefined,
+  }).catch(() => {});
   if (state.drawerOpen && state.drawerTab === "appearance") {
     renderCustomizeAppearancePanel();
   }
@@ -1931,7 +2118,11 @@ function setIconSize(size) {
   state.homeState.iconSize = size;
   syncGridRootAttributes();
   persistHomeState();
-  request("ThemeCustomize", { op: "setIconSize", iconSize: size }).catch(() => {});
+  request("ThemeCustomize", {
+    op: "setIconSize",
+    iconSize: size,
+    workspaceId: state.workspaceId || undefined,
+  }).catch(() => {});
   if (state.drawerOpen && state.drawerTab === "appearance") {
     renderCustomizeAppearancePanel();
   }
@@ -2035,6 +2226,7 @@ function handleResizeWidget(instanceId, sizeArg) {
   loc.item.row = targetSlot.row;
   loc.item.colSpan = targetSlot.colSpan;
   loc.item.rowSpan = targetSlot.rowSpan;
+  delete loc.item.size;
 
   const cached = mountedWidgetEls.get(instanceId);
   if (cached) {
@@ -2255,7 +2447,19 @@ function getWidgetTypeClass(widgetId) {
   if (widgetId === "builtin:media") return "mozaika-widget-media";
   if (widgetId === "builtin:note") return "mozaika-widget-note";
   if (widgetId === "builtin:tasks") return "mozaika-widget-tasks";
+  if (widgetId === "builtin:search") return "mozaika-widget-search";
   return "mozaika-widget-community";
+}
+
+function syncWidgetEstimatedPixelVars(el, colSpan, rowSpan) {
+  if (!el?.style) return;
+  const c = Math.max(1, Number(colSpan) || 1);
+  const r = Math.max(1, Number(rowSpan) || 1);
+  const dims = getActiveGridDimensions();
+  const estW = Math.max(64, c * (dims.cellWidth || 120) + Math.max(0, c - 1) * (dims.gapX || 12));
+  const estH = Math.max(64, r * (dims.cellHeight || 110) + Math.max(0, r - 1) * (dims.gapY || 12));
+  el.style.setProperty("--mozaika-widget-w", `${Math.round(estW)}px`);
+  el.style.setProperty("--mozaika-widget-h", `${Math.round(estH)}px`);
 }
 
 function applyWidgetElementGridPosition(el, item, pageIndex) {
@@ -2268,6 +2472,7 @@ function applyWidgetElementGridPosition(el, item, pageIndex) {
   el.style.setProperty("--item-row", String(item.row));
   el.style.setProperty("--item-colspan", String(item.colSpan));
   el.style.setProperty("--item-rowspan", String(item.rowSpan));
+  syncWidgetEstimatedPixelVars(el, item.colSpan, item.rowSpan);
   const resizeBadge = el.querySelector?.(".mozaika-widget-resize-badge");
   if (resizeBadge) {
     resizeBadge.textContent = `${item.colSpan} × ${item.rowSpan}`;
@@ -2609,17 +2814,26 @@ function getOrMountWidgetElement(item, pageIndex) {
   attachGridItemDragHandlers(card, item, pageIndex, { guardControls: true });
 
   widgetManager?.mountWidget?.(card, item);
+  ensureWidgetResizeObserver()?.observe?.(card);
   mountedWidgetEls.set(item.id, { el: card, pageIdx: pageIndex, signature });
   return card;
 }
 
-function createGuideLayer(cols, rows) {
+function createGuideLayer(cols, rows, baseRows = rows) {
   const guideLayer = createEl("div", {
     className: "mozaika-home-grid-guides",
     "aria-hidden": "true",
   });
-  for (let i = 0; i < cols * rows; i++) {
-    guideLayer.appendChild(createEl("div", { className: "mozaika-home-cell-guide" }));
+  const centerCol = cols % 2 === 1 ? Math.floor(cols / 2) : -1;
+  const centerRow = baseRows % 2 === 1 ? Math.floor(baseRows / 2) : -1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const dataset = {};
+      if (c === centerCol) dataset.centerCol = "true";
+      if (r === centerRow) dataset.centerRow = "true";
+      if (c === centerCol && r === centerRow) dataset.centerCell = "true";
+      guideLayer.appendChild(createEl("div", { className: "mozaika-home-cell-guide", dataset }));
+    }
   }
   return guideLayer;
 }
@@ -2627,7 +2841,7 @@ function createGuideLayer(cols, rows) {
 function getOrCreatePageElement(page, pageIndex, cols, rows, displayRows = rows) {
   let pageEl = pageElsById.get(page.id);
   const guideRows = Math.max(rows, displayRows);
-  const sig = `${cols}x${guideRows}`;
+  const sig = `${cols}x${guideRows}:${rows}`;
   if (!pageEl) {
     pageEl = createEl("section", {
       className: "mozaika-home-page",
@@ -2647,7 +2861,7 @@ function getOrCreatePageElement(page, pageIndex, cols, rows, displayRows = rows)
       });
     });
     attachPageDropHandlers(pageEl);
-    pageEl.appendChild(createGuideLayer(cols, guideRows));
+    pageEl.appendChild(createGuideLayer(cols, guideRows, rows));
     pageElsById.set(page.id, pageEl);
   } else {
     pageEl.dataset.pageIndex = String(pageIndex);
@@ -2656,7 +2870,7 @@ function getOrCreatePageElement(page, pageIndex, cols, rows, displayRows = rows)
     if (pageEl.dataset.gridSig !== sig) {
       pageEl.dataset.gridSig = sig;
       const oldGuide = pageEl.querySelector(".mozaika-home-grid-guides");
-      const newGuide = createGuideLayer(cols, guideRows);
+      const newGuide = createGuideLayer(cols, guideRows, rows);
       if (oldGuide) oldGuide.replaceWith(newGuide);
       else pageEl.prepend(newGuide);
     }
@@ -2665,6 +2879,7 @@ function getOrCreatePageElement(page, pageIndex, cols, rows, displayRows = rows)
   pageEl.style.setProperty("--home-rows", String(rows));
   pageEl.style.setProperty("--mozaika-grid-cols", String(cols));
   pageEl.style.setProperty("--mozaika-grid-rows", String(rows));
+  pageEl.style.setProperty("--mozaika-display-rows", String(guideRows));
   return pageEl;
 }
 
@@ -2682,6 +2897,7 @@ function renderGridPages({ preserveTiles = false } = {}) {
   for (const [wid, cached] of mountedWidgetEls) {
     const targetPageIdx = activeWidgetPages.get(wid);
     if (targetPageIdx === undefined || targetPageIdx !== cached.pageIdx) {
+      widgetResizeObserver?.unobserve?.(cached.el);
       widgetManager?.unmountWidget?.(wid);
       cached.el.remove();
       mountedWidgetEls.delete(wid);
@@ -2917,42 +3133,132 @@ function showDropPreviewOnPage(pageEl, col, row, colSpan, rowSpan, opts = {}) {
   preview.classList.toggle("is-resize-preview", Boolean(opts.isResize));
   if (opts.blocked) preview.dataset.blocked = "true";
   else delete preview.dataset.blocked;
+  preview.dataset.colspan = String(colSpan);
+  preview.dataset.rowspan = String(rowSpan);
   preview.style.gridColumn = `${col + 1} / span ${colSpan}`;
   preview.style.gridRow = `${row + 1} / span ${rowSpan}`;
   preview.style.setProperty("--item-col", String(col + 1));
   preview.style.setProperty("--item-row", String(row + 1));
   preview.style.setProperty("--item-colspan", String(colSpan));
   preview.style.setProperty("--item-rowspan", String(rowSpan));
+
+  let badge = preview.querySelector(".mozaika-drop-preview-badge");
+  const showBadge = Boolean(opts.label || opts.isResize || colSpan > 1 || rowSpan > 1);
+  if (showBadge) {
+    if (!badge) {
+      badge = createEl("span", { className: "mozaika-drop-preview-badge" });
+      preview.appendChild(badge);
+    }
+    badge.textContent = opts.label || `${colSpan} × ${rowSpan}`;
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
+export function resolveLiveDragItemState(el, fallbackItem, fallbackPageIndex = 0) {
+  const itemId = el?.dataset?.itemId || fallbackItem?.id;
+  const liveLoc = itemId ? findItemLocation(itemId) : null;
+  const liveItem = liveLoc?.item || null;
+  const livePageIndex = liveLoc ? liveLoc.pageIndex : Number(el?.dataset?.pageIndex) || fallbackPageIndex;
+  const datasetCols = Number(el?.dataset?.colspan) || 0;
+  const datasetRows = Number(el?.dataset?.rowspan) || 0;
+  const colSpan = Math.max(
+    1,
+    Number(liveItem?.colSpan) || datasetCols || Number(fallbackItem?.colSpan) || 1
+  );
+  const rowSpan = Math.max(
+    1,
+    Number(liveItem?.rowSpan) || datasetRows || Number(fallbackItem?.rowSpan) || 1
+  );
+  const resolvedItem = liveItem || fallbackItem;
+  return {
+    itemId,
+    item: resolvedItem,
+    pageIndex: livePageIndex,
+    kind: resolvedItem?.type || "app",
+    colSpan,
+    rowSpan,
+    appData: resolvedItem?.type === "app" ? resolvedItem?.app || null : null,
+  };
 }
 
 function attachGridItemDragHandlers(el, item, pageIndex, { guardControls = false } = {}) {
+  let lastPointerOffset = { x: 0, y: 0, hasPoint: false };
+
+  el.addEventListener("pointerdown", (e) => {
+    const rect = el.getBoundingClientRect?.();
+    if (rect && rect.width > 0 && rect.height > 0 && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+      lastPointerOffset = {
+        x: Math.max(0, Math.min(0.9999, (e.clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(0.9999, (e.clientY - rect.top) / rect.height)),
+        hasPoint: true,
+      };
+    } else {
+      lastPointerOffset = { x: 0, y: 0, hasPoint: false };
+    }
+  });
+
   el.addEventListener("dragstart", (e) => {
+    const itemId = el.dataset?.itemId || item.id;
     if (
-      activeWidgetResize?.itemId === item.id ||
-      e.target.closest(".mozaika-widget-resize-handle, .mozaika-widget-resize-frame")
+      activeWidgetResize?.itemId === itemId ||
+      e.target.closest?.(".mozaika-widget-resize-handle, .mozaika-widget-resize-frame")
     ) {
       e.preventDefault();
       return;
     }
-    if (guardControls && e.target.closest("input, button, select, textarea, a")) {
+    if (guardControls && e.target.closest?.("input, button, select, textarea, a")) {
       e.preventDefault();
       return;
     }
+
+    if (state.resizingWidgetId) {
+      setResizingWidget(null);
+    }
+
+    const resolved = resolveLiveDragItemState(el, item, pageIndex);
+    const { cols } = getActiveGridDimensions();
+    const effectiveSpanC = Math.min(resolved.colSpan, cols);
+    const effectiveSpanR = resolved.rowSpan;
+
+    let grabOffsetCol = 0;
+    let grabOffsetRow = 0;
+    const rect = el.getBoundingClientRect?.();
+    if (rect && rect.width > 0 && rect.height > 0 && ((e.clientX || 0) > 0 || (e.clientY || 0) > 0)) {
+      const fx = Math.max(0, Math.min(0.9999, (e.clientX - rect.left) / rect.width));
+      const fy = Math.max(0, Math.min(0.9999, (e.clientY - rect.top) / rect.height));
+      grabOffsetCol = Math.max(0, Math.min(effectiveSpanC - 1, Math.floor(fx * effectiveSpanC)));
+      grabOffsetRow = Math.max(0, Math.min(effectiveSpanR - 1, Math.floor(fy * effectiveSpanR)));
+    } else if (lastPointerOffset.hasPoint) {
+      grabOffsetCol = Math.max(0, Math.min(effectiveSpanC - 1, Math.floor(lastPointerOffset.x * effectiveSpanC)));
+      grabOffsetRow = Math.max(0, Math.min(effectiveSpanR - 1, Math.floor(lastPointerOffset.y * effectiveSpanR)));
+    }
+
     dragContext = {
       source: "grid",
-      itemId: item.id,
-      kind: item.type,
-      pageIndex,
-      colSpan: item.colSpan || 1,
-      rowSpan: item.rowSpan || 1,
-      appData: item.type === "app" ? item.app : null,
+      itemId: resolved.itemId,
+      kind: resolved.kind,
+      pageIndex: resolved.pageIndex,
+      colSpan: resolved.colSpan,
+      rowSpan: resolved.rowSpan,
+      grabOffsetCol,
+      grabOffsetRow,
+      appData: resolved.appData,
     };
     el.classList.add("is-dragging");
     dom.viewport?.setAttribute("data-dragging", "true");
     updateEdgeNavState();
+
+    const srcPageEl = el.closest?.(".mozaika-home-page");
+    if (srcPageEl && resolved.item) {
+      const initCol = Math.max(0, Math.min(cols - effectiveSpanC, Number(resolved.item.col) || 0));
+      const initRow = Math.max(0, Number(resolved.item.row) || 0);
+      showDropPreviewOnPage(srcPageEl, initCol, initRow, effectiveSpanC, effectiveSpanR);
+    }
+
     try {
       e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", item.id);
+      e.dataTransfer.setData("text/plain", resolved.itemId);
     } catch (_) {}
   });
 
@@ -3040,7 +3346,8 @@ function dropDraggedItemOntoPage(targetPageIndex, prefCol = 0, prefRow = 0) {
     prefRow,
     spanC,
     spanR,
-    ignoreId
+    ignoreId,
+    rows - 1
   );
 
   if (!slot) {
@@ -3097,20 +3404,28 @@ function attachPageDropHandlers(pageEl) {
 
     const { cols, rows } = getActiveGridDimensions();
     const cell = computeCellFromPointer(pageEl, e.clientX, e.clientY);
-    const spanC = Math.min(dragContext.colSpan || 1, cols);
-    const spanR = Math.max(1, dragContext.rowSpan || 1);
+    const liveItem = dragContext.source === "grid" ? findItemLocation(dragContext.itemId)?.item : null;
+    const rawSpanC = Math.max(1, Number(liveItem?.colSpan) || Number(dragContext.colSpan) || 1);
+    const rawSpanR = Math.max(1, Number(liveItem?.rowSpan) || Number(dragContext.rowSpan) || 1);
+    dragContext.colSpan = rawSpanC;
+    dragContext.rowSpan = rawSpanR;
+    const spanC = Math.min(rawSpanC, cols);
+    const spanR = rawSpanR;
     const pageItems = state.homeState.pages[pageIndex]?.items || [];
     const { displayItems, displayRows } = projectPageItemsForViewport(pageItems, cols, rows);
+    const prefCol = Math.max(0, Math.min(cols - spanC, cell.col - (dragContext.grabOffsetCol || 0)));
     const searchRows = Math.max(displayRows, cell.row + spanR, rows);
+    const prefRow = Math.max(0, Math.min(searchRows - spanR, cell.row - (dragContext.grabOffsetRow || 0)));
     const slot = findNearestFreeSlot(
       displayItems,
       cols,
       searchRows,
-      Math.min(cell.col, cols - spanC),
-      Math.min(cell.row, searchRows - spanR),
+      prefCol,
+      prefRow,
       spanC,
       spanR,
-      dragContext.itemId
+      dragContext.itemId,
+      rows - 1
     );
     if (slot) {
       showDropPreviewOnPage(pageEl, slot.col, slot.row, slot.colSpan, slot.rowSpan);
@@ -3163,14 +3478,13 @@ function attachPageDropHandlers(pageEl) {
 
     const { cols, rows } = getActiveGridDimensions();
     const cell = computeCellFromPointer(pageEl, e.clientX, e.clientY);
-    const spanC = Math.min(dragContext.colSpan || 1, cols);
-    const spanR = Math.max(1, dragContext.rowSpan || 1);
+    const liveItem = dragContext.source === "grid" ? findItemLocation(dragContext.itemId)?.item : null;
+    const spanC = Math.min(Math.max(1, Number(liveItem?.colSpan) || Number(dragContext.colSpan) || 1), cols);
+    const spanR = Math.max(1, Number(liveItem?.rowSpan) || Number(dragContext.rowSpan) || 1);
+    const prefCol = Math.max(0, Math.min(cols - spanC, cell.col - (dragContext.grabOffsetCol || 0)));
     const displayRows = Math.max(rows, Number(pageEl.dataset.displayRows) || rows, cell.row + spanR);
-    dropDraggedItemOntoPage(
-      pageIndex,
-      Math.min(cell.col, cols - spanC),
-      Math.min(cell.row, displayRows - spanR)
-    );
+    const prefRow = Math.max(0, Math.min(displayRows - spanR, cell.row - (dragContext.grabOffsetRow || 0)));
+    dropDraggedItemOntoPage(pageIndex, prefCol, prefRow);
   });
 }
 
@@ -3643,6 +3957,13 @@ function renderCustomizeLibraryPanel() {
       description: "Interactive Material You checklist for daily tasks, groceries, and to-dos.",
       builtin: true,
       defaultSize: "2x2",
+    },
+    {
+      id: "builtin:search",
+      name: "Search Bar",
+      description: "Movable search bar with live suggestions, pinned apps, bookmarks, and open tabs.",
+      builtin: true,
+      defaultSize: "4x1",
     },
   ];
   const defsById = new Map(available.map((w) => [w.id, w]));
@@ -4288,6 +4609,18 @@ function renderCustomizeAppearancePanel() {
     return btn;
   });
 
+  const autoFocusSwitch = createHomeSwitch({
+    id: "mozaika-drawer-autofocus-search",
+    checked: Boolean(state.autoFocusSearch),
+    ariaLabel: "Auto-focus search when opening Home",
+    onChange: (enabled) => {
+      state.autoFocusSearch = Boolean(enabled);
+      request("ThemeCustomize", { op: "setAutoFocusSearch", enabled: state.autoFocusSearch }).catch(
+        () => {}
+      );
+    },
+  });
+
   frag.appendChild(
     createEl("section", { className: "mozaika-drawer-section" }, [
       createEl("h3", { className: "mozaika-drawer-section-title", textContent: "Home layout" }),
@@ -4301,12 +4634,86 @@ function renderCustomizeAppearancePanel() {
           createEl("div", { className: "mozaika-drawer-segmented-pill" }, iconChips),
         ]),
         createEl("div", { className: "mozaika-drawer-group-item mozaika-drawer-row" }, [
-          createEl("div", { className: "mozaika-drawer-item-title", textContent: "Search bar" }),
-          createEl("div", { className: "mozaika-drawer-segmented-pill" }, searchPosChips),
+          createEl("div", { className: "mozaika-drawer-item-meta" }, [
+            createEl("div", {
+              className: "mozaika-drawer-item-title",
+              textContent: "Auto-focus search on Home",
+            }),
+            createEl("div", {
+              className: "mozaika-drawer-item-subtitle",
+              textContent: "Start typing immediately when loading into Home",
+            }),
+          ]),
+          autoFocusSwitch,
         ]),
       ]),
     ])
   );
+
+  // 1b. Per-Space Theme Scope (shown when viewing any non-default Space)
+  const activeWsId = theme.workspaceId || "";
+  if (activeWsId && activeWsId !== "ws-default") {
+    const wsName = theme.workspaceName || "this space";
+    const hasCustomSpaceTheme = Boolean(theme.hasCustomSpaceTheme);
+    const spaceThemeSwitch = createHomeSwitch({
+      id: "mozaika-drawer-space-theme-toggle",
+      checked: hasCustomSpaceTheme,
+      ariaLabel: `Custom theme for ${wsName}`,
+      onChange: (enabled) => {
+        runThemeCustomize({ op: "setWorkspaceThemeEnabled", workspaceId: activeWsId, enabled });
+      },
+    });
+    const spaceGroupItems = [
+      createEl("div", { className: "mozaika-drawer-group-item mozaika-drawer-row" }, [
+        createEl("div", { className: "mozaika-drawer-item-meta" }, [
+          createEl("div", {
+            className: "mozaika-drawer-item-title",
+            textContent: `Custom theme for ${wsName}`,
+          }),
+          createEl("div", {
+            className: "mozaika-drawer-item-subtitle",
+            textContent: hasCustomSpaceTheme
+              ? `Changes below apply only to ${wsName}`
+              : `Inheriting Default theme — enable to style ${wsName} independently`,
+          }),
+        ]),
+        spaceThemeSwitch,
+      ]),
+    ];
+    if (hasCustomSpaceTheme) {
+      const resetSpaceBtn = createEl(
+        "button",
+        {
+          type: "button",
+          id: "mozaika-drawer-space-theme-reset",
+          className: "mozaika-drawer-chip",
+          textContent: "Reset to default theme",
+        }
+      );
+      resetSpaceBtn.addEventListener("click", () => {
+        runThemeCustomize({
+          op: "setWorkspaceThemeEnabled",
+          workspaceId: activeWsId,
+          enabled: false,
+        });
+      });
+      spaceGroupItems.push(
+        createEl("div", { className: "mozaika-drawer-group-item mozaika-drawer-row" }, [
+          createEl("div", {
+            className: "mozaika-drawer-item-subtitle",
+            textContent: "Revert this space to follow your default theme",
+          }),
+          resetSpaceBtn,
+        ])
+      );
+    }
+    frag.appendChild(
+      createEl("section", { className: "mozaika-drawer-section", dataset: { section: "space-theme" } }, [
+        createEl("h3", { className: "mozaika-drawer-section-title", textContent: `Space theme · ${wsName}` }),
+        createEl("div", { className: "mozaika-drawer-group" }, spaceGroupItems),
+      ])
+    );
+  }
 
   // 2. Appearance Mode (System | Light | Dark)
   const curAppearance = theme.appearanceMode || (theme.isDark === false ? "light" : "dark");
@@ -4673,6 +5080,179 @@ function renderCustomizeAppearancePanel() {
     ])
   );
 
+  // 4b. Mini Wallpaper Engine — Live Wallpaper Effects (Snowfall, etc.)
+  const wpFx = normalizeWallpaperEffectConfig({
+    effect: theme.wallpaperEffect,
+    intensity: theme.wallpaperEffectIntensity,
+    size: theme.wallpaperEffectSize,
+    wind: theme.wallpaperEffectWind,
+  });
+  const applyOptimisticWallpaperEffect = (patch) => {
+    const curFx = normalizeWallpaperEffectConfig({
+      effect: state.theme?.wallpaperEffect ?? wpFx.effect,
+      intensity: state.theme?.wallpaperEffectIntensity ?? wpFx.intensity,
+      size: state.theme?.wallpaperEffectSize ?? wpFx.size,
+      wind: state.theme?.wallpaperEffectWind ?? wpFx.wind,
+    });
+    const nextFx = normalizeWallpaperEffectConfig({ ...curFx, ...patch });
+    state.theme = {
+      ...(state.theme || {}),
+      wallpaperEffect: nextFx.effect,
+      wallpaperEffectIntensity: nextFx.intensity,
+      wallpaperEffectSize: nextFx.size,
+      wallpaperEffectWind: nextFx.wind,
+    };
+    wallpaperEngine?.setConfig?.({
+      ...nextFx,
+      isDark: state.theme?.isDark !== false,
+    });
+    runThemeCustomize({
+      op: "setWallpaperEffect",
+      ...patch,
+    });
+  };
+
+  const wpEffectChips = WALLPAPER_EFFECTS.map((opt) => {
+    const active = wpFx.effect === opt.id;
+    const btn = createEl(
+      "button",
+      {
+        type: "button",
+        id: `mozaika-drawer-wp-effect-${opt.id}`,
+        className: `mozaika-drawer-chip mozaika-drawer-seg-option${active ? " active" : ""}`,
+        dataset: { wallpaperEffect: opt.id },
+        "aria-pressed": active ? "true" : "false",
+      },
+      opt.label
+    );
+    btn.addEventListener("click", () => {
+      applyOptimisticWallpaperEffect({ effect: opt.id });
+    });
+    return btn;
+  });
+
+  const wpIntensityChips = WALLPAPER_EFFECT_INTENSITIES.map((opt) => {
+    const active = wpFx.intensity === opt.id;
+    const btn = createEl(
+      "button",
+      {
+        type: "button",
+        className: `mozaika-drawer-chip mozaika-drawer-seg-option${active ? " active" : ""}`,
+        dataset: { wallpaperIntensity: opt.id },
+        "aria-pressed": active ? "true" : "false",
+      },
+      opt.label
+    );
+    btn.addEventListener("click", () => {
+      applyOptimisticWallpaperEffect({ intensity: opt.id });
+    });
+    return btn;
+  });
+
+  const wpSizeChips = WALLPAPER_EFFECT_SIZES.map((opt) => {
+    const active = wpFx.size === opt.id;
+    const btn = createEl(
+      "button",
+      {
+        type: "button",
+        className: `mozaika-drawer-chip mozaika-drawer-seg-option${active ? " active" : ""}`,
+        dataset: { wallpaperSize: opt.id },
+        "aria-pressed": active ? "true" : "false",
+      },
+      opt.label
+    );
+    btn.addEventListener("click", () => {
+      applyOptimisticWallpaperEffect({ size: opt.id });
+    });
+    return btn;
+  });
+
+  const wpWindChips = WALLPAPER_EFFECT_WINDS.map((opt) => {
+    const active = wpFx.wind === opt.id;
+    const btn = createEl(
+      "button",
+      {
+        type: "button",
+        className: `mozaika-drawer-chip mozaika-drawer-seg-option${active ? " active" : ""}`,
+        dataset: { wallpaperWind: opt.id },
+        "aria-pressed": active ? "true" : "false",
+      },
+      opt.label
+    );
+    btn.addEventListener("click", () => {
+      applyOptimisticWallpaperEffect({ wind: opt.id });
+    });
+    return btn;
+  });
+
+  const wpEffectItems = [
+    createEl("div", { className: "mozaika-drawer-group-item mozaika-drawer-stack" }, [
+      createEl("div", { className: "mozaika-drawer-item-meta" }, [
+        createEl("div", { className: "mozaika-drawer-item-title", textContent: "Ambient motion" }),
+        createEl("div", {
+          className: "mozaika-drawer-item-subtitle",
+          textContent:
+            wpFx.effect === "snowfall"
+              ? "Layered winter snow drifting over your wallpaper"
+              : "Subtle live atmosphere over your Home wallpaper",
+        }),
+      ]),
+      createEl(
+        "div",
+        {
+          id: "mozaika-drawer-wp-effect-pills",
+          className: "mozaika-drawer-segmented-pill mozaika-drawer-segmented-full",
+        },
+        wpEffectChips
+      ),
+    ]),
+  ];
+
+  if (wpFx.effect !== "none") {
+    wpEffectItems.push(
+      createEl(
+        "div",
+        {
+          id: "mozaika-drawer-wp-effect-tuning",
+          className: "mozaika-drawer-group-item mozaika-drawer-stack",
+        },
+        [
+          createEl("div", { className: "mozaika-drawer-slider-header" }, [
+            createEl("span", { textContent: "Snowfall density" }),
+          ]),
+          createEl(
+            "div",
+            { className: "mozaika-drawer-segmented-pill mozaika-drawer-segmented-full" },
+            wpIntensityChips
+          ),
+          createEl("div", { className: "mozaika-drawer-slider-header" }, [
+            createEl("span", { textContent: "Snowflake size" }),
+          ]),
+          createEl(
+            "div",
+            { className: "mozaika-drawer-segmented-pill mozaika-drawer-segmented-full" },
+            wpSizeChips
+          ),
+          createEl("div", { className: "mozaika-drawer-slider-header" }, [
+            createEl("span", { textContent: "Wind" }),
+          ]),
+          createEl(
+            "div",
+            { className: "mozaika-drawer-segmented-pill mozaika-drawer-segmented-full" },
+            wpWindChips
+          ),
+        ]
+      )
+    );
+  }
+
+  frag.appendChild(
+    createEl("section", { className: "mozaika-drawer-section", id: "mozaika-drawer-live-effects-section" }, [
+      createEl("h3", { className: "mozaika-drawer-section-title", textContent: "Live effects" }),
+      createEl("div", { className: "mozaika-drawer-group" }, wpEffectItems),
+    ])
+  );
+
   // 5. Home Tinted Blur (Follows Browser Theme by default; independent Home overrides when adjusted)
   const hb = resolveHomeBlurConfig(theme);
   const matchThemeBtn = createEl(
@@ -4886,7 +5466,11 @@ function applyThemeFromResponse(res) {
 
 async function runThemeCustomize(payload) {
   try {
-    const res = await request("ThemeCustomize", payload);
+    const reqPayload =
+      payload && typeof payload === "object" && !payload.workspaceId && state.theme?.workspaceId
+        ? { ...payload, workspaceId: state.theme.workspaceId }
+        : payload;
+    const res = await request("ThemeCustomize", reqPayload);
     applyThemeFromResponse(res);
   } catch (err) {
     console.warn(`[MozaikaHome] ThemeCustomize(${payload?.op}) failed:`, err);
@@ -5256,14 +5840,22 @@ function bindGlobalUIEvents() {
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) resetHomeLaunchTransition();
+    if (document.hidden) {
+      resetHomeLaunchTransition();
+      flushPendingHomeStateSave();
+    }
   });
 
   window.addEventListener("pageshow", () => {
     resetHomeLaunchTransition();
   });
 
+  window.addEventListener("beforeunload", () => {
+    flushPendingHomeStateSave();
+  });
+
   window.addEventListener("pagehide", () => {
+    flushPendingHomeStateSave();
     resetHomeLaunchTransition();
     widgetManager?.unmountAll?.();
     searchController?.destroy?.();
@@ -5275,33 +5867,39 @@ function subscribeToBridgeUpdates() {
     if (type === "ThemeUpdated" && data) {
       applyThemeFromResponse(data);
       let layoutChanged = false;
-      if (
-        data.gridPreset &&
-        GRID_PRESETS[data.gridPreset] &&
-        data.gridPreset !== state.homeState.gridPreset
-      ) {
-        state.homeState = reflowStateForGridPreset(
-          state.homeState,
-          data.gridPreset,
-          getActiveGridDimensions(data.gridPreset)
-        );
-        layoutChanged = true;
-      }
-      if (
-        data.iconSize &&
-        ICON_SIZES.includes(data.iconSize) &&
-        data.iconSize !== state.homeState.iconSize
-      ) {
-        state.homeState.iconSize = data.iconSize;
-        layoutChanged = true;
-      }
-      if (
-        data.searchPosition &&
-        SEARCH_POSITIONS.includes(data.searchPosition) &&
-        data.searchPosition !== state.homeState.searchPosition
-      ) {
-        state.homeState.searchPosition = data.searchPosition;
-        layoutChanged = true;
+      const matchesWs =
+        !data.workspaceId || !state.workspaceId || data.workspaceId === state.workspaceId;
+      if (data.explicitLayoutChange === true && matchesWs) {
+        if (
+          data.gridPreset &&
+          GRID_PRESETS[data.gridPreset] &&
+          data.gridPreset !== state.homeState.gridPreset
+        ) {
+          const hasVisibleViewport =
+            typeof window !== "undefined" && !document.hidden && (window.innerWidth || 0) >= 200;
+          state.homeState = reflowStateForGridPreset(
+            state.homeState,
+            data.gridPreset,
+            hasVisibleViewport ? getActiveGridDimensions(data.gridPreset) : null
+          );
+          layoutChanged = true;
+        }
+        if (
+          data.iconSize &&
+          ICON_SIZES.includes(data.iconSize) &&
+          data.iconSize !== state.homeState.iconSize
+        ) {
+          state.homeState.iconSize = data.iconSize;
+          layoutChanged = true;
+        }
+        if (
+          data.searchPosition &&
+          SEARCH_POSITIONS.includes(data.searchPosition) &&
+          data.searchPosition !== state.homeState.searchPosition
+        ) {
+          state.homeState.searchPosition = data.searchPosition;
+          layoutChanged = true;
+        }
       }
       if (layoutChanged) {
         syncGridRootAttributes();
@@ -5314,6 +5912,17 @@ function subscribeToBridgeUpdates() {
       state.engines = Array.isArray(data.engines) ? data.engines : state.engines;
       state.currentEngine = data.currentEngine ?? state.currentEngine;
       searchController?.setEngines?.(state.engines, state.currentEngine);
+      widgetManager?.updateSearchEngines?.({
+        engines: state.engines,
+        currentEngine: state.currentEngine,
+      });
+    } else if (type === "FocusSearch") {
+      focusHomeSearch();
+    } else if (type === "AutoFocusSearchUpdated" && data) {
+      state.autoFocusSearch = Boolean(data.autoFocusSearch);
+      if (state.drawerOpen && state.drawerTab === "appearance") {
+        renderCustomizeAppearancePanel();
+      }
     } else if (type === "EssentialsUpdated" && data) {
       state.essentials = Array.isArray(data)
         ? { enabled: true, apps: data }
@@ -5330,16 +5939,25 @@ function subscribeToBridgeUpdates() {
         renderCustomizeLibraryPanel();
       }
     } else if (type === "HomeStateUpdated" && data) {
+      if (data.workspaceId && state.workspaceId && data.workspaceId !== state.workspaceId) {
+        return;
+      }
       const incoming = data.homeState || data;
       if (incoming?.rev && incoming.rev === state.lastLocalSaveRev) {
         return;
       }
+      state.hydratedFromParent = true;
+      state.homeStateReadError = false;
       state.homeState = normalizeHomeState(
         incoming,
         state.homeState.gridPreset,
         state.homeState.iconSize,
         state.essentials?.apps,
         state.homeState.searchPosition
+      );
+      state.lastLocalSaveRev = Math.max(
+        state.lastLocalSaveRev || 0,
+        Number(state.homeState.rev) || 0
       );
       if (!state.editMode) {
         state.homeState = trimTrailingBlankPages(state.homeState, state.keepBlankPageId);
@@ -5357,18 +5975,127 @@ function subscribeToBridgeUpdates() {
 // ============================================================================
 
 async function fetchInitialStateWithRetry() {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const waits = [80, 160, 250, 400, 0];
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      return await request("GetInitialState", {}, attempt === 0 ? 1200 : 4000);
-    } catch (_) {
-      await new Promise((r) => setTimeout(r, 80));
+      const res = await request("GetInitialState", {}, attempt === 0 ? 1200 : 4000);
+      if (res) return res;
+    } catch (_) {}
+    if (waits[attempt] > 0) {
+      await new Promise((r) => setTimeout(r, waits[attempt]));
     }
   }
   return null;
 }
 
+function collectHomeQuickAccessApps() {
+  const out = [];
+  const seen = new Set();
+  for (const page of state.homeState?.pages || []) {
+    for (const item of page?.items || []) {
+      if (!item) continue;
+      if (item.type === "app" && item.app?.url) {
+        const key = String(item.app.url).trim().toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({
+            kind: "home",
+            title: String(item.app.title || item.app.url),
+            url: String(item.app.url),
+            icon: String(item.app.icon || ""),
+          });
+        }
+      } else if (item.type === "folder" && Array.isArray(item.apps)) {
+        for (const app of item.apps) {
+          if (!app?.url) continue;
+          const key = String(app.url).trim().toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push({
+              kind: "home",
+              title: String(app.title || app.url),
+              url: String(app.url),
+              icon: String(app.icon || ""),
+            });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function focusHomeSearch() {
+  if (state.drawerOpen || state.openFolderId || state.editMode) return false;
+  const focusedWidget = widgetManager?.focusSearchWidget?.(state.homeState?.activePage ?? 0);
+  if (focusedWidget) return true;
+  if (searchController) {
+    searchController.focus();
+    return true;
+  }
+  return false;
+}
+
+function migrateLegacySearchWidgetIfNeeded() {
+  if (!state.homeState || state.homeState.searchWidgetMigrated) return false;
+  const pages = state.homeState.pages || [];
+  const alreadyHasSearch = pages.some((p) =>
+    (p.items || []).some((it) => it && it.type === "widget" && it.widgetId === "builtin:search")
+  );
+  state.homeState.searchWidgetMigrated = true;
+  if (alreadyHasSearch || pages.length === 0) return true;
+
+  const { cols, rows } = getActiveGridDimensions(state.homeState.gridPreset);
+  const p0 = pages[0];
+  const colSpan = Math.min(4, cols);
+  const searchWidget = {
+    id: "widget-search-default",
+    type: "widget",
+    widgetId: "builtin:search",
+    col: 0,
+    row: 0,
+    colSpan,
+    rowSpan: 1,
+    settings: { showQuickStrip: true, transparentContainer: true },
+  };
+
+  if (canPlaceItem(p0.items, searchWidget, cols, rows)) {
+    p0.items.unshift(searchWidget);
+    return true;
+  }
+
+  // Try shifting page-0 items down by 1 row if all items fit cleanly
+  const maxRow = p0.items.reduce(
+    (m, it) => Math.max(m, (Number(it.row) || 0) + (Number(it.rowSpan) || 1)),
+    0
+  );
+  if (maxRow + 1 <= rows + 1) {
+    for (const it of p0.items) {
+      it.row = (Number(it.row) || 0) + 1;
+    }
+    p0.items.unshift(searchWidget);
+    return true;
+  }
+
+  const slot = findNearestFreeSlot(p0.items, cols, rows + 2, 0, 0, colSpan, 1);
+  if (slot) {
+    p0.items.unshift({ ...searchWidget, ...slot });
+  }
+  return true;
+}
+
 async function bootHomeScreen() {
   cacheDom();
+  document.documentElement?.setAttribute?.("data-search-widget-mode", "true");
+  wallpaperEngine = createWallpaperEngine({
+    canvas: dom.wallpaperEngineCanvas,
+    win: window,
+    doc: document,
+  });
+  if (typeof window !== "undefined") {
+    window.__mozaikaWallpaperEngine = wallpaperEngine;
+    window.addEventListener("beforeunload", () => wallpaperEngine?.destroy?.(), { once: true });
+  }
   bindGlobalUIEvents();
   subscribeToBridgeUpdates();
 
@@ -5381,6 +6108,7 @@ async function bootHomeScreen() {
     onRemoveWidget: handleRemoveWidget,
     onOpenSettingsModal: () => {
       searchController?.closeDropdown?.();
+      widgetManager?.closeSearchDropdowns?.();
       closeContextMenu();
     },
     onWidgetsChanged: (widgets) => {
@@ -5390,16 +6118,23 @@ async function bootHomeScreen() {
       }
     },
     onOpenUrl: (url) => launchAppUrl({ url }, { newTab: true }),
+    searchContext: {
+      getEngines: () => state.engines,
+      getCurrentEngine: () => state.currentEngine,
+      getHomeItems: () => collectHomeQuickAccessApps(),
+      onBeforeNavigate: ({ pillEl }) => triggerSearchLaunchTransition(pillEl),
+    },
   });
 
-  const initData = await fetchInitialStateWithRetry();
-
-  if (initData) {
+  const applyLoadedInitialData = (initData) => {
+    state.workspaceId = String(initData.workspaceId || state.workspaceId || "ws-default");
     if (initData.theme) {
       applyTheme(initData.theme);
     } else {
       applyTheme(buildFallbackTheme());
     }
+    state.autoFocusSearch =
+      typeof initData.autoFocusSearch === "boolean" ? initData.autoFocusSearch : true;
     state.essentials = Array.isArray(initData.essentials)
       ? { enabled: true, apps: initData.essentials }
       : { enabled: initData.essentials?.enabled !== false, apps: initData.essentials?.apps || [] };
@@ -5408,10 +6143,32 @@ async function bootHomeScreen() {
     state.installedWidgets = Array.isArray(initData.widgets) ? initData.widgets : [];
     widgetManager?.setInstalledWidgets?.(state.installedWidgets);
 
-    const fallbackPreset = initData.gridPreset || initData.homeState?.gridPreset || "5x4";
-    const fallbackIcon = initData.iconSize || initData.homeState?.iconSize || "medium";
-    const fallbackSearchPos = initData.searchPosition || initData.homeState?.searchPosition || "top";
+    if (initData.homeStateReadError === true) {
+      state.homeStateReadError = true;
+      state.hydratedFromParent = false;
+      state.homeState = createDefaultHomeState({
+        gridPreset: initData.gridPreset || "5x4",
+        iconSize: initData.iconSize || "medium",
+        searchPosition: initData.searchPosition || "top",
+        essentials: state.essentials.apps,
+      });
+      showToast("Home layout temporarily unreadable — retrying");
+      return { needsAutoSeedSave: false, needsMigrationSave: false };
+    }
+
+    state.hydratedFromParent = true;
+    state.homeStateReadError = false;
     const hadSaved = Boolean(initData.homeState?.pages?.length);
+    const fallbackPreset = hadSaved
+      ? initData.homeState.gridPreset || initData.gridPreset || "5x4"
+      : initData.gridPreset || "5x4";
+    const fallbackIcon = hadSaved
+      ? initData.homeState.iconSize || initData.iconSize || "medium"
+      : initData.iconSize || "medium";
+    const fallbackSearchPos = hadSaved
+      ? initData.homeState.searchPosition || initData.searchPosition || "top"
+      : initData.searchPosition || "top";
+
     state.homeState = normalizeHomeState(
       initData.homeState,
       fallbackPreset,
@@ -5419,41 +6176,113 @@ async function bootHomeScreen() {
       state.essentials.apps,
       fallbackSearchPos
     );
-    if (initData.gridPreset && GRID_PRESETS[initData.gridPreset] && state.homeState.gridPreset !== initData.gridPreset) {
-      state.homeState = reflowStateForGridPreset(
-        state.homeState,
-        initData.gridPreset,
-        getActiveGridDimensions(initData.gridPreset)
-      );
-    }
-    if (initData.iconSize && ICON_SIZES.includes(initData.iconSize) && state.homeState.iconSize !== initData.iconSize) {
-      state.homeState.iconSize = initData.iconSize;
-    }
-    if (
-      initData.searchPosition &&
-      SEARCH_POSITIONS.includes(initData.searchPosition) &&
-      state.homeState.searchPosition !== initData.searchPosition
-    ) {
-      state.homeState.searchPosition = initData.searchPosition;
-    }
-    state.homeState = trimTrailingBlankPages(state.homeState);
+    state.lastLocalSaveRev = Number(state.homeState.rev) || 0;
+
     if (!hadSaved) {
-      persistHomeState({ immediate: true });
+      if (initData.gridPreset && GRID_PRESETS[initData.gridPreset] && state.homeState.gridPreset !== initData.gridPreset) {
+        state.homeState = reflowStateForGridPreset(
+          state.homeState,
+          initData.gridPreset,
+          getActiveGridDimensions(initData.gridPreset)
+        );
+      }
+      if (initData.iconSize && ICON_SIZES.includes(initData.iconSize) && state.homeState.iconSize !== initData.iconSize) {
+        state.homeState.iconSize = initData.iconSize;
+      }
+      if (
+        initData.searchPosition &&
+        SEARCH_POSITIONS.includes(initData.searchPosition) &&
+        state.homeState.searchPosition !== initData.searchPosition
+      ) {
+        state.homeState.searchPosition = initData.searchPosition;
+      }
+    }
+
+    const migrated = migrateLegacySearchWidgetIfNeeded();
+    state.homeState = trimTrailingBlankPages(state.homeState);
+    return {
+      needsAutoSeedSave: !hadSaved,
+      needsMigrationSave: hadSaved && migrated,
+    };
+  };
+
+  const scheduleBackgroundHydrationRetry = (delayMs = 1500) => {
+    clearTimeout(backgroundHydrateTimer);
+    backgroundHydrateTimer = setTimeout(async () => {
+      backgroundHydrateTimer = null;
+      if (state.hydratedFromParent && !state.homeStateReadError) return;
+      try {
+        const retryData = await request("GetInitialState", {}, 3000);
+        if (!retryData) {
+          scheduleBackgroundHydrationRetry(2500);
+          return;
+        }
+        const { needsAutoSeedSave, needsMigrationSave } = applyLoadedInitialData(retryData);
+        renderGridAndFooter();
+        if (needsAutoSeedSave) {
+          persistHomeState({ immediate: true, isAutoSeed: true });
+        } else if (needsMigrationSave) {
+          persistHomeState({ immediate: true });
+        } else if (state.homeStateReadError) {
+          scheduleBackgroundHydrationRetry(2500);
+        }
+      } catch (_) {
+        scheduleBackgroundHydrationRetry(2500);
+      }
+    }, delayMs);
+  };
+
+  const initData = await fetchInitialStateWithRetry();
+  let needsAutoSeedSave = false;
+  let needsMigrationSave = false;
+
+  if (initData) {
+    ({ needsAutoSeedSave, needsMigrationSave } = applyLoadedInitialData(initData));
+    if (state.homeStateReadError) {
+      scheduleBackgroundHydrationRetry(1500);
     }
   } else {
+    state.hydratedFromParent = false;
+    state.homeStateReadError = false;
     applyTheme(buildFallbackTheme());
     state.homeState = createDefaultHomeState();
-  }
-
-  if (dom.searchMount) {
-    searchController = mountSearchBar(dom.searchMount, bridge, {
-      engines: state.engines,
-      currentEngine: state.currentEngine,
-      onBeforeNavigate: ({ pillEl }) => triggerSearchLaunchTransition(pillEl),
-    });
+    scheduleBackgroundHydrationRetry(1200);
   }
 
   renderGridAndFooter();
+
+  if (needsAutoSeedSave) {
+    persistHomeState({ immediate: true, isAutoSeed: true });
+  } else if (needsMigrationSave) {
+    persistHomeState({ immediate: true });
+  }
+
+  if (state.autoFocusSearch && !document.hidden) {
+    requestAnimationFrame(() => {
+      if (state.autoFocusSearch && !document.hidden) {
+        focusHomeSearch();
+      }
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.autoFocusSearch) {
+      requestAnimationFrame(() => {
+        if (!document.hidden && state.autoFocusSearch) {
+          focusHomeSearch();
+        }
+      });
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = String(e.target?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || e.target?.isContentEditable) return;
+    if (focusHomeSearch()) {
+      e.preventDefault();
+    }
+  });
 }
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {

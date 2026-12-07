@@ -34,22 +34,21 @@
   const PEEK_EDGE_PCT = 16;   // 16% visible peeking strip
   const PEEK_THRESHOLD_PCT = 28;
 
-  const MOZAIKA_TOOLBAR_BUTTONS = [
-    { id: "back", pref: "mozaika.toolbar.showBack", label: "Back Button", defaultVal: true },
-    { id: "forward", pref: "mozaika.toolbar.showForward", label: "Forward Button", defaultVal: true },
-    { id: "reload", pref: "mozaika.toolbar.showReload", label: "Reload / Stop", defaultVal: true },
-    { id: "home", pref: "mozaika.toolbar.showHome", label: "Home Button", defaultVal: false },
-    { id: "sidebar", pref: "mozaika.toolbar.showSidebar", label: "Sidebar Button", defaultVal: true },
-    { id: "split", pref: "mozaika.toolbar.showSplit", label: "Split View Button", defaultVal: true },
-    { id: "palette", pref: "mozaika.toolbar.showPalette", label: "Material You Palette", defaultVal: true },
-    { id: "birdseye", pref: "mozaika.toolbar.showBirdseye", label: "Bird's-Eye Overview", defaultVal: true },
-    { id: "media", pref: "mozaika.toolbar.showMedia", label: "Media Player Button", defaultVal: true },
-    { id: "extensions", pref: "mozaika.toolbar.showExtensions", label: "Extensions Button", defaultVal: true },
-    { id: "downloads", pref: "mozaika.toolbar.showDownloads", label: "Downloads Button", defaultVal: true },
-    { id: "bookmarks", pref: "mozaika.toolbar.showBookmarks", label: "Bookmarks Star", defaultVal: true },
-    { id: "appmenu", pref: "mozaika.toolbar.showAppMenu", label: "Application Menu (☰)", defaultVal: true },
+  const LEGACY_TOOLBAR_HIDE_BTN_IDS = [
+    "back",
+    "forward",
+    "reload",
+    "home",
+    "sidebar",
+    "split",
+    "palette",
+    "birdseye",
+    "media",
+    "extensions",
+    "downloads",
+    "bookmarks",
+    "appmenu",
   ];
-  win.MOZAIKA_TOOLBAR_BUTTONS = MOZAIKA_TOOLBAR_BUTTONS;
 
   const MOZAIKA_SCROLL_MSD_KEYS = [
     "general.smoothScroll.msdPhysics.continuousMotionMaxDeltaMS",
@@ -210,6 +209,10 @@
       this.sidebarRailExpandOnHover = this.getPrefBool("mozaika.sidebar.railExpandOnHover", true);
       this.compactTopbar = this.getPrefBool("mozaika.compact.topbar", false);
       this.compactTopbarStyle = this.getCompactTopbarStyle();
+      this.horizontalTabbarAutoHide = this.isHorizontalTabbarAutoHide();
+      this.horizontalTabbarAutohideStyle = this.getHorizontalTabbarAutohideStyle();
+      this.railScale = this.getRailScale();
+      this.horizontalTabbarScale = this.getHorizontalTabbarScale();
       this._suppressCompactObserver = 0;
       this._compactPrefObserver = null;
       this._sidebarHovered = false;
@@ -222,6 +225,7 @@
       this._splitDockHideTimer = null;
       this._sidebarHoveredByMouse = false;
       this._activeToolbarPopups = new Set();
+      this._lastMouseClientX = -9999;
       this._lastMouseClientY = 9999;
 
       // Drag and drop to split view from Vertical Tabs
@@ -304,16 +308,24 @@
       this._boundWindowUnload = () => {
         if (!this._isClosingWindow && !this._isDestroyed) {
           try {
+            this.persistLastActiveTabSnapshot?.({ force: true });
             this.syncFolderSplitPersistence?.();
             if (this._sessionFlushTimer) {
               this.win.clearTimeout?.(this._sessionFlushTimer);
               this._sessionFlushTimer = null;
             }
-            const saver = this.getSessionSaver?.();
-            if (typeof saver?.run === "function") {
-              saver.run();
-            } else {
-              this.getSessionStore()?.saveStateDelayed?.(this.win);
+            // During full application shutdown (RunState.isQuitting / isClosing),
+            // let SessionStore.#uninit() perform the single authoritative write to
+            // sessionstore.jsonlz4 instead of racing with a competing SessionSaver.run().
+            const runState = this.getSessionRunState?.();
+            const isAppShutdown = Boolean(runState && (runState.isQuitting || runState.isClosing));
+            if (!isAppShutdown) {
+              const saver = this.getSessionSaver?.();
+              if (typeof saver?.run === "function") {
+                saver.run();
+              } else {
+                this.getSessionStore()?.saveStateDelayed?.(this.win);
+              }
             }
           } catch (_) {}
         }
@@ -346,6 +358,13 @@
       );
       this.debloat = DebloatMgr ? new DebloatMgr(this) : null;
       this.win.gMozaikaDebloat = this.debloat;
+
+      const ContextMenuMgr = this.resolveSubmoduleClass(
+        "MozaikaContextMenuManager",
+        "resource://mozaika/src/browser/components/contextmenu/MozaikaContextMenuManager.sys.mjs"
+      );
+      this.contextMenu = ContextMenuMgr ? new ContextMenuMgr(this) : null;
+      this.win.gMozaikaContextMenu = this.contextMenu;
 
       const BirdsEyeMgr = this.resolveSubmoduleClass(
         "MozaikaBirdsEyeManager",
@@ -470,20 +489,34 @@
       if (this._topbarHeightPending) return;
       this._topbarHeightPending = true;
       this.win
-        .promiseDocumentFlushed(() => this.measureTopbarHeight())
-        .then((height) => {
+        .promiseDocumentFlushed(() => ({
+          height: this.measureTopbarHeight(),
+          menubarHeight: this.measureMenubarHeight(),
+        }))
+        .then(({ height, menubarHeight }) => {
           this._topbarHeightPending = false;
-          if (!height) return;
           this.win.requestAnimationFrame(() => {
+            const docStyle = this.doc.documentElement?.style;
+            if (!docStyle) return;
+            const mbVal = Math.max(0, Math.round(menubarHeight || 0));
+            const nextMbProp = `${mbVal}px`;
+            if (
+              this._menubarHeight !== mbVal ||
+              docStyle.getPropertyValue("--mozaika-menubar-height") !== nextMbProp
+            ) {
+              this._menubarHeight = mbVal;
+              docStyle.setProperty("--mozaika-menubar-height", nextMbProp);
+            }
+            if (!height) return;
             const nextProp = `${height}px`;
             if (
               this._topbarHeight === height &&
-              this.doc.documentElement?.style?.getPropertyValue("--mozaika-topbar-height") === nextProp
+              docStyle.getPropertyValue("--mozaika-topbar-height") === nextProp
             ) {
               return;
             }
             this._topbarHeight = height;
-            this.doc.documentElement?.style?.setProperty("--mozaika-topbar-height", nextProp);
+            docStyle.setProperty("--mozaika-topbar-height", nextProp);
           });
         })
         .catch(() => {
@@ -828,6 +861,17 @@
       }
       if (clearBootSnapshot) {
         this._bootSplitCacheSnapshot = [];
+      this._bootLastActiveTabSnapshot = null;
+      this._startupSelectedTabRestored = false;
+      try {
+        const rawLastActive = this.getPrefString("mozaika.session.lastActiveTab", "");
+        if (rawLastActive) {
+          const parsedLastActive = JSON.parse(rawLastActive);
+          if (parsedLastActive && typeof parsedLastActive === "object") {
+            this._bootLastActiveTabSnapshot = parsedLastActive;
+          }
+        }
+      } catch (_) {}
         try {
           for (const t of Array.from(this.win.gBrowser?.tabs || [])) {
             try {
@@ -851,8 +895,251 @@
       }
     }
 
+    persistLastActiveTabSnapshot({ force = false } = {}) {
+      if (this._isDestroyed || this._isClosingWindow || this.win?.closed) return;
+      if (
+        !force &&
+        (this._isRestoringSession ||
+          this._awaitingSessionRestore ||
+          this._isSwitchingWorkspace ||
+          (this._bootLastActiveTabSnapshot && !this._startupSelectedTabRestored))
+      ) {
+        return;
+      }
+      const gBrowser = this.win?.gBrowser;
+      const sel = gBrowser?.selectedTab;
+      if (!sel || sel.closing) return;
+
+      const isPinned = Boolean(sel.pinned || sel.getAttribute?.("pinned") === "true");
+      const isFolder = Boolean(this.isTabInFolder?.(sel));
+      const isHome = Boolean(
+        !isPinned &&
+          !isFolder &&
+          !sel.group &&
+          !sel.splitview &&
+          (this.isHomeTab?.(sel) ||
+            this.isEligibleHomeTab?.(sel, { requireExplicitHomeURI: true }))
+      );
+      const url = String(
+        this.getTabPersistenceUrl?.(sel) || sel.linkedBrowser?.currentURI?.spec || ""
+      );
+      const normalizeFolderUrl = (raw) => {
+        const s = String(raw || "").trim();
+        if (!s || s === "about:blank") return "";
+        return s.endsWith("/") && s.length > 8 ? s.slice(0, -1) : s;
+      };
+      const unloadedFolderUrls = [];
+      for (const t of Array.from(gBrowser.tabs || [])) {
+        if (!t || t.closing || !this.isTabInFolder?.(t)) continue;
+        if (t === sel || t.selected) {
+          this._deleteCustomTabValue?.(t, "mozaika-folder-unloaded");
+        } else if (this.isTabUnloaded?.(t)) {
+          this._setCustomTabValue?.(t, "mozaika-folder-unloaded", "1");
+          const rawU = String(
+            this.getTabPersistenceUrl?.(t) || t.linkedBrowser?.currentURI?.spec || ""
+          );
+          if (rawU && rawU !== "about:blank" && unloadedFolderUrls.length < 64) {
+            unloadedFolderUrls.push(rawU);
+          }
+        }
+      }
+
+      const snapshot = {
+        wsId: this.getActiveWorkspaceId?.() || "ws-default",
+        isHome,
+        isFolder,
+        isPinned,
+        essentialId: sel.getAttribute?.("mozaika-essential-id") || "",
+        url,
+        unloadedFolderUrls,
+        savedAt: Date.now(),
+      };
+      try {
+        this.setPrefString?.("mozaika.session.lastActiveTab", JSON.stringify(snapshot));
+        if (force) {
+          this.getServices()?.prefs?.savePrefFile?.(null);
+        }
+      } catch (_) {}
+    }
+
+    reunloadAccidentalStartupFolderTabs() {
+      if (this._isDestroyed || this._isClosingWindow || this.win?.closed) return 0;
+      const gBrowser = this.win?.gBrowser;
+      if (!gBrowser?.tabs) return 0;
+      const urlSet = this._startupUnloadedFolderUrlSet;
+      const normalizeUrl = (raw) => {
+        const s = String(raw || "").trim();
+        if (!s || s === "about:blank") return "";
+        return s.endsWith("/") && s.length > 8 ? s.slice(0, -1) : s;
+      };
+      const toUnload = [];
+      for (const tab of Array.from(gBrowser.tabs || [])) {
+        if (
+          !tab ||
+          tab.closing ||
+          tab === gBrowser.selectedTab ||
+          tab._mozaikaUserActivatedAfterStartup
+        ) {
+          continue;
+        }
+        if (!this.isTabInFolder?.(tab) || this.isTabUnloaded?.(tab)) continue;
+        const taggedUnloaded = this._getCustomTabValue?.(tab, "mozaika-folder-unloaded") === "1";
+        let matchedByUrl = false;
+        if (!taggedUnloaded && urlSet && urlSet.size > 0) {
+          const rawUrl = String(
+            this.getTabPersistenceUrl?.(tab) || tab.linkedBrowser?.currentURI?.spec || ""
+          );
+          const normUrl = normalizeUrl(rawUrl);
+          matchedByUrl = Boolean((rawUrl && urlSet.has(rawUrl)) || (normUrl && urlSet.has(normUrl)));
+        }
+        if (taggedUnloaded || matchedByUrl) {
+          toUnload.push(tab);
+        }
+      }
+      if (toUnload.length > 0) {
+        this.unloadTabsInternal?.(toUnload, null, { silent: true });
+      }
+      return toUnload.length;
+    }
+
+    restoreStartupSelectedTabFromSnapshot() {
+      if (this._startupSelectedTabRestored || this._isDestroyed || this._isClosingWindow) {
+        return false;
+      }
+      const snap = this._bootLastActiveTabSnapshot;
+      this._startupSelectedTabRestored = true;
+      this._bootLastActiveTabSnapshot = null;
+
+      const gBrowser = this.win?.gBrowser;
+      if (!gBrowser?.tabs) return false;
+
+      const normalizeUrl = (raw) => {
+        const s = String(raw || "").trim();
+        if (!s || s === "about:blank") return "";
+        return s.endsWith("/") && s.length > 8 ? s.slice(0, -1) : s;
+      };
+      const unloadedUrlSet = new Set();
+      if (Array.isArray(snap?.unloadedFolderUrls)) {
+        for (const u of snap.unloadedFolderUrls) {
+          if (!u) continue;
+          unloadedUrlSet.add(u);
+          const norm = normalizeUrl(u);
+          if (norm) unloadedUrlSet.add(norm);
+        }
+      }
+      this._startupUnloadedFolderUrlSet = unloadedUrlSet;
+
+      if (!snap || typeof snap !== "object") {
+        this.reunloadAccidentalStartupFolderTabs();
+        return false;
+      }
+
+      const activeWsId = this.getActiveWorkspaceId?.() || "ws-default";
+      if (this.isWorkspacesEnabled?.() && snap.wsId && snap.wsId !== activeWsId) {
+        this.reunloadAccidentalStartupFolderTabs();
+        return false;
+      }
+
+      const sel = gBrowser.selectedTab;
+      let switchedSelection = false;
+
+      // Case 1: Previous session ended on Mozaika Home (`about:newtab` / `about:home`),
+      // which Firefox's SessionStore drops on shutdown — falling back to tab index 0 (often a folder tab!).
+      if (snap.isHome && this.isMozaikaHomeEnabled?.()) {
+        const alreadyHome = Boolean(
+          sel &&
+            !sel.closing &&
+            !this.isTabInFolder?.(sel) &&
+            (this.isHomeTab?.(sel) ||
+              this.isEligibleHomeTab?.(sel, { requireExplicitHomeURI: true }))
+        );
+        if (!alreadyHome) {
+          const homeTab = this.openHomePage?.();
+          if (homeTab) {
+            switchedSelection = true;
+          }
+        }
+      } else if (!snap.isHome && !snap.isFolder && sel && this.isTabInFolder?.(sel)) {
+        // Case 2: Previous session ended on a non-folder tab (normal, <tab-group>, or pinned essential),
+        // yet Firefox startup landed on a folder tab at index 0.
+        const tabs = Array.from(gBrowser.tabs || []).filter((t) => t && !t.closing && t !== sel);
+        let target = null;
+        if (snap.isPinned && snap.essentialId) {
+          target =
+            tabs.find((t) => t.getAttribute?.("mozaika-essential-id") === snap.essentialId) ||
+            null;
+        }
+        if (!target && snap.url && snap.url !== "about:blank") {
+          target =
+            tabs.find((t) => {
+              if (this.isTabInFolder?.(t)) return false;
+              if (
+                this.isWorkspacesEnabled?.() &&
+                !t.pinned &&
+                this.getTabWorkspaceId?.(t) !== activeWsId
+              ) {
+                return false;
+              }
+              const u = String(
+                this.getTabPersistenceUrl?.(t) || t.linkedBrowser?.currentURI?.spec || ""
+              );
+              return u === snap.url;
+            }) || null;
+        }
+        if (!target) {
+          target =
+            tabs.find(
+              (t) =>
+                this.isRealNormalTab?.(t) &&
+                !this.isTabInFolder?.(t) &&
+                !this.isHomeTab?.(t) &&
+                (!this.isWorkspacesEnabled?.() || this.getTabWorkspaceId?.(t) === activeWsId)
+            ) || null;
+        }
+        if (target && target !== sel) {
+          this._isInternalTabSelect = true;
+          try {
+            gBrowser.selectedTab = target;
+            this._currentActiveTab = target;
+          } catch (_) {
+          } finally {
+            this._isInternalTabSelect = false;
+          }
+          switchedSelection = true;
+          this.syncHomeButtonActiveState?.();
+          this.syncAllFolders?.();
+        }
+      }
+
+      // Always sweep ALL non-selected folder tabs that were unloaded in the previous session
+      // (even when Firefox already opened on the user's last active tab after booting tab[0]).
+      this.reunloadAccidentalStartupFolderTabs();
+      if (typeof this.win?.setTimeout === "function") {
+        if (this._startupUnloadedSweepTimer) {
+          this.win.clearTimeout?.(this._startupUnloadedSweepTimer);
+        }
+        this._startupUnloadedSweepTimer = this.win.setTimeout(() => {
+          this._startupUnloadedSweepTimer = null;
+          this.reunloadAccidentalStartupFolderTabs();
+          this._startupUnloadedFolderUrlSet = null;
+        }, 650);
+      }
+      return switchedSelection;
+    }
+
     init() {
       this._bootSplitCacheSnapshot = [];
+      this._bootLastActiveTabSnapshot = null;
+      this._startupSelectedTabRestored = false;
+      try {
+        const rawLastActive = this.getPrefString("mozaika.session.lastActiveTab", "");
+        if (rawLastActive) {
+          const parsedLastActive = JSON.parse(rawLastActive);
+          if (parsedLastActive && typeof parsedLastActive === "object") {
+            this._bootLastActiveTabSnapshot = parsedLastActive;
+          }
+        }
+      } catch (_) {}
       for (const prefKey of ["mozaika.splitView.sessionCache", "mozaika.folders.splitCache"]) {
         try {
           const parsed = JSON.parse(this.getPrefString(prefKey, "[]"));
@@ -961,6 +1248,7 @@
 
       if (this.win.gBrowser?.tabContainer) {
         const tc = this.win.gBrowser.tabContainer;
+        this.installTabDragAndDropPatch(tc);
         tc.addEventListener("mousedown", this._boundMouseDown, true);
         tc.addEventListener("dragstart", this._boundDragStart, true);
         tc.addEventListener("dragend", this._boundDragEnd, false);
@@ -1009,6 +1297,7 @@
               }
               if (!promoted && tab === gBrowser?.selectedTab) {
                 this.syncHomeButtonActiveState();
+                this.syncHorizontalNavControlStates?.();
               }
               this.syncInternalTabFavicon?.(tab);
             }
@@ -1116,12 +1405,17 @@
         this.recoverExistingSplitPanelsOnInit();
       } catch (_) {}
       try {
-        if (this.isWorkspacesEnabled?.()) {
+        if (this.isWorkspacesEnabled?.() && !this._isRestoringSession) {
           this.reconcileRestoredWorkspaceAssignments?.();
         }
       } catch (_) {}
       try {
         this._reconcileStartupTabsAndHome();
+      } catch (_) {}
+      try {
+        if (!this._isRestoringSession && !this._awaitingSessionRestore) {
+          this.restoreStartupSelectedTabFromSnapshot?.();
+        }
       } catch (_) {}
       try {
         if (this.isWorkspacesEnabled?.()) {
@@ -1633,6 +1927,526 @@
     }
 
     /**
+     * Checks whether a tab-strip drag-and-drop item is visually hidden via Mozaika CSS
+     * (sleeping/rail-hidden/collapsed folder tabs, workspace-hidden tabs/groups, hidden Home tabs).
+     * Pinned items are always preserved so Firefox's `dragAndDropElements.slice(pinnedTabCount)`
+     * stays aligned with `gBrowser.pinnedTabCount`.
+     */
+    _isDragAndDropElementHidden(el, { hasRealLayout = false } = {}) {
+      if (!el) return true;
+      if (el.pinned || el.getAttribute?.("pinned") === "true" || el.group?.pinned) {
+        return false;
+      }
+      if (el.closing || el.hidden || (el.visible === false && !el.hasAttribute?.("mozaika-tg-peek-tab"))) return true;
+      if (
+        el.getAttribute?.("mozaika-workspace-hidden") === "true" ||
+        el.getAttribute?.("mozaika-home-hidden") === "true" ||
+        el.getAttribute?.("aria-hidden") === "true"
+      ) {
+        return true;
+      }
+      if (el.classList?.contains?.("tab-group-label")) {
+        const grp = el.group || el.closest?.("tab-group");
+        if (
+          !grp ||
+          grp.hidden ||
+          grp.getAttribute?.("mozaika-workspace-hidden") === "true"
+        ) {
+          return true;
+        }
+        return false;
+      }
+      if (el.group && (el.group.hidden || el.group.getAttribute?.("mozaika-workspace-hidden") === "true")) {
+        return true;
+      }
+      const isSelected = Boolean(
+        el.selected ||
+          el.visuallySelected ||
+          el.multiselected ||
+          el.hasAttribute?.("selected") ||
+          el.hasAttribute?.("visuallyselected") ||
+          el.hasAttribute?.("multiselected")
+      );
+      if (el.localName === "tab-split-view-wrapper") {
+        const svTabs = Array.from(el.children || []).filter((c) => c?.localName === "tab" && !c.closing);
+        if (svTabs.length > 0 && svTabs.every((t) => this._isDragAndDropElementHidden(t, { hasRealLayout: false }))) {
+          return true;
+        }
+      }
+      const fid = this.getTabFolderId?.(el) || "";
+      if (fid && !isSelected) {
+        if (el.getAttribute?.("mozaika-folder-rail-hidden") === "true") {
+          return true;
+        }
+        const isRailFolder = Boolean(this.isAnyRailFolderMode?.());
+        const isCollapsedFolder = el.getAttribute?.("mozaika-folder-collapsed") === "true";
+        if (el.localName === "tab" && this.isTabUnloaded?.(el)) {
+          if (isRailFolder || isCollapsedFolder) {
+            return true;
+          }
+        }
+        if (!isRailFolder && isCollapsedFolder && !this.isVerticalTabsEnabled?.()) {
+          return true;
+        }
+      }
+      if (hasRealLayout && !el.hasAttribute?.("dragtarget")) {
+        const boxEl = el.classList?.contains?.("tab-group-label")
+          ? el.closest?.(".tab-group-label-container") || el
+          : el;
+        if (!boxEl.hasAttribute?.("dragtarget")) {
+          const r = this.getRectWithoutFlushing(boxEl);
+          if (r && r.width <= 0 && r.height <= 0) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    filterVisibleDragAndDropElements(rawList) {
+      if (!Array.isArray(rawList) || rawList.length === 0) return [];
+      const tc = this.win?.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      const tcRect = tc ? this.getRectWithoutFlushing(tc) : null;
+      const hasRealLayout = Boolean(tcRect && tcRect.width > 0 && tcRect.height > 0);
+      const filtered = [];
+      for (const el of rawList) {
+        if (!el) continue;
+        if (this._isDragAndDropElementHidden(el, { hasRealLayout })) continue;
+        filtered.push(el);
+      }
+      for (let i = 0; i < filtered.length; i++) {
+        try {
+          filtered[i].elementIndex = i;
+        } catch (_) {}
+      }
+      return filtered;
+    }
+
+    invalidateDragElementsCache() {
+      const tc = this.win?.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      if (!tc) return;
+      try {
+        tc._invalidateCachedVisibleTabs?.();
+      } catch (_) {}
+      try {
+        tc._invalidateCachedTabs?.();
+      } catch (_) {}
+    }
+
+    installTabDragAndDropPatch(tc) {
+      if (!tc || tc._mozaikaDragPatched) return;
+      tc._mozaikaDragPatched = true;
+      const self = this;
+
+      // 1. Filter CSS-hidden Mozaika items out of `tc.dragAndDropElements` so Firefox's
+      //    binary search (`getOverlappedElement`) & `elementIndex` stay strictly monotonic.
+      let origDesc = Object.getOwnPropertyDescriptor(tc, "dragAndDropElements");
+      let ownOrigDesc = Boolean(origDesc);
+      let proto = Object.getPrototypeOf(tc);
+      while (!origDesc && proto) {
+        origDesc = Object.getOwnPropertyDescriptor(proto, "dragAndDropElements");
+        proto = Object.getPrototypeOf(proto);
+      }
+      let customOverride = ownOrigDesc && "value" in origDesc ? origDesc.value : undefined;
+      this._dragPatchState = {
+        tc,
+        ownOrigDesc,
+        origDesc,
+        origUpdateStyles: null,
+        origStartTabDrag: null,
+        origAnimateTabMove: null,
+        dndObj: null,
+      };
+      try {
+        Object.defineProperty(tc, "dragAndDropElements", {
+          configurable: true,
+          enumerable: origDesc?.enumerable ?? true,
+          get() {
+            let raw;
+            if (customOverride !== undefined) {
+              raw = customOverride;
+            } else if (typeof origDesc?.get === "function") {
+              raw = origDesc.get.call(this);
+            } else {
+              raw = [];
+            }
+            if (!Array.isArray(raw)) return raw;
+            return self.filterVisibleDragAndDropElements(raw);
+          },
+          set(val) {
+            customOverride = val;
+          },
+        });
+      } catch (_) {}
+
+      // 2. Wrap `tc.tabDragAndDrop._updateTabStylesOnDrag` so dragging a tab or label inside a
+      //    `position: relative` <tab-group> (or display:contents folder strip) locks `[dragtarget]`
+      //    to its exact viewport coordinates relative to its actual `offsetParent` (zero jump/teleport!).
+      const dnd = tc.tabDragAndDrop;
+      if (dnd && typeof dnd._updateTabStylesOnDrag === "function" && !dnd._mozaikaStylesWrapped) {
+        const origUpdate = dnd._updateTabStylesOnDrag;
+        this._dragPatchState.dndObj = dnd;
+        this._dragPatchState.origUpdateStyles = origUpdate;
+        dnd._mozaikaStylesWrapped = true;
+        dnd._updateTabStylesOnDrag = function (tab, dropEffect) {
+          const resolveBox = (item) => {
+            if (!item) return null;
+            if (item.classList?.contains?.("tab-group-label")) {
+              return item.closest?.(".tab-group-label-container") || item;
+            }
+            return item;
+          };
+          const box = resolveBox(tab);
+          const alreadyDragTarget = Boolean(box?.hasAttribute?.("dragtarget"));
+          const preRect = !alreadyDragTarget && box ? self.getRectWithoutFlushing(box) : null;
+
+          const res = origUpdate.call(this, tab, dropEffect);
+
+          if (!alreadyDragTarget && preRect && (preRect.width > 0 || preRect.height > 0)) {
+            const movingTabs = tab?._dragData?.movingTabs || [tab];
+            const isVert = Boolean(tc.verticalMode || tc.getAttribute?.("orient") === "vertical");
+            for (const mItem of movingTabs) {
+              const mBox = resolveBox(mItem);
+              if (!mBox || !mBox.hasAttribute?.("dragtarget") || !mBox.style) continue;
+              try {
+                const op = mBox.offsetParent;
+                if (!op) continue;
+                const opRect =
+                  typeof op.getBoundingClientRect === "function"
+                    ? op.getBoundingClientRect()
+                    : self.getRectWithoutFlushing(op);
+                if (!opRect) continue;
+                const cs = self.win?.getComputedStyle?.(mBox);
+                const ml = parseFloat(cs?.marginLeft) || 0;
+                const mt = parseFloat(cs?.marginTop) || 0;
+                if (isVert) {
+                  if (op !== tc) {
+                    mBox.style.top = `${Math.round(preRect.top - opRect.top - mt)}px`;
+                  }
+                } else {
+                  mBox.style.left = `${Math.round(preRect.left - opRect.left - ml)}px`;
+                  mBox.style.top = `${Math.round(preRect.top - opRect.top - mt)}px`;
+                }
+              } catch (_) {}
+            }
+          }
+          return res;
+        };
+      }
+
+      // 3. Wrap `tc.tabDragAndDrop.startTabDrag` so when Horizontal Hover-Expand Rail collapses
+      //    a wave-expanded tab (172px/114px/76px -> 40px) on dragstart, `dragData.screenX` is
+      //    re-centered onto the collapsed 40px tile instead of stranding the tab behind the cursor.
+      if (dnd && typeof dnd.startTabDrag === "function" && !dnd._mozaikaStartWrapped) {
+        const origStartTabDrag = dnd.startTabDrag;
+        this._dragPatchState.dndObj = dnd;
+        this._dragPatchState.origStartTabDrag = origStartTabDrag;
+        dnd._mozaikaStartWrapped = true;
+        dnd.startTabDrag = function (event, tab, opts) {
+          const res = origStartTabDrag.call(this, event, tab, opts);
+          try {
+            const isVert = Boolean(tc.verticalMode || tc.getAttribute?.("orient") === "vertical");
+            if (tab?._dragData && !opts?.fromTabList) {
+              // Snapshot pre-drag unshifted <tab-group> bounds BEFORE _updateTabStylesOnDrag
+              // switches [dragtarget] to position:absolute (which shrinks the flex container).
+              const asb = tc.arrowScrollbox || self.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+              const groupRects = new Map();
+              for (const g of asb?.querySelectorAll?.("tab-group") || []) {
+                const gr = self.getRectWithoutFlushing(g);
+                if (gr && (isVert ? gr.height > 0 : gr.width > 0)) {
+                  groupRects.set(g, {
+                    start: isVert ? gr.top : gr.left,
+                    end: isVert ? gr.bottom : gr.right,
+                  });
+                }
+              }
+              tab._dragData._mozaikaGroupRects = groupRects;
+            }
+            if (!isVert && tab?._dragData && !opts?.fromTabList) {
+              const box = tab.classList?.contains?.("tab-group-label")
+                ? tab.closest?.(".tab-group-label-container") || tab
+                : tab.splitview || tab;
+              const boxRect = box ? self.getRectWithoutFlushing(box) : null;
+              const boxWidth = boxRect?.width || 0;
+              const boxScreenStart =
+                typeof box?.screenX === "number" && box.screenX !== 0
+                  ? box.screenX
+                  : (self.win?.mozInnerScreenX || 0) + (boxRect?.left || 0);
+              if (
+                boxWidth > 0 &&
+                typeof event?.screenX === "number" &&
+                (event.screenX < boxScreenStart || event.screenX > boxScreenStart + boxWidth)
+              ) {
+                tab._dragData.screenX = boxScreenStart + boxWidth / 2;
+                tab._dragData.offsetX = Math.round(boxWidth / 2);
+              }
+            }
+          } catch (_) {}
+          return res;
+        };
+      }
+
+      // 4. Wrap `tc.tabDragAndDrop._animateTabMove` to eliminate Firefox's 0px trailing-slot
+      //    deadzone on expanded <tab-group>s (where moveOverThreshold=0.5 & groupingThreshold=0.5
+      //    immediately ungroup the moment the last tab shifts) and stop movingtab-addToGroup flicker.
+      if (dnd && typeof dnd._animateTabMove === "function" && !dnd._mozaikaAnimateWrapped) {
+        const origAnimateTabMove = dnd._animateTabMove;
+        this._dragPatchState.dndObj = dnd;
+        this._dragPatchState.origAnimateTabMove = origAnimateTabMove;
+        dnd._mozaikaAnimateWrapped = true;
+        dnd._animateTabMove = function (event) {
+          const res = origAnimateTabMove.call(this, event);
+          try {
+            const draggedTab =
+              event?.dataTransfer?.mozGetDataAt?.("application/x-moz-tabbrowser-tab", 0) ||
+              self._draggedTab ||
+              tc.dragAndDropElements?.find?.((el) => el?._dragData);
+            if (draggedTab?._dragData) {
+              self.refineTabGroupTrailingDrop(tc, this, draggedTab);
+              self.syncTabGroupDragVisualBounds();
+            }
+          } catch (_) {}
+          return res;
+        };
+      }
+    }
+
+    refineTabGroupTrailingDrop(tc, dnd, draggedTab) {
+      const dragData = draggedTab?._dragData;
+      if (!tc || !dragData || draggedTab.pinned) return;
+      if (draggedTab.classList?.contains?.("tab-group-label")) return;
+      if (dragData.shouldCreateGroupOnDrop || dragData.shouldDropIntoCollapsedTabGroup) return;
+
+      const isVertical = Boolean(tc.verticalMode || tc.getAttribute?.("orient") === "vertical");
+      const movingTabsSet = dragData.movingTabsSet || new Set(dragData.movingTabs || [draggedTab]);
+      const dragBox = draggedTab.splitview || draggedTab;
+      const dragRect = this.getRectWithoutFlushing(dragBox);
+      if (!dragRect || (isVertical ? dragRect.height <= 0 : dragRect.width <= 0)) return;
+
+      const dragStart = isVertical ? dragRect.top : dragRect.left;
+      const dragEnd = isVertical ? dragRect.bottom : dragRect.right;
+      const dragSize = dragEnd - dragStart;
+      const dragCenter = (dragStart + dragEnd) / 2;
+
+      const setBoolAttr = (el, name, on) => {
+        if (!el) return;
+        if (typeof el.toggleAttribute === "function") {
+          el.toggleAttribute(name, Boolean(on));
+        } else if (on) {
+          el.setAttribute?.(name, "");
+        } else {
+          el.removeAttribute?.(name);
+        }
+      };
+
+      const curDrop = dragData.dropElement;
+      let grp = null;
+      if (curDrop?.localName === "tab-group" && !dragData.dropBefore) {
+        grp = curDrop;
+      } else if (curDrop?.group) {
+        grp = curDrop.group;
+      }
+      if (!grp || grp.collapsed || grp.hasAttribute?.("collapsed")) {
+        const inGrp = Boolean(curDrop && curDrop.localName !== "tab-group" && curDrop.group);
+        setBoolAttr(tc, "movingtab-addToGroup", inGrp);
+        setBoolAttr(tc, "movingtab-ungroup", !inGrp);
+        return;
+      }
+
+      const unmovingItems = Array.from(grp.children || []).filter((c) => {
+        if (!c || c.hidden || c.closing) return false;
+        if (c.localName !== "tab" && c.localName !== "tab-split-view-wrapper") return false;
+        if (movingTabsSet.has(c)) return false;
+        if (c.localName === "tab-split-view-wrapper") {
+          const svTabs = Array.from(c.children || []).filter((t) => t?.localName === "tab");
+          if (svTabs.some((t) => movingTabsSet.has(t))) return false;
+        }
+        if (c.visible === false || c.getAttribute?.("mozaika-workspace-hidden") === "true") {
+          return false;
+        }
+        return true;
+      });
+      const lastItem = unmovingItems[unmovingItems.length - 1];
+      if (!lastItem) return;
+
+      if (curDrop !== grp && curDrop !== lastItem) {
+        const inGrp = Boolean(curDrop && curDrop.localName !== "tab-group" && curDrop.group);
+        setBoolAttr(tc, "movingtab-addToGroup", inGrp);
+        setBoolAttr(tc, "movingtab-ungroup", !inGrp);
+        return;
+      }
+
+      const grpRect = this.getRectWithoutFlushing(grp);
+      const lastRect = this.getRectWithoutFlushing(lastItem);
+      if (!grpRect || !lastRect) return;
+
+      const grpShift = isVertical
+        ? this._parseInlineTranslateY(grp)
+        : this._parseInlineTranslateX(grp);
+      const lastShift = isVertical
+        ? this._parseInlineTranslateY(lastItem)
+        : this._parseInlineTranslateX(lastItem);
+      const lastUnshiftedStart = (isVertical ? lastRect.top : lastRect.left) - lastShift;
+      const lastUnshiftedEnd = (isVertical ? lastRect.bottom : lastRect.right) - lastShift;
+      const lastSize = lastUnshiftedEnd - lastUnshiftedStart;
+      const snap = dragData._mozaikaGroupRects?.get?.(grp) || null;
+      const grpUnshiftedEnd = snap
+        ? snap.end
+        : (isVertical ? grpRect.bottom : grpRect.right) - grpShift;
+      const trailingSlack = Math.min(12, Math.max(8, Math.round(Math.min(dragSize, lastSize) * 0.25)));
+
+      const draggedIdx = draggedTab.elementIndex;
+      const lastIdx = lastItem.elementIndex;
+      const draggingFromBefore =
+        typeof draggedIdx === "number" && typeof lastIdx === "number"
+          ? draggedIdx < lastIdx
+          : true;
+
+      if (curDrop === grp && !dragData.dropBefore) {
+        if (draggingFromBefore) {
+          if (dragCenter <= grpUnshiftedEnd + trailingSlack) {
+            dragData.dropElement = lastItem;
+            dragData.dropBefore = false;
+            dnd?._setDragOverGroupColor?.(grp.color);
+            setBoolAttr(tc, "movingtab-addToGroup", true);
+            setBoolAttr(tc, "movingtab-ungroup", false);
+            return;
+          }
+        } else {
+          const enterTrailingZone =
+            dragStart <= grpUnshiftedEnd + 4 && dragCenter >= lastUnshiftedStart + lastSize * 0.45;
+          if (enterTrailingZone) {
+            dragData.dropElement = lastItem;
+            dragData.dropBefore = false;
+            dnd?._setDragOverGroupColor?.(grp.color);
+            setBoolAttr(tc, "movingtab-addToGroup", true);
+            setBoolAttr(tc, "movingtab-ungroup", false);
+            return;
+          }
+        }
+        dnd?._setDragOverGroupColor?.(undefined);
+        setBoolAttr(tc, "movingtab-addToGroup", false);
+        setBoolAttr(tc, "movingtab-ungroup", true);
+        return;
+      }
+
+      if (curDrop === lastItem) {
+        dnd?._setDragOverGroupColor?.(grp.color);
+        setBoolAttr(tc, "movingtab-addToGroup", true);
+        setBoolAttr(tc, "movingtab-ungroup", false);
+      }
+    }
+
+    uninstallTabDragAndDropPatch() {
+      const state = this._dragPatchState;
+      if (!state) return;
+      this._dragPatchState = null;
+      const {
+        tc,
+        ownOrigDesc,
+        origDesc,
+        dndObj,
+        origUpdateStyles,
+        origStartTabDrag,
+        origAnimateTabMove,
+      } = state;
+      try {
+        if (tc) {
+          delete tc._mozaikaDragPatched;
+          if (ownOrigDesc && origDesc) {
+            Object.defineProperty(tc, "dragAndDropElements", origDesc);
+          } else {
+            delete tc.dragAndDropElements;
+          }
+        }
+      } catch (_) {}
+      try {
+        if (dndObj && origUpdateStyles) {
+          dndObj._updateTabStylesOnDrag = origUpdateStyles;
+          delete dndObj._mozaikaStylesWrapped;
+        }
+        if (dndObj && origStartTabDrag) {
+          dndObj.startTabDrag = origStartTabDrag;
+          delete dndObj._mozaikaStartWrapped;
+        }
+        if (dndObj && origAnimateTabMove) {
+          dndObj._animateTabMove = origAnimateTabMove;
+          delete dndObj._mozaikaAnimateWrapped;
+        }
+      } catch (_) {}
+    }
+
+    /**
+     * Cleanly resets Firefox's native `TabDragAndDrop` internal state whenever Mozaika
+     * intercepts a drop (folder drop, edge-gutter detach, split-view drop) so scrollbox
+     * widths/heights, `movingtab`, `dragtarget`, and `_dragData` never stay stuck.
+     */
+    cleanupNativeTabDragState(draggedTab = null) {
+      const tc = this.win?.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      if (!tc) return;
+      const dnd = tc.tabDragAndDrop;
+      const resolvedTab =
+        draggedTab ||
+        this._draggedTab ||
+        tc.dragAndDropElements?.find?.((el) => el?._dragData) ||
+        null;
+      try {
+        if (resolvedTab && typeof dnd?.finishMoveTogetherSelectedTabs === "function") {
+          dnd.finishMoveTogetherSelectedTabs(resolvedTab);
+        }
+      } catch (_) {}
+      try {
+        dnd?.finishAnimateTabMove?.();
+      } catch (_) {}
+      try {
+        if (typeof dnd?._resetTabsAfterDrop === "function") {
+          dnd._resetTabsAfterDrop(resolvedTab || undefined);
+        }
+      } catch (_) {}
+      try {
+        tc.removeAttribute?.("mozaika-drag-uniform");
+        if (tc.style) {
+          tc.style.maxWidth = "";
+        }
+        const arrowScrollbox =
+          tc.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+        if (arrowScrollbox?.scrollbox?.style) {
+          arrowScrollbox.scrollbox.style.width = "";
+          arrowScrollbox.scrollbox.style.height = "";
+        }
+        const pinnedContainer =
+          tc.pinnedTabsContainer || this.doc?.getElementById?.("pinned-tabs-container");
+        if (pinnedContainer) {
+          pinnedContainer.removeAttribute?.("dragActive");
+          if (pinnedContainer.style) pinnedContainer.style.minHeight = "";
+          if (pinnedContainer.scrollbox?.style) {
+            pinnedContainer.scrollbox.style.width = "";
+            pinnedContainer.scrollbox.style.height = "";
+          }
+        }
+        const periphery = this.doc?.getElementById?.("tabbrowser-arrowscrollbox-periphery");
+        if (periphery?.style) {
+          periphery.style.left = "";
+          periphery.style.top = "";
+          periphery.style.marginBlockStart = "";
+          periphery.style.marginInlineStart = "";
+        }
+        for (const el of Array.from(tc.dragAndDropElements || [])) {
+          if (el && "currentIndex" in el) {
+            try {
+              delete el.currentIndex;
+            } catch (_) {}
+          }
+        }
+        if (resolvedTab?._dragData) {
+          try {
+            delete resolvedTab._dragData;
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+
+    /**
      * Repairs vertical tab strip DOM order, cleans up stuck drag attributes/inline styles,
      * and strictly ensures #tabbrowser-arrowscrollbox-periphery (housing the new tab button)
      * is the last child of arrowscrollbox, with no tabs overlapping or sitting after it.
@@ -1644,13 +2458,30 @@
         tc.arrowScrollbox || this.doc.getElementById("tabbrowser-arrowscrollbox");
       const navToolbox = this.doc.getElementById("navigator-toolbox");
 
-      // 1. Remove stuck drag and animation modes on tab strip container
+      // 1. Remove stuck drag and animation modes on tab strip container & frozen scrollbox sizes
       try {
         tc.removeAttribute?.("movingtab");
         tc.removeAttribute?.("movingtab-group");
+        tc.removeAttribute?.("movingtab-ungroup");
         tc.removeAttribute?.("movingtab-addToGroup");
         tc.removeAttribute?.("movingtab-createGroup");
         tc.removeAttribute?.("dragover-groupTarget");
+        tc.removeAttribute?.("mozaika-drag-uniform");
+        if (tc.style) tc.style.maxWidth = "";
+        if (arrowScrollbox?.scrollbox?.style) {
+          arrowScrollbox.scrollbox.style.width = "";
+          arrowScrollbox.scrollbox.style.height = "";
+        }
+        const pinnedContainer =
+          tc.pinnedTabsContainer || this.doc?.getElementById?.("pinned-tabs-container");
+        if (pinnedContainer) {
+          pinnedContainer.removeAttribute?.("dragActive");
+          if (pinnedContainer.style) pinnedContainer.style.minHeight = "";
+          if (pinnedContainer.scrollbox?.style) {
+            pinnedContainer.scrollbox.style.width = "";
+            pinnedContainer.scrollbox.style.height = "";
+          }
+        }
         navToolbox?.removeAttribute("movingtab");
       } catch (_) {}
       this.hideTabSnapIndicator?.();
@@ -1658,7 +2489,7 @@
       // 2. Clear stuck inline drag coordinates/attributes on tabs, groups, and wrappers
       if (arrowScrollbox && typeof arrowScrollbox.querySelectorAll === "function") {
         const tabsAndWrappers = arrowScrollbox.querySelectorAll(
-          "tab.tabbrowser-tab, tab, tab-split-view-wrapper, tab-group, .tab-group-label-container, .tab-group-overflow-count-container, mozaika-folder"
+          "tab.tabbrowser-tab, tab, tab-split-view-wrapper, tab-group, .tab-group-label-container, .tab-group-label, .tab-group-overflow-count-container, mozaika-folder, mozaika-folder-toggle"
         );
         for (const el of tabsAndWrappers) {
           if (el.hasAttribute?.("dragtarget")) {
@@ -1673,9 +2504,15 @@
             el.style.removeProperty("left");
             el.style.removeProperty("transform");
             el.style.removeProperty("maxWidth");
+            el.style.removeProperty("max-width");
             el.style.removeProperty("transition");
             el.style.removeProperty("width");
+            el.style.removeProperty("height");
             el.style.removeProperty("pointer-events");
+            el.style.removeProperty("--mozaika-tg-drag-top");
+            el.style.removeProperty("--mozaika-tg-drag-bottom");
+            el.style.removeProperty("--mozaika-tg-drag-left");
+            el.style.removeProperty("--mozaika-tg-drag-right");
           }
         }
 
@@ -1688,6 +2525,8 @@
           periphery.style?.removeProperty?.("left");
           periphery.style?.removeProperty?.("marginBlockStart");
           periphery.style?.removeProperty?.("marginInlineStart");
+          periphery.style?.removeProperty?.("margin-block-start");
+          periphery.style?.removeProperty?.("margin-inline-start");
 
           let strayGuard = 0;
           while (periphery.parentElement === arrowScrollbox && periphery.nextElementSibling && strayGuard++ < 500) {
@@ -1797,7 +2636,13 @@
     destroy() {
       this._isDestroyed = true;
       this._isClosingWindow = true;
+      this.uninstallTabDragAndDropPatch?.();
       this.clearStartupRestoreGuard({ clearBootSnapshot: true });
+      if (this._startupUnloadedSweepTimer) {
+        this.win?.clearTimeout?.(this._startupUnloadedSweepTimer);
+        this._startupUnloadedSweepTimer = null;
+      }
+      this._startupUnloadedFolderUrlSet = null;
       if (this._boundWindowUnload) {
         this.win.removeEventListener("unload", this._boundWindowUnload);
         this.win.removeEventListener("close", this._boundWindowUnload);
@@ -1981,16 +2826,34 @@
       this.finishSidebarResize?.(null);
       this.destroyTrustPanelIntegration?.();
       this.destroyToolbarCustomization();
-      this.doc.getElementById("mozaika-ctx-compact-sidebar")?.remove();
-      this.doc.getElementById("mozaika-ctx-sidebar-rail")?.remove();
-      this.doc.getElementById("mozaika-ctx-sidebar-rail-hover")?.remove();
-      this.doc.getElementById("mozaika-ctx-compact-topbar")?.remove();
-      this.doc.getElementById("mozaika-ctx-compact-both")?.remove();
-      this.doc.getElementById("mozaika-ctx-compact-sep")?.remove();
+      this.doc.getElementById("mozaika-ctx-customize-mozaika")?.remove();
       this.doc.getElementById("mozaika-edge-trigger-sidebar")?.remove();
       this.doc.getElementById("mozaika-edge-trigger-topbar")?.remove();
       this.doc.getElementById("mozaika-edge-trigger-tabbar")?.remove();
+      this.doc.getElementById("mozaika-caption-hittest-reset")?.remove();
+      if (this._compactHoverRaf) {
+        try {
+          this.win.cancelAnimationFrame?.(this._compactHoverRaf);
+        } catch (_) {}
+        this._compactHoverRaf = null;
+      }
+      this._pendingCompactHoverEvent = null;
+      this.doc.getElementById("mozaika-horiz-nav-controls")?.remove();
       this.doc.getElementById("mozaika-horiz-home-btn")?.remove();
+      this.doc.getElementById("mozaika-horiz-newtab-btn")?.remove();
+      this.doc.getElementById("mozaika-vertical-newtab-btn")?.remove();
+      this.doc.getElementById("mozaika-newtab-context-menu")?.remove();
+      this._newTabCtxOpen = false;
+      if (this._boundNewTabCtxOutsideDown) {
+        this.doc?.removeEventListener?.("mousedown", this._boundNewTabCtxOutsideDown, true);
+        this._boundNewTabCtxOutsideDown = null;
+      }
+      if (this._navCmdObserver) {
+        try {
+          this._navCmdObserver.disconnect();
+        } catch (_) {}
+        this._navCmdObserver = null;
+      }
       this.doc.getElementById("mozaika-sidebar-resizer")?.remove();
       try {
         const tabsToolbarCleanup = this.doc.getElementById("TabsToolbar");
@@ -2023,13 +2886,26 @@
         this._sidebarRailClosingTimer = null;
       }
       const scCleanup = this.doc.getElementById("sidebar-container");
-      if (scCleanup?._mozaikaRailMouseDownFn) {
-        scCleanup.removeEventListener("mousedown", scCleanup._mozaikaRailMouseDownFn, true);
-        scCleanup._mozaikaRailMouseDownFn = null;
-      }
-      if (scCleanup?._mozaikaRailMouseMoveFn) {
-        scCleanup.removeEventListener("mousemove", scCleanup._mozaikaRailMouseMoveFn, true);
-        scCleanup._mozaikaRailMouseMoveFn = null;
+      if (scCleanup) {
+        if (scCleanup._mozaikaEnterFn) {
+          scCleanup.removeEventListener("mouseenter", scCleanup._mozaikaEnterFn, true);
+          scCleanup.removeEventListener("mouseenter", scCleanup._mozaikaEnterFn, false);
+          scCleanup._mozaikaEnterFn = null;
+        }
+        if (scCleanup._mozaikaLeaveFn) {
+          scCleanup.removeEventListener("mouseleave", scCleanup._mozaikaLeaveFn, true);
+          scCleanup.removeEventListener("mouseleave", scCleanup._mozaikaLeaveFn, false);
+          scCleanup._mozaikaLeaveFn = null;
+        }
+        if (scCleanup._mozaikaRailMouseDownFn) {
+          scCleanup.removeEventListener("mousedown", scCleanup._mozaikaRailMouseDownFn, true);
+          scCleanup._mozaikaRailMouseDownFn = null;
+        }
+        if (scCleanup._mozaikaRailMouseMoveFn) {
+          scCleanup.removeEventListener("mousemove", scCleanup._mozaikaRailMouseMoveFn, true);
+          scCleanup._mozaikaRailMouseMoveFn = null;
+        }
+        scCleanup._mozaikaCompactHoverBound = false;
       }
       this.doc.getElementById("mozaika-rail-edge-line")?.remove();
       this.closeRailFolderPopover?.();
@@ -2053,6 +2929,17 @@
       this.doc.documentElement?.removeAttribute?.("mozaika-tabbar-rail-hover");
       this.doc.documentElement?.removeAttribute?.("mozaika-tabbar-rail-static");
       this.doc.documentElement?.removeAttribute?.("mozaika-tabbar-rail-expanded");
+      this.clearHorizontalRailProximity?.();
+      if (this._boundExplicitUrlbarKeydown) {
+        this.win.removeEventListener?.("keydown", this._boundExplicitUrlbarKeydown, true);
+        this._boundExplicitUrlbarKeydown = null;
+      }
+      if (this._origFocusAndSelectUrlBar) {
+        try {
+          this.win.focusAndSelectUrlBar = this._origFocusAndSelectUrlBar;
+        } catch (_) {}
+        this._origFocusAndSelectUrlBar = null;
+      }
       this.doc.documentElement?.removeAttribute?.("mozaika-tabbar-autohide");
       this.doc.documentElement?.removeAttribute?.("mozaika-tabbar-hovered");
       this._sidebarRailManualExtended = false;
@@ -2087,6 +2974,8 @@
           this.getServices()?.prefs?.removeObserver("mozaika.tabbar.", this._compactPrefObserver);
           this.getServices()?.prefs?.removeObserver("mozaika.workspaces.", this._compactPrefObserver);
           this.getServices()?.prefs?.removeObserver("mozaika.media.sidebarCompact", this._compactPrefObserver);
+          this.getServices()?.prefs?.removeObserver("mozaika.home.enabled", this._compactPrefObserver);
+          this.getServices()?.prefs?.removeObserver("mozaika.newtab.action", this._compactPrefObserver);
         } catch (_) {}
         this._compactPrefObserver = null;
       }
@@ -2130,7 +3019,82 @@
         this.win.clearTimeout?.(this._wsTrayHideTimer);
         this._wsTrayHideTimer = null;
       }
+      if (this._sidebarMainResizeObserver) {
+        try {
+          this._sidebarMainResizeObserver.disconnect();
+        } catch (_) {}
+        this._sidebarMainResizeObserver = null;
+      }
+      if (this._sidebarBoxAttrObserver) {
+        try {
+          this._sidebarBoxAttrObserver.disconnect();
+        } catch (_) {}
+        this._sidebarBoxAttrObserver = null;
+      }
+      const sbBoxCleanup = this.doc.getElementById?.("sidebar-box");
+      if (sbBoxCleanup) {
+        if (this._boundSidebarBoxShow) {
+          sbBoxCleanup.removeEventListener("sidebar-show", this._boundSidebarBoxShow);
+          this._boundSidebarBoxShow = null;
+        }
+        if (this._boundSidebarBoxHide) {
+          sbBoxCleanup.removeEventListener("sidebar-hide", this._boundSidebarBoxHide);
+          this._boundSidebarBoxHide = null;
+        }
+        sbBoxCleanup._mozaikaPopoverBound = false;
+      }
+      if (this._boundWinSidebarShown) {
+        this.win.removeEventListener?.("SidebarShown", this._boundWinSidebarShown);
+        this._boundWinSidebarShown = null;
+      }
+      if (this._boundWinSidebarFocused) {
+        this.win.removeEventListener?.("SidebarFocused", this._boundWinSidebarFocused);
+        this._boundWinSidebarFocused = null;
+      }
+      if (this._boundOnSidebarItemsSync) {
+        this.win.removeEventListener?.("SidebarItemChanged", this._boundOnSidebarItemsSync);
+        this.win.removeEventListener?.("SidebarItemAdded", this._boundOnSidebarItemsSync);
+        this._boundOnSidebarItemsSync = null;
+      }
+      this._sidebarItemsListenerBound = false;
+      const scCtrlCleanup = this.win?.SidebarController;
+      if (scCtrlCleanup?._mozaikaToolsHooked) {
+        try {
+          if (scCtrlCleanup._mozaikaOrigGetTools) {
+            scCtrlCleanup.getTools = scCtrlCleanup._mozaikaOrigGetTools;
+            scCtrlCleanup._mozaikaOrigGetTools = null;
+          }
+          if (scCtrlCleanup._mozaikaOrigToggle) {
+            scCtrlCleanup.toggle = scCtrlCleanup._mozaikaOrigToggle;
+            scCtrlCleanup._mozaikaOrigToggle = null;
+          }
+          if (scCtrlCleanup._mozaikaOrigShow) {
+            scCtrlCleanup.show = scCtrlCleanup._mozaikaOrigShow;
+            scCtrlCleanup._mozaikaOrigShow = null;
+          }
+          if (scCtrlCleanup._mozaikaOrigHide) {
+            scCtrlCleanup.hide = scCtrlCleanup._mozaikaOrigHide;
+            scCtrlCleanup._mozaikaOrigHide = null;
+          }
+        } catch (_) {}
+        scCtrlCleanup._mozaikaToolsHooked = false;
+      }
       const destroySm = this.doc.getElementById?.("sidebar-main") || this.doc.querySelector?.("sidebar-main");
+      if (destroySm) {
+        try {
+          destroySm._toolsIntersectionObserver?.disconnect?.();
+        } catch (_) {}
+        try {
+          if (destroySm._mozaikaOrigUpdated) {
+            destroySm.updated = destroySm._mozaikaOrigUpdated;
+          } else if (Object.prototype.hasOwnProperty.call(destroySm, "updated")) {
+            delete destroySm.updated;
+          }
+          destroySm._mozaikaOrigUpdated = null;
+        } catch (_) {}
+        destroySm._mozaikaEnhancedBound = false;
+        destroySm._mozaikaUpdatedHooked = false;
+      }
       destroySm?.shadowRoot?.querySelector?.("#mozaika-tools-dock")?.remove?.();
       destroySm?.shadowRoot?.querySelector?.("#mozaika-tools-capsule")?.remove?.();
       destroySm?.shadowRoot?.querySelector?.("#mozaika-tools-tray")?.remove?.();
@@ -2153,6 +3117,9 @@
       this.destroyFoldersController();
       if (this.theme) {
         this.theme.destroy();
+      }
+      if (this.contextMenu) {
+        this.contextMenu.destroy();
       }
       if (this.debloat) {
         this.debloat.destroy();
@@ -3263,39 +4230,11 @@
             if (isCycleAction && !event?.defaultPrevented) {
               spatial._ctrlTabCycling = true;
               spatial.setCtrlJuggleActive(false);
-
-              if (!this.isOpen) {
-                const eligible = this.tabList || [];
-                if (eligible.length < 2) {
-                  event.preventDefault?.();
-                  event.stopPropagation?.();
-                  return;
-                }
-                if (eligible.length === 2 && !event.shiftKey) {
-                  event.preventDefault?.();
-                  event.stopPropagation?.();
-                  const targetTab = eligible[1];
-                  if (targetTab && gBrowser) {
-                    if (typeof gBrowser.setSelectedTab === "function") {
-                      let metricsCtx = null;
-                      try {
-                        if (
-                          gBrowser.TabMetrics?.userTriggeredContext &&
-                          gBrowser.TabMetrics?.METRIC_SOURCE?.CTRL_TAB !== undefined
-                        ) {
-                          metricsCtx = gBrowser.TabMetrics.userTriggeredContext(
-                            gBrowser.TabMetrics.METRIC_SOURCE.CTRL_TAB
-                          );
-                        }
-                      } catch (_) {}
-                      gBrowser.setSelectedTab(targetTab, metricsCtx);
-                    } else {
-                      gBrowser.selectedTab = targetTab;
-                    }
-                  }
-                  return;
-                }
-              }
+              event.preventDefault?.();
+              event.stopPropagation?.();
+              event.stopImmediatePropagation?.();
+              spatial.openOrAdvanceCtrlTabSwitcher(event.shiftKey ? -1 : 1);
+              return;
             }
             return origOnKeyDown.call(this, event);
           };
@@ -3343,7 +4282,432 @@
         this._origCtrlTabOnKeyDown = null;
         this._origCtrlTabClose = null;
       }
+      this.closeCtrlTabSwitcher?.({ commit: false });
+      try {
+        this.doc?.getElementById?.("mozaika-ctrl-tab-switcher")?.remove?.();
+      } catch (_) {}
+      this._ctrlTabSwitcher = null;
       this._ctrlTabCycling = false;
+    }
+
+    _recordCtrlTabMru(tab) {
+      if (!tab || tab.closing || tab.hidden) return;
+      const real = tab._mozaikaPinnedTab || tab;
+      if (!Array.isArray(this._ctrlTabMruHistory)) {
+        this._ctrlTabMruHistory = [];
+      }
+      this._ctrlTabMruHistory = [
+        real,
+        ...this._ctrlTabMruHistory.filter((t) => t && t !== real && !t.closing),
+      ].slice(0, 40);
+    }
+
+    _getCtrlTabDomainLabel(tab) {
+      try {
+        const spec = tab?.linkedBrowser?.currentURI?.spec || "";
+        if (!spec || spec === "about:blank" || spec === "about:newtab" || spec === "about:home") {
+          return "New Tab";
+        }
+        if (spec.startsWith("about:")) {
+          return spec.split("#")[0].split("?")[0];
+        }
+        const parsed = new URL(spec);
+        return (parsed.hostname || spec).replace(/^www\./i, "");
+      } catch (_) {
+        return "";
+      }
+    }
+
+    ensureCtrlTabSwitcherDOM() {
+      if (!this.doc) return null;
+      let overlay = this.doc.getElementById?.("mozaika-ctrl-tab-switcher");
+      if (overlay && this._ctrlTabSwitcher?.overlayEl === overlay) {
+        return this._ctrlTabSwitcher;
+      }
+      if (overlay) {
+        overlay.remove?.();
+      }
+
+      const mountRoot =
+        this.doc.body ||
+        this.doc.getElementById?.("main-window") ||
+        this.doc.documentElement;
+      if (!mountRoot || typeof mountRoot.appendChild !== "function") return null;
+
+      overlay = this.createHTML("div");
+      overlay.id = "mozaika-ctrl-tab-switcher";
+      overlay.setAttribute("role", "dialog");
+      overlay.setAttribute("aria-label", "Switch Tab");
+      overlay.setAttribute("aria-hidden", "true");
+
+      const panel = this.createHTML("div");
+      panel.className = "mozaika-ct-panel";
+
+      const grid = this.createHTML("div");
+      grid.className = "mozaika-ct-grid";
+
+      panel.appendChild(grid);
+      overlay.appendChild(panel);
+      mountRoot.appendChild(overlay);
+
+      overlay.addEventListener?.("mousedown", (e) => {
+        if (e.target === overlay) {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          this.closeCtrlTabSwitcher({ commit: false });
+        }
+      });
+
+      this._ctrlTabSwitcher = {
+        isOpen: false,
+        tabs: [],
+        selectedIndex: 0,
+        overlayEl: overlay,
+        panelEl: panel,
+        gridEl: grid,
+        cardEls: [],
+      };
+      return this._ctrlTabSwitcher;
+    }
+
+    _populateCtrlTabPreviewCanvas(tab, canvas, container, { width = 468, height = 292 } = {}) {
+      if (!tab || tab.closing || !canvas || !container) return;
+      canvas.width = width;
+      canvas.height = height;
+      if (!this._ctrlTabPreviewCache) {
+        this._ctrlTabPreviewCache = new WeakMap();
+      }
+      const curSpec = tab.linkedBrowser?.currentURI?.spec || "";
+      const cached = this._ctrlTabPreviewCache.get(tab);
+      const now = Date.now();
+      if (cached && cached.canvas && cached.spec === curSpec) {
+        try {
+          const ctx = canvas.getContext?.("2d");
+          if (ctx) {
+            ctx.drawImage(cached.canvas, 0, 0, width, height);
+            container.setAttribute?.("data-ready", "true");
+          }
+        } catch (_) {}
+        if (now - cached.ts < 8000) return;
+      }
+
+      if (
+        this.isTabUnloaded?.(tab) ||
+        !tab.linkedBrowser ||
+        typeof this.win.ChromeUtils?.importESModule !== "function"
+      ) {
+        return;
+      }
+
+      try {
+        const { PageThumbs } = this.win.ChromeUtils.importESModule(
+          "resource://gre/modules/PageThumbs.sys.mjs"
+        );
+        if (typeof PageThumbs?.captureToCanvas === "function") {
+          Promise.resolve(PageThumbs.captureToCanvas(tab.linkedBrowser, canvas))
+            .then(() => {
+              if (!container.isConnected) return;
+              container.setAttribute?.("data-ready", "true");
+              try {
+                const snap = this.createHTML("canvas");
+                snap.width = width;
+                snap.height = height;
+                const sctx = snap.getContext?.("2d");
+                if (sctx) {
+                  sctx.drawImage(canvas, 0, 0, width, height);
+                  this._ctrlTabPreviewCache.set(tab, {
+                    canvas: snap,
+                    spec: curSpec,
+                    ts: Date.now(),
+                  });
+                }
+              } catch (_) {}
+            })
+            .catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    _buildCtrlTabCard(tab, index) {
+      const card = this.createHTML("button");
+      card.type = "button";
+      card.className = "mozaika-ct-card";
+      card.setAttribute("data-ct-index", String(index));
+      card.setAttribute("tabindex", "-1");
+
+      const sess = this.getSessionForTab(tab);
+      const svTabs =
+        sess && Array.isArray(sess.tabs) && sess.tabs.length >= 2
+          ? sess.tabs.filter((t) => t && !t.closing)
+          : tab.splitview && Array.isArray(tab.splitview.tabs) && tab.splitview.tabs.length >= 2
+            ? tab.splitview.tabs.filter((t) => t && !t.closing)
+            : null;
+      const folder = this.getTabFolder?.(tab) || null;
+      const group = tab.group || (tab.parentElement?.localName === "tab-group" ? tab.parentElement : null);
+
+      const accentColor = group?.color || folder?.color || "";
+      if (accentColor) {
+        card.style?.setProperty?.(
+          "--mozaika-ct-accent",
+          `var(--tab-group-${accentColor}, var(--md-sys-color-primary, #9ec0ff))`
+        );
+      }
+
+      const getFavSrc = (t) =>
+        t?.image ||
+        t?.getAttribute?.("image") ||
+        "chrome://global/skin/icons/defaultFavicon.svg";
+
+      const preview = this.createHTML("div");
+      preview.className = "mozaika-ct-preview";
+
+      if (svTabs && svTabs.length >= 2) {
+        for (const paneTab of svTabs.slice(0, 2)) {
+          const pane = this.createHTML("div");
+          pane.className = "mozaika-ct-preview-split-pane";
+          const fb = this.createHTML("img");
+          fb.className = "mozaika-ct-preview-fallback";
+          fb.src = getFavSrc(paneTab);
+          fb.alt = "";
+          const cvs = this.createHTML("canvas");
+          cvs.className = "mozaika-ct-preview-canvas";
+          pane.appendChild(fb);
+          pane.appendChild(cvs);
+          preview.appendChild(pane);
+          this._populateCtrlTabPreviewCanvas(paneTab, cvs, pane, { width: 230, height: 292 });
+        }
+      } else {
+        const fb = this.createHTML("img");
+        fb.className = "mozaika-ct-preview-fallback";
+        fb.src = getFavSrc(tab);
+        fb.alt = "";
+        const cvs = this.createHTML("canvas");
+        cvs.className = "mozaika-ct-preview-canvas";
+        preview.appendChild(fb);
+        preview.appendChild(cvs);
+        this._populateCtrlTabPreviewCanvas(tab, cvs, preview, { width: 468, height: 292 });
+      }
+
+      const titleRow = this.createHTML("div");
+      titleRow.className = "mozaika-ct-card-top";
+
+      const favImg = this.createHTML("img");
+      favImg.className = "mozaika-ct-favicon";
+      favImg.src = getFavSrc(svTabs && svTabs.length >= 2 ? svTabs[0] : tab);
+      favImg.alt = "";
+      titleRow.appendChild(favImg);
+
+      if (svTabs && svTabs.length >= 2) {
+        const favImg2 = this.createHTML("img");
+        favImg2.className = "mozaika-ct-favicon";
+        favImg2.src = getFavSrc(svTabs[1]);
+        favImg2.alt = "";
+        titleRow.appendChild(favImg2);
+      }
+
+      const titleEl = this.createHTML("div");
+      titleEl.className = "mozaika-ct-card-title";
+      titleEl.textContent =
+        svTabs && svTabs.length >= 2
+          ? svTabs
+              .slice(0, 2)
+              .map((t) => (t.label || t.getAttribute?.("label") || "Tab").trim())
+              .join(" + ")
+          : tab.label || tab.getAttribute?.("label") || "New Tab";
+      titleRow.appendChild(titleEl);
+
+      const closeBtn = this.createHTML("span");
+      closeBtn.className = "mozaika-ct-close";
+      closeBtn.setAttribute("role", "button");
+      closeBtn.setAttribute("title", "Close tab");
+      closeBtn.setAttribute("aria-label", "Close tab");
+      closeBtn.addEventListener?.("mousedown", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+      });
+      closeBtn.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        try {
+          if (svTabs && svTabs.length >= 2) {
+            for (const st of svTabs) {
+              if (st && !st.closing) this.win.gBrowser?.removeTab?.(st);
+            }
+          } else if (!tab.closing) {
+            this.win.gBrowser?.removeTab?.(tab);
+          }
+        } catch (_) {}
+        const st = this._ctrlTabSwitcher;
+        if (!st || !st.isOpen) return;
+        const nextTabs = st.tabs.filter((t) => t && t !== tab && !t.closing);
+        if (nextTabs.length < 2) {
+          this.closeCtrlTabSwitcher({ commit: false });
+          return;
+        }
+        st.tabs = nextTabs;
+        st.selectedIndex = Math.min(st.selectedIndex, nextTabs.length - 1);
+        this._renderCtrlTabSwitcherCards(st);
+      });
+
+      preview.appendChild(closeBtn);
+      card.appendChild(titleRow);
+      card.appendChild(preview);
+
+      card.addEventListener?.("mouseenter", () => {
+        if (!this._ctrlTabSwitcher?.isOpen) return;
+        const idx = Number.parseInt(card.getAttribute("data-ct-index") || "0", 10);
+        if (Number.isFinite(idx) && idx !== this._ctrlTabSwitcher.selectedIndex) {
+          this._ctrlTabSwitcher.selectedIndex = idx;
+          this.updateCtrlTabSwitcherSelection();
+        }
+      });
+      card.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        if (!this._ctrlTabSwitcher?.isOpen) return;
+        const idx = Number.parseInt(card.getAttribute("data-ct-index") || "0", 10);
+        if (Number.isFinite(idx)) {
+          this._ctrlTabSwitcher.selectedIndex = idx;
+        }
+        this.closeCtrlTabSwitcher({ commit: true });
+      });
+
+      return card;
+    }
+
+    _renderCtrlTabSwitcherCards(st) {
+      if (!st?.gridEl) return;
+      const frag =
+        typeof this.doc?.createDocumentFragment === "function"
+          ? this.doc.createDocumentFragment()
+          : null;
+      const cards = [];
+      st.tabs.forEach((tab, idx) => {
+        const card = this._buildCtrlTabCard(tab, idx);
+        cards.push(card);
+        if (frag) frag.appendChild(card);
+      });
+      if (typeof st.gridEl.replaceChildren === "function") {
+        st.gridEl.replaceChildren(...cards);
+      } else {
+        st.gridEl.innerHTML = "";
+        if (frag) st.gridEl.appendChild(frag);
+        else cards.forEach((c) => st.gridEl.appendChild(c));
+      }
+      st.cardEls = cards;
+      this.updateCtrlTabSwitcherSelection();
+    }
+
+    updateCtrlTabSwitcherSelection() {
+      const st = this._ctrlTabSwitcher;
+      if (!st || !Array.isArray(st.cardEls)) return;
+      for (let i = 0; i < st.cardEls.length; i++) {
+        const c = st.cardEls[i];
+        if (!c) continue;
+        if (i === st.selectedIndex) {
+          c.setAttribute?.("data-selected", "true");
+          c.setAttribute?.("aria-selected", "true");
+          try {
+            c.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+          } catch (_) {}
+        } else {
+          c.removeAttribute?.("data-selected");
+          c.removeAttribute?.("aria-selected");
+        }
+      }
+    }
+
+    openOrAdvanceCtrlTabSwitcher(direction = 1) {
+      const dir = direction < 0 ? -1 : 1;
+      const st = this.ensureCtrlTabSwitcherDOM();
+      if (!st) return false;
+
+      if (!st.isOpen) {
+        const sortByMru = this.getPrefBool("browser.ctrlTab.sortByRecentlyUsed", true);
+        let rawList = null;
+        if (sortByMru) {
+          const ctMru = this.win.ctrlTab?._recentlyUsedTabs;
+          rawList =
+            Array.isArray(ctMru) && ctMru.length > 0
+              ? ctMru
+              : Array.isArray(this._ctrlTabMruHistory) && this._ctrlTabMruHistory.length > 0
+                ? this._ctrlTabMruHistory
+                : null;
+        } else {
+          rawList = Array.from(this.win.gBrowser?.tabs || []);
+        }
+        const eligible = this.getEligibleCtrlTabList(rawList).slice(0, 12);
+        if (eligible.length < 2) {
+          return false;
+        }
+        st.tabs = eligible;
+        st.selectedIndex = dir > 0 ? 1 : eligible.length - 1;
+        st.isOpen = true;
+        this._ctrlTabCycling = true;
+        this.setCtrlJuggleActive(false);
+        this._renderCtrlTabSwitcherCards(st);
+        st.overlayEl.setAttribute?.("aria-hidden", "false");
+        st.overlayEl.classList?.add?.("open");
+        return true;
+      }
+
+      if (st.tabs.length < 2) {
+        this.closeCtrlTabSwitcher({ commit: false });
+        return false;
+      }
+      st.selectedIndex = (st.selectedIndex + dir + st.tabs.length) % st.tabs.length;
+      this.updateCtrlTabSwitcherSelection();
+      return true;
+    }
+
+    closeCtrlTabSwitcher({ commit = true } = {}) {
+      const st = this._ctrlTabSwitcher;
+      if (!st || !st.isOpen) return false;
+      const targetTab =
+        commit && st.tabs[st.selectedIndex] && !st.tabs[st.selectedIndex].closing
+          ? st.tabs[st.selectedIndex]
+          : null;
+      st.isOpen = false;
+      st.overlayEl?.classList?.remove?.("open");
+      st.overlayEl?.setAttribute?.("aria-hidden", "true");
+      this._ctrlTabCycling = false;
+      this.setCtrlJuggleActive(false);
+
+      const gBrowser = this.win.gBrowser;
+      if (targetTab && gBrowser) {
+        const curReal = gBrowser.selectedTab?._mozaikaPinnedTab || gBrowser.selectedTab;
+        if (targetTab !== curReal) {
+          try {
+            if (typeof gBrowser.setSelectedTab === "function") {
+              let metricsCtx = null;
+              try {
+                if (
+                  gBrowser.TabMetrics?.userTriggeredContext &&
+                  gBrowser.TabMetrics?.METRIC_SOURCE?.CTRL_TAB !== undefined
+                ) {
+                  metricsCtx = gBrowser.TabMetrics.userTriggeredContext(
+                    gBrowser.TabMetrics.METRIC_SOURCE.CTRL_TAB
+                  );
+                }
+              } catch (_) {}
+              if (metricsCtx) {
+                gBrowser.setSelectedTab(targetTab, metricsCtx);
+              } else {
+                gBrowser.selectedTab = targetTab;
+              }
+            } else {
+              gBrowser.selectedTab = targetTab;
+            }
+          } catch (_) {
+            gBrowser.selectedTab = targetTab;
+          }
+          if (gBrowser.selectedTab !== targetTab && gBrowser.selectedTab?._mozaikaPinnedTab !== targetTab) {
+            gBrowser.selectedTab = targetTab;
+          }
+        }
+        this._recordCtrlTabMru(targetTab);
+      }
+      return true;
     }
 
     /**
@@ -5479,35 +6843,131 @@
      *  2. Firefox's "Customize Sidebar" Vertical Tabs Settings Panel (sidebar-customize.html)
      *  3. Edge hover trigger zones (#mozaika-edge-trigger-sidebar & #mozaika-edge-trigger-topbar)
      */
+    isTopAttachedHidden() {
+      return Boolean(
+        !this.isVerticalTabsEnabled?.() &&
+          this.getHorizontalTabbarPosition?.() === "top" &&
+          this.isHorizontalTabbarAutoHide?.() &&
+          this.compactTopbar
+      );
+    }
+
+    isMenubarVisible() {
+      const menubar = this.doc?.getElementById?.("toolbar-menubar");
+      if (!menubar || menubar.hidden || menubar.collapsed || menubar.getAttribute?.("collapsed") === "true") {
+        return false;
+      }
+      const hasAutohide =
+        menubar.hasAttribute?.("autohide") &&
+        menubar.getAttribute?.("autohide") !== "false";
+      if (!hasAutohide) return true;
+      const isInactive =
+        menubar.hasAttribute?.("inactive") &&
+        menubar.getAttribute?.("inactive") !== "false";
+      return !isInactive;
+    }
+
+    measureMenubarHeight(useFlushless = false) {
+      if (!this.isMenubarVisible()) return 0;
+      const menubar = this.doc?.getElementById?.("toolbar-menubar");
+      const rectH = useFlushless
+        ? this.getRectWithoutFlushing(menubar)?.height || 0
+        : menubar?.getBoundingClientRect?.()?.height || 0;
+      return Math.round(rectH > 16 ? rectH : 28);
+    }
+
     measureTopbarHeight(useFlushless = false) {
       const tb = this.doc.getElementById("navigator-toolbox");
       if (!tb) return 0;
       const readRect = (el) =>
         useFlushless ? this.getRectWithoutFlushing(el) : el?.getBoundingClientRect?.();
+      const menubarH = this.measureMenubarHeight(useFlushless);
       const navBar = this.doc.getElementById("nav-bar");
+      const personalTb = this.doc.getElementById("PersonalToolbar");
+      const tabsToolbar = this.doc.getElementById("TabsToolbar");
       const navH = readRect(navBar)?.height || 0;
+      const personalH =
+        personalTb &&
+        !personalTb.collapsed &&
+        personalTb.getAttribute?.("collapsed") !== "true" &&
+        !personalTb.hidden
+          ? readRect(personalTb)?.height || 0
+          : 0;
+      const tabsH = readRect(tabsToolbar)?.height || 0;
       const rectH = readRect(tb)?.height || 0;
+
+      const isTopHoriz =
+        !this.isVerticalTabsEnabled?.() && this.getHorizontalTabbarPosition?.() === "top";
+      if (isTopHoriz) {
+        if (this.isTopAttachedHidden()) {
+          const sumH = menubarH + (navH > 24 ? navH : 52) + personalH + (tabsH > 28 ? tabsH : 54);
+          const combined = rectH > 70 && rectH <= 320 ? Math.max(rectH, sumH) : sumH;
+          return Math.round(combined);
+        }
+        const onlyNav = menubarH + (navH > 24 ? navH : 52) + personalH;
+        return Math.round(onlyNav);
+      }
+
+      const fallbackH = menubarH + (navH > 24 ? navH : 46) + personalH;
       const candidate =
-        rectH > 24 && rectH <= 200
-          ? rectH
-          : navH > 24
-            ? navH
+        rectH > 24 && rectH <= 260
+          ? Math.max(rectH, menubarH > 0 ? fallbackH : rectH)
+          : fallbackH > 24
+            ? fallbackH
             : tb.scrollHeight || tb.offsetHeight || 46;
       return Math.round(candidate > 24 ? candidate : 46);
     }
 
     updateTopbarHeightCSS() {
-      const measured = this.measureTopbarHeight(true);
-      if (!measured) return;
-      const nextProp = `${measured}px`;
+      const docEl = this.doc.documentElement;
+      const mbH = this.measureMenubarHeight(true);
+      const nextMbProp = `${mbH}px`;
       if (
-        this._topbarHeight === measured &&
-        this.doc.documentElement?.style?.getPropertyValue("--mozaika-topbar-height") === nextProp
+        this._menubarHeight !== mbH ||
+        docEl?.style?.getPropertyValue("--mozaika-menubar-height") !== nextMbProp
       ) {
-        return;
+        this._menubarHeight = mbH;
+        docEl?.style?.setProperty("--mozaika-menubar-height", nextMbProp);
       }
-      this._topbarHeight = measured;
-      this.doc.documentElement?.style?.setProperty("--mozaika-topbar-height", nextProp);
+      const measured = this.measureTopbarHeight(true);
+      if (measured) {
+        const nextProp = `${measured}px`;
+        if (
+          this._topbarHeight !== measured ||
+          docEl?.style?.getPropertyValue("--mozaika-topbar-height") !== nextProp
+        ) {
+          this._topbarHeight = measured;
+          docEl?.style?.setProperty("--mozaika-topbar-height", nextProp);
+        }
+      }
+      const tabsToolbar = this.doc.getElementById?.("TabsToolbar");
+      if (tabsToolbar) {
+        const ttH = Math.round(this.getRectWithoutFlushing(tabsToolbar)?.height || 0);
+        if (ttH > 28 && ttH <= 140) {
+          const ttProp = `${ttH}px`;
+          if (
+            this._tabbarHeight !== ttH ||
+            docEl?.style?.getPropertyValue("--mozaika-tabbar-height") !== ttProp
+          ) {
+            this._tabbarHeight = ttH;
+            docEl?.style?.setProperty("--mozaika-tabbar-height", ttProp);
+          }
+        }
+      }
+      const bd = this.doc.getElementById?.("mozaika-bottom-dock");
+      if (bd && !bd.hidden) {
+        const bdH = Math.round(this.getRectWithoutFlushing(bd)?.height || 0);
+        if (bdH > 32 && bdH <= 180) {
+          const bdProp = `${bdH}px`;
+          if (
+            this._bottomDockHeight !== bdH ||
+            docEl?.style?.getPropertyValue("--mozaika-bottom-dock-height") !== bdProp
+          ) {
+            this._bottomDockHeight = bdH;
+            docEl?.style?.setProperty("--mozaika-bottom-dock-height", bdProp);
+          }
+        }
+      }
     }
 
     ensureCompactModeIntegration() {
@@ -5521,33 +6981,24 @@
         tb._mozaikaCompactHoverBound = true;
         tb.addEventListener("mouseenter", (e) => {
           if (!this.compactTopbar) return;
-          // In floating overlay mode, #navigator-toolbox uses an OMTA transform and
-          // pointer-events: none while closed/closing; ignore stray synthetic mouseenter
-          // events during restyle/transition races so fast mouse flicks never strobe it.
-          if (this.compactTopbarStyle === "floating") {
+          // In floating overlay mode AND in all horizontal top/bottom modes (which use GPU
+          // position: fixed + transform + pointer-events: none while closed/closing), ignore
+          // stray synthetic mouseenter events during restyle/transition races so fast mouse
+          // flicks or hovering #TabsToolbar never strobe the hidden bar.
+          const isHorizAxis = !this.isVerticalTabsEnabled();
+          if (this.compactTopbarStyle === "floating" || isHorizAxis) {
             if (this._topbarHovered) {
-              this.setTopbarHovered(true, true);
-            }
-            return;
-          }
-          // In Top horizontal mode, #TabsToolbar (the top rail/tab bar) lives inside #navigator-toolbox.
-          // Entering #TabsToolbar must NEVER trigger Pushdown #nav-bar; only trigger when hovering
-          // #nav-bar itself (while already open/mid-flight) or the top edge trigger above the rail items!
-          const isTopHoriz =
-            !this.isVerticalTabsEnabled() && this.getHorizontalTabbarPosition() === "top";
-          if (isTopHoriz) {
-            const navEl = this.doc.getElementById("nav-bar");
-            const navBottom = Math.round(navEl?.getBoundingClientRect?.().bottom || 0);
-            const cy = typeof e?.clientY === "number" ? e.clientY : null;
-            const topEdgeMax = this.isWindowedMode() ? 6 : 4;
-            if (this._topbarHovered) {
-              if (cy === null || cy <= Math.max(46, navBottom) + 2) {
+              const isTopHoriz = isHorizAxis && this.getHorizontalTabbarPosition() === "top";
+              if (isTopHoriz && !this.isTopAttachedHidden()) {
+                const navEl = this.doc.getElementById("nav-bar");
+                const navBottom = Math.round(this.getRectWithoutFlushing(navEl)?.bottom || this._topbarHeight || 52);
+                const cy = typeof e?.clientY === "number" ? e.clientY : null;
+                if (cy === null || cy <= Math.max(46, navBottom) + 2) {
+                  this.setTopbarHovered(true, true);
+                }
+              } else {
                 this.setTopbarHovered(true, true);
               }
-            } else if (cy !== null && cy >= 0 && cy <= topEdgeMax) {
-              this.setTopbarHovered(true, this.isWindowedMode());
-            } else if (navBottom >= 10 && cy !== null && cy >= 0 && cy <= navBottom) {
-              this.setTopbarHovered(true, true);
             }
             return;
           }
@@ -5577,11 +7028,20 @@
             );
             const isTopHoriz =
               !this.isVerticalTabsEnabled() && this.getHorizontalTabbarPosition() === "top";
-            const measureEl = isTopHoriz
-              ? this.doc.getElementById("nav-bar") || tb
-              : tb;
+            const isTopAttached = this.isTopAttachedHidden();
+            if (
+              isTopHoriz &&
+              this.isHorizontalTabbarAutoHide() &&
+              (this._horizTabbarHovered || this.isAnyHorizontalPopupOpen())
+            ) {
+              return;
+            }
+            const measureEl =
+              isTopHoriz && !isTopAttached
+                ? this.doc.getElementById("nav-bar") || tb
+                : tb;
             const ntBottom = Math.round(this.getRectWithoutFlushing(measureEl)?.bottom || 0);
-            const tbH = Math.max(46, ntBottom, this._topbarHeight || 46);
+            const tbH = Math.max(46, ntBottom, this._topbarHeight || (isTopAttached ? 106 : 46));
             const cy = typeof e?.clientY === "number" ? e.clientY : null;
             if (!enteredWebContent && cy !== null && cy <= tbH + 2 && cy >= 0) {
               return;
@@ -5589,6 +7049,7 @@
             if (
               enteredWebContent &&
               this.compactTopbarStyle !== "floating" &&
+              this.isVerticalTabsEnabled() &&
               ntBottom > 0 &&
               cy !== null &&
               cy <= ntBottom
@@ -5631,7 +7092,27 @@
       const urlbar = this.doc.getElementById("urlbar");
       if (urlbar && !urlbar._mozaikaFocusBound) {
         urlbar._mozaikaFocusBound = true;
+        urlbar.addEventListener("mousedown", () => {
+          this._explicitUrlbarFocusUntil = Date.now() + 500;
+        }, true);
         urlbar.addEventListener("focus", () => {
+          const now = Date.now();
+          const isExplicit = now <= (this._explicitUrlbarFocusUntil || 0);
+          const isHomeSuppressed =
+            !isExplicit &&
+            now <= (this._suppressUrlbarOnHomeUntil || 0) &&
+            this.getPrefBool("mozaika.home.enabled", true) &&
+            this.isHomeUrlTab?.(this.win.gBrowser?.selectedTab);
+          if (isHomeSuppressed) {
+            try {
+              this.win.gURLBar?.blur?.();
+              urlbar.blur?.();
+              urlbar.removeAttribute?.("focused");
+              this.win.gBrowser?.selectedBrowser?.focus?.();
+            } catch (_) {}
+            this._focusHomeSearchIfEnabled?.(this.win.gBrowser?.selectedTab);
+            return;
+          }
           if (this.compactTopbar) this.setTopbarHovered(true, true);
         }, true);
         urlbar.addEventListener("blur", () => {
@@ -5643,6 +7124,55 @@
             }, 60);
           }
         }, true);
+      }
+
+      // Track explicit address bar shortcuts (Ctrl+L, Alt+D, F6) so only automatic Home/NewTab urlbar hijacks are blocked
+      if (!this._boundExplicitUrlbarKeydown) {
+        this._boundExplicitUrlbarKeydown = (e) => {
+          if (!e) return;
+          const k = String(e.key || "").toLowerCase();
+          if (
+            ((e.ctrlKey || e.metaKey) && !e.altKey && k === "l") ||
+            (e.altKey && !e.ctrlKey && k === "d") ||
+            e.key === "F6"
+          ) {
+            this._explicitUrlbarFocusUntil = Date.now() + 500;
+          }
+        };
+        this.win.addEventListener?.("keydown", this._boundExplicitUrlbarKeydown, true);
+      }
+
+      // Wrap Firefox's native focusAndSelectUrlBar() so opening/switching to Mozaika Home never steals focus to #urlbar
+      if (
+        typeof this.win.focusAndSelectUrlBar === "function" &&
+        !this.win.focusAndSelectUrlBar._mozaikaHomeWrapped
+      ) {
+        const origFocusUrlBar = this.win.focusAndSelectUrlBar.bind(this.win);
+        const wrappedFocusUrlBar = (...args) => {
+          const now = Date.now();
+          const isExplicit = now <= (this._explicitUrlbarFocusUntil || 0);
+          const selTab = this.win.gBrowser?.selectedTab;
+          if (
+            !this._isDestroyed &&
+            !isExplicit &&
+            this.getPrefBool("mozaika.home.enabled", true) &&
+            this.isHomeUrlTab?.(selTab)
+          ) {
+            this._suppressUrlbarOnHomeUntil = now + 450;
+            try {
+              this.win.gURLBar?.blur?.();
+              this.win.gBrowser?.selectedBrowser?.focus?.();
+            } catch (_) {}
+            this._focusHomeSearchIfEnabled?.(selTab);
+            return;
+          }
+          return origFocusUrlBar(...args);
+        };
+        wrappedFocusUrlBar._mozaikaHomeWrapped = true;
+        this._origFocusAndSelectUrlBar = origFocusUrlBar;
+        try {
+          this.win.focusAndSelectUrlBar = wrappedFocusUrlBar;
+        } catch (_) {}
       }
 
       if (!this._boundPopupShown) {
@@ -5691,8 +7221,36 @@
           if (!this.isAnyToolbarPopupOpen(popup)) {
             const root = this.doc.documentElement;
             if (root) root.removeAttribute("mozaika-topbar-popup-open");
+            if (!this.isVerticalTabsEnabled?.()) {
+              this.syncHorizontalPopupLock?.();
+            }
             if (this.compactTopbar && !this.isUrlbarActive()) {
+              const activeEl = this.doc.activeElement;
+              const tb = this.doc.getElementById("navigator-toolbox");
+              if (activeEl && tb?.contains?.(activeEl) && !this.isUrlbarActive()) {
+                activeEl.blur?.();
+                root?.removeAttribute?.("mozaika-topbar-focused");
+              }
               this.checkAndHideTopbarIfOutside();
+              // Native XUL panels (AppMenu, Extensions, Downloads, etc.) often restore focus
+              // to their anchor <toolbarbutton> asynchronously right after popuphidden.
+              if (typeof this.win?.setTimeout === "function") {
+                this.win.setTimeout(() => {
+                  if (this._isDestroyed || this._isClosingWindow || this.win?.closed) return;
+                  if (!this.isAnyToolbarPopupOpen() && !this.isUrlbarActive()) {
+                    const postActive = this.doc.activeElement;
+                    const postTb = this.doc.getElementById("navigator-toolbox");
+                    if (postActive && postTb?.contains?.(postActive)) {
+                      postActive.blur?.();
+                      this.doc.documentElement?.removeAttribute?.("mozaika-topbar-focused");
+                    }
+                    if (!this.isVerticalTabsEnabled?.()) {
+                      this.syncHorizontalPopupLock?.();
+                    }
+                    this.checkAndHideTopbarIfOutside();
+                  }
+                }, 80);
+              }
             }
           }
           if (!this.isAnySidebarPopupOpen(popup)) {
@@ -5760,8 +7318,10 @@
           }
 
           // 2. Compact Vertical Sidebar & Collapsed Icon Rail outside-click dismissal (clicking
-          //    anywhere on web content or chrome outside the sidebar & its popovers clears stuck state)
-          if ((this.compactSidebar || this.sidebarCollapsedRail) && !this._sidebarResizeState?.active) {
+          //    anywhere on web content or chrome outside the sidebar & its popovers clears stuck state).
+          //    Strictly scoped to Vertical Tabs so clicks on Top/Bottom horizontal tabs never trigger
+          //    vertical sidebar dismissal or collapse Horizontal Icon Rail wave expansion.
+          if (this.isVerticalTabsEnabled() && (this.compactSidebar || this.sidebarCollapsedRail) && !this._sidebarResizeState?.active) {
             const sc = this.doc.getElementById("sidebar-container");
             const sbBox = this.doc.getElementById("sidebar-box");
             const edgeSb = this.doc.getElementById("mozaika-edge-trigger-sidebar");
@@ -5812,6 +7372,31 @@
             }
           }
 
+          // 3. Horizontal Auto-Hide Tab Bar / Compact Top Bar outside-click dismissal:
+          //    clicking web content outside the bars & active popups releases any stuck push-down state.
+          if (
+            !this.isVerticalTabsEnabled() &&
+            (this.compactTopbar || this.isHorizontalTabbarAutoHide()) &&
+            !this.doc.documentElement?.hasAttribute?.("customizing")
+          ) {
+            const tb = this.doc.getElementById("navigator-toolbox");
+            const bd = this.doc.getElementById("mozaika-bottom-dock");
+            const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+            const isInsideEl = (el) => Boolean(el && (el === e.target || el.contains?.(e.target) || path.includes(el)));
+            const clickedInsideBars = isInsideEl(tb) || isInsideEl(bd);
+            if (!clickedInsideBars && !this.isAnyHorizontalPopupOpen() && !this.isAnyToolbarPopupOpen()) {
+              if (typeof e?.clientY === "number") {
+                this._lastMouseClientY = e.clientY;
+              }
+              if (this._horizTabbarHovered) {
+                this.setHorizontalTabbarHovered(false);
+              }
+              if (this.compactTopbar && !this.isUrlbarActive()) {
+                this.setTopbarHovered(false);
+              }
+            }
+          }
+
           if (!this.compactTopbar) return;
           const tb = this.doc.getElementById("navigator-toolbox");
           if (!tb) return;
@@ -5854,108 +7439,54 @@
         if (sc._mozaikaRailMouseMoveFn) {
           sc.removeEventListener("mousemove", sc._mozaikaRailMouseMoveFn, true);
         }
-        if (!this.doc.getElementById("mozaika-rail-edge-line")) {
-          const railLine = this.createHTML("div");
-          railLine.id = "mozaika-rail-edge-line";
-          railLine.setAttribute("aria-hidden", "true");
-          sc.appendChild(railLine);
-        }
+        this.doc.getElementById("mozaika-rail-edge-line")?.remove?.();
         sc._mozaikaCompactHoverBound = true;
-        sc._mozaikaRailMouseDownFn = (e) => {
-          if (!this.sidebarCollapsedRail || this.compactSidebar) return;
-          if (e?.button === 2) return;
-          if (!this._sidebarRailExpanded) {
-            this.cancelSidebarRailEdgeDwell();
-            this.resetSidebarRailGesture();
-            this._sidebarRailClickSuppressUntil = Date.now() + 750;
+        sc._mozaikaRailMouseDownFn = () => {
+          // No post-click expand lockout needed since entering the rail expands cleanly on entry.
+          if (this._sidebarRailExpandTimer) {
+            this.win.clearTimeout(this._sidebarRailExpandTimer);
+            this._sidebarRailExpandTimer = null;
           }
         };
         sc._mozaikaEnterFn = (e) => {
+          if (this._sidebarResizeState?.active) return;
           this._sidebarHoveredByMouse = true;
-          if (this.compactSidebar) this.setSidebarHovered(true);
-          if (this.sidebarCollapsedRail && !this.compactSidebar && !this._sidebarRailExpanded) {
-            // Inner-edge trigger line (43..56px from outer edge, overlapping icons' inner 5px):
-            // Coming IN from the webpage starts disarmed so crossing the line inward never triggers.
-            // Entering directly into the icon column (<= 42px, e.g. from toolbar) arms immediately.
-            const onRight =
-              this.isSidebarOnRight() ||
-              this.doc?.documentElement?.getAttribute?.("mozaika-sidebar-right") === "true";
-            const winW = this.win.innerWidth || 1600;
-            const hasCoords = e && typeof e.clientX === "number" && typeof e.clientY === "number";
-            const distFromOuter = hasCoords ? (onRight ? winW - e.clientX : e.clientX) : null;
-            this.cancelSidebarRailEdgeDwell();
-            this._railGesture = {
-              active: true,
-              armed: distFromOuter !== null ? distFromOuter <= 42 : false,
-              onTriggerLine: false,
-            };
+          if (this.compactSidebar) {
+            this.setSidebarHovered(true);
+            return;
+          }
+          if (
+            this.isVerticalTabsEnabled() &&
+            this.sidebarCollapsedRail &&
+            this.sidebarRailExpandOnHover &&
+            !this._sidebarRailExpanded &&
+            !e?.buttons
+          ) {
+            this.setSidebarRailExpanded(true, { immediate: true });
           }
         };
         sc._mozaikaRailMouseMoveFn = (e) => {
-          if (!this.sidebarCollapsedRail || this.compactSidebar || !this.sidebarRailExpandOnHover) return;
+          if (
+            !this.isVerticalTabsEnabled() ||
+            !this.sidebarCollapsedRail ||
+            this.compactSidebar ||
+            !this.sidebarRailExpandOnHover
+          ) {
+            return;
+          }
           if (this._sidebarRailExpanded || this._sidebarResizeState?.active) return;
-          if (!e || typeof e.clientX !== "number" || typeof e.clientY !== "number") return;
-          const now = Date.now();
-          if (e.buttons || now < (this._sidebarRailClickSuppressUntil || 0)) {
-            this.cancelSidebarRailEdgeDwell();
-            this.resetSidebarRailGesture();
+          if (!e || e.buttons || typeof e.clientX !== "number" || typeof e.clientY !== "number") {
             return;
           }
           const onRight =
             this.isSidebarOnRight() ||
             this.doc?.documentElement?.getAttribute?.("mozaika-sidebar-right") === "true";
           const winW = this.win.innerWidth || 1600;
+          const railW = this.getRailWidthPx();
           const distFromOuter = onRight ? winW - e.clientX : e.clientX;
-          if (distFromOuter < 0 || distFromOuter > 56) {
-            this.cancelSidebarRailEdgeDwell();
-            return;
-          }
-
-          if (!this._railGesture || !this._railGesture.active) {
-            this._railGesture = {
-              active: true,
-              armed: distFromOuter <= 42,
-              onTriggerLine: false,
-            };
-          }
-          const g = this._railGesture;
-
-          // Icon column (0..42px): user can pause, think, and click icons indefinitely without expanding.
-          // Reaching here arms the outbound trigger line.
-          if (distFromOuter <= 42) {
-            g.armed = true;
-            if (g.onTriggerLine || this._sidebarRailExpandTimer) {
-              g.onTriggerLine = false;
-              this.cancelSidebarRailEdgeDwell();
-            }
-            return;
-          }
-
-          // Inner-edge trigger line (43..56px, touching & overlapping the right 5px of the 40px icons):
-          // Only activates when going OUT (already armed from icon column), and requires resting on
-          // the line for >= 150ms so a fast flick out to the page doesn't falsely open it.
-          if (g.armed && distFromOuter >= 43 && distFromOuter <= 56) {
-            g.onTriggerLine = true;
-            this.doc.getElementById("mozaika-rail-edge-line")?.setAttribute("data-active", "true");
-            if (!this._sidebarRailExpandTimer) {
-              this._sidebarRailExpandTimer = this.win.setTimeout(() => {
-                this._sidebarRailExpandTimer = null;
-                this.doc.getElementById("mozaika-rail-edge-line")?.removeAttribute("data-active");
-                if (
-                  !this.sidebarCollapsedRail ||
-                  this.compactSidebar ||
-                  !this.sidebarRailExpandOnHover ||
-                  !this._sidebarHoveredByMouse ||
-                  !this._railGesture?.onTriggerLine ||
-                  Date.now() < (this._sidebarRailClickSuppressUntil || 0)
-                ) {
-                  return;
-                }
-                this.resetSidebarRailGesture();
-                this.setSidebarRailExpanded(true, { immediate: true });
-              }, 150);
-            }
-          }
+          if (distFromOuter < 0 || distFromOuter > railW) return;
+          this._sidebarHoveredByMouse = true;
+          this.setSidebarRailExpanded(true, { immediate: true });
         };
         sc._mozaikaLeaveFn = (e) => {
           if (e.target !== sc) return;
@@ -5964,16 +7495,44 @@
             this._sidebarHoveredByMouse = true;
             return;
           }
+          if (this.isTabDragActive?.() && !this._dropOverlayActive) {
+            this._sidebarHoveredByMouse = true;
+            return;
+          }
           const edgeSb = this.doc.getElementById("mozaika-edge-trigger-sidebar");
           const resizerEl = this.doc.getElementById("mozaika-sidebar-resizer");
           const rel = e?.relatedTarget || null;
           if (
             rel &&
-            (rel === edgeSb || rel === resizerEl || sc.contains?.(rel))
+            (rel === edgeSb ||
+              rel === resizerEl ||
+              sc.contains?.(rel) ||
+              this._isNodeInContainerOrHost(rel, sc))
           ) {
             e.stopImmediatePropagation?.();
             this._sidebarHoveredByMouse = true;
             return;
+          }
+          if (
+            this._toolsTrayOpen &&
+            e &&
+            typeof e.clientX === "number" &&
+            typeof e.clientY === "number"
+          ) {
+            const cap = this.getVerticalToolsCapsuleEl?.();
+            const capRect = this.getRectWithoutFlushing(cap);
+            if (
+              capRect &&
+              capRect.width > 0 &&
+              e.clientX >= capRect.left - 8 &&
+              e.clientX <= capRect.right + 8 &&
+              e.clientY >= capRect.top - 8 &&
+              e.clientY <= capRect.bottom + 8
+            ) {
+              e.stopImmediatePropagation?.();
+              this._sidebarHoveredByMouse = true;
+              return;
+            }
           }
           const tabpanels = this.doc.getElementById("tabbrowser-tabpanels");
           const relTag = (rel?.localName || rel?.tagName || "").toLowerCase();
@@ -5995,16 +7554,17 @@
             const isRailClipped = Boolean(
               this.sidebarCollapsedRail && !this.compactSidebar && !this._sidebarRailExpanded
             );
-            const fbW = isRailClipped ? 56 : this._sidebarCustomWidth || 220;
+            const railW = this.getRailWidthPx();
+            const fbW = isRailClipped ? railW : this._sidebarCustomWidth || 220;
             const visLeft = isRailClipped
               ? onRight
-                ? winW - 56
+                ? winW - railW
                 : 0
               : scRect?.left ?? (winW - fbW);
             const visRight = isRailClipped
               ? onRight
                 ? winW
-                : 56
+                : railW
               : scRect?.right ?? fbW;
             const inEdgeOrSidebarX = onRight
               ? e.clientX >= Math.min(winW - 18, visLeft + 1)
@@ -6047,17 +7607,61 @@
         tabpanels._mozaikaCompactHoverBound = true;
         tabpanels.addEventListener("mouseenter", (e) => {
           if (this._sidebarResizeState?.active) return;
+          if (this.isTabDragActive?.() && !this._dropOverlayActive) return;
+          // Clear horizontal tabbar hover FIRST so combined Top auto-hide (`isTopAttached`)
+          // doesn't block setTopbarHovered(false) below!
+          if (
+            !this.isVerticalTabsEnabled() &&
+            this.isHorizontalTabbarAutoHide() &&
+            this._horizTabbarHovered &&
+            !this.isAnyHorizontalPopupOpen?.()
+          ) {
+            if (this.getHorizontalTabbarPosition() === "bottom") {
+              const winH = this.win.innerHeight || 900;
+              const bdEl = this.doc.getElementById("mozaika-bottom-dock") || this.doc.getElementById("TabsToolbar");
+              const bdRect = this.getRectWithoutFlushing(bdEl);
+              const dockH = Math.max(54, Math.round(bdRect?.height || 0), this._bottomDockHeight || 66);
+              const clientY = typeof e?.clientY === "number" ? e.clientY : 0;
+              if (clientY < winH - dockH - 2) {
+                this.setHorizontalTabbarHovered(false);
+              }
+            } else if (!this.isTopAttachedHidden()) {
+              const ttEl = this.doc.getElementById("TabsToolbar");
+              const ttRect = this.getRectWithoutFlushing(ttEl);
+              const ttBottom = Math.round(ttRect?.bottom || 0);
+              const clientY = typeof e?.clientY === "number" ? e.clientY : ttBottom + 10;
+              if (!ttRect || clientY > ttBottom + 2) {
+                this.setHorizontalTabbarHovered(false);
+              }
+            } else {
+              const tbEl = this.doc.getElementById("navigator-toolbox");
+              const tbBottom = Math.round(this.getRectWithoutFlushing(tbEl)?.bottom || 0);
+              const tbH = Math.max(90, tbBottom, this._topbarHeight || 106);
+              const clientY = typeof e?.clientY === "number" ? e.clientY : tbH + 10;
+              if (clientY > tbH + 2) {
+                this.setHorizontalTabbarHovered(false);
+              }
+            }
+          }
           if (
             this.compactTopbar &&
             (this._topbarHovered || this._topbarShowTimer) &&
             !this.doc.documentElement?.hasAttribute?.("customizing") &&
             !this.isUrlbarActive() &&
-            !this.isAnyToolbarPopupOpen()
+            !this.isAnyToolbarPopupOpen() &&
+            !(
+              !this.isVerticalTabsEnabled() &&
+              this.getHorizontalTabbarPosition() === "top" &&
+              this.isHorizontalTabbarAutoHide() &&
+              (this._horizTabbarHovered || this.isAnyHorizontalPopupOpen())
+            )
           ) {
-            const ntBottom = Math.round(
-              this.getRectWithoutFlushing(this.doc.getElementById("navigator-toolbox"))?.bottom || 0
-            );
-            const tbH = Math.max(46, ntBottom, this._topbarHeight || 46);
+            const isTopAttached = this.isTopAttachedHidden();
+            const ntMeasureEl = isTopAttached
+              ? this.doc.getElementById("navigator-toolbox")
+              : this.doc.getElementById("nav-bar") || this.doc.getElementById("navigator-toolbox");
+            const ntBottom = Math.round(this.getRectWithoutFlushing(ntMeasureEl)?.bottom || 0);
+            const tbH = Math.max(46, ntBottom, this._topbarHeight || (isTopAttached ? 106 : 46));
             const clientY = typeof e?.clientY === "number" ? e.clientY : tbH + 3;
             const topThreshold = this.isWindowedMode() ? 12 : 4;
             if (clientY > (this._topbarHovered ? tbH + 2 : topThreshold)) {
@@ -6077,8 +7681,9 @@
             const isRailClipped = Boolean(
               this.sidebarCollapsedRail && !this.compactSidebar && !this._sidebarRailExpanded
             );
-            const visLeft = isRailClipped ? (onRight ? winW - 56 : 0) : scRect?.left ?? 0;
-            const visRight = isRailClipped ? (onRight ? winW : 56) : scRect?.right ?? 0;
+            const railW = this.getRailWidthPx();
+            const visLeft = isRailClipped ? (onRight ? winW - railW : 0) : scRect?.left ?? 0;
+            const visRight = isRailClipped ? (onRight ? winW : railW) : scRect?.right ?? 0;
             const overSidebarRect =
               scRect &&
               scRect.width > 0 &&
@@ -6088,6 +7693,9 @@
             if (overSidebarRect) return;
           }
           this._sidebarHoveredByMouse = false;
+          if (this._toolsTrayOpen && !this._toolsTrayPinned) {
+            this.closeVerticalToolsTray?.({ force: false });
+          }
           this.syncCompactSidebarPopupLock();
           if (this.compactSidebar && !this.isAnySidebarPopupOpen()) {
             this.setSidebarHovered(false);
@@ -6111,7 +7719,13 @@
         edgeSb.addEventListener("mouseleave", (e) => {
           const rel = e?.relatedTarget || null;
           const resizerEl = this.doc.getElementById("mozaika-sidebar-resizer");
-          if (rel && (rel === sc || rel === resizerEl || sc?.contains?.(rel))) {
+          if (
+            rel &&
+            (rel === sc ||
+              rel === resizerEl ||
+              sc?.contains?.(rel) ||
+              this._isNodeInContainerOrHost(rel, sc))
+          ) {
             this._sidebarHoveredByMouse = true;
             return;
           }
@@ -6138,6 +7752,9 @@
             }
           }
           this._sidebarHoveredByMouse = false;
+          if (this._toolsTrayOpen && !this._toolsTrayPinned) {
+            this.closeVerticalToolsTray?.({ force: false });
+          }
           this.syncCompactSidebarPopupLock();
           if (this.compactSidebar && !this.isAnySidebarPopupOpen()) {
             this.setSidebarHovered(false);
@@ -6150,14 +7767,8 @@
         const edgeTb = this.createHTML("div");
         edgeTb.id = "mozaika-edge-trigger-topbar";
         edgeTb.addEventListener("mouseenter", () => {
-          if (this.compactTopbar) this.setTopbarHovered(true, this.isWindowedMode());
-          if (!this.compactTopbar && !this.isVerticalTabsEnabled() && this.getHorizontalTabbarPosition() === "top") {
-            const hMode = this.getHorizontalTabbarMode();
-            if (hMode === "hidden") {
-              this.setHorizontalTabbarHovered(true, this.isWindowedMode());
-            } else if (hMode === "rail" && this.sidebarRailExpandOnHover) {
-              this.setHorizontalTabbarRailExpanded(true);
-            }
+          if (this.compactTopbar) {
+            this.setTopbarHovered(true, this.isWindowedMode());
           }
         });
         edgeTb.addEventListener("mouseleave", () => {
@@ -6173,26 +7784,66 @@
         edgeTabbar.id = "mozaika-edge-trigger-tabbar";
         edgeTabbar.addEventListener("mouseenter", () => {
           if (this.isVerticalTabsEnabled()) return;
-          const hMode = this.getHorizontalTabbarMode();
-          if (hMode === "hidden") {
-            this.setHorizontalTabbarHovered(true, this.isWindowedMode());
-          } else if (hMode === "rail" && this.sidebarRailExpandOnHover) {
-            this.setHorizontalTabbarRailExpanded(true);
+          const isAutoHide = this.isHorizontalTabbarAutoHide();
+          if (isAutoHide) {
+            const isBottom = this.getHorizontalTabbarPosition() === "bottom";
+            if (isBottom || !this.compactTopbar || this._topbarHovered || this.isUrlbarActive() || this.isAnyToolbarPopupOpen()) {
+              this.setHorizontalTabbarHovered(true, this.isWindowedMode());
+            }
           }
         });
         mainWindow.appendChild(edgeTabbar);
       }
 
+      if (!this.doc.getElementById("mozaika-caption-hittest-reset")) {
+        const resetHost = this.createHTML("div");
+        resetHost.id = "mozaika-caption-hittest-reset";
+        resetHost.setAttribute("aria-hidden", "true");
+        for (const cls of ["titlebar-min", "titlebar-max", "titlebar-close"]) {
+          const btn = this.createHTML("span");
+          btn.className = `mozaika-caption-reset-btn ${cls}`;
+          resetHost.appendChild(btn);
+        }
+        mainWindow.appendChild(resetHost);
+      }
+
       const tabsToolbarEl = this.doc.getElementById("TabsToolbar");
       if (tabsToolbarEl && !tabsToolbarEl._mozaikaHorizHoverBound) {
         tabsToolbarEl._mozaikaHorizHoverBound = true;
-        tabsToolbarEl.addEventListener("mouseenter", () => {
+        tabsToolbarEl.addEventListener("mouseenter", (e) => {
           if (this.isVerticalTabsEnabled()) return;
+          const isAutoHide = this.isHorizontalTabbarAutoHide();
           const hMode = this.getHorizontalTabbarMode();
-          if (hMode === "hidden") {
-            this.setHorizontalTabbarHovered(true, true);
-          } else if (hMode === "rail" && this.sidebarRailExpandOnHover) {
-            this.setHorizontalTabbarRailExpanded(true);
+          const isBottom = this.getHorizontalTabbarPosition() === "bottom";
+          if (isAutoHide) {
+            if (isBottom) {
+              if (this._horizTabbarHovered) {
+                this.setHorizontalTabbarHovered(true, true);
+              }
+            } else if (!this.compactTopbar || this._topbarHovered || this._horizTabbarHovered) {
+              this.setHorizontalTabbarHovered(true, true);
+            }
+          }
+          if (hMode === "rail" && this.sidebarRailExpandOnHover) {
+            const barVisible =
+              !isAutoHide ||
+              (isBottom ? this._horizTabbarHovered : this._topbarHovered || this._horizTabbarHovered);
+            const tabStripEl = this.doc.getElementById("tabbrowser-tabs");
+            const targetEl = e?.target || null;
+            const hoveredTab = targetEl?.closest?.(".tabbrowser-tab") || null;
+            const overNonTabControl = Boolean(
+              targetEl?.closest?.(
+                "#mozaika-essentials-dock, #mozaika-horiz-home-btn, #mozaika-horiz-newtab-btn, #new-tab-button, #mozaika-horiz-nav-controls, #mozaika-workspaces-bar, .titlebar-buttonbox-container, .tab-group-label-container, .tab-group-overflow-count-container, mozaika-folder, mozaika-folder-toggle"
+              )
+            );
+            if (barVisible && tabStripEl && !overNonTabControl) {
+              this.setHorizontalTabbarRailExpanded(true, {
+                immediate: true,
+                clientX: typeof e?.clientX === "number" ? e.clientX : null,
+                clientY: typeof e?.clientY === "number" ? e.clientY : null,
+                focusTab: hoveredTab,
+              });
+            }
           }
         });
         tabsToolbarEl.addEventListener("mouseleave", (e) => {
@@ -6201,102 +7852,139 @@
             return;
           }
           const rel = e?.relatedTarget || null;
-          if (rel && (tabsToolbarEl.contains?.(rel) || rel?.id === "mozaika-edge-trigger-tabbar")) {
+          const bottomDockEl = this.doc.getElementById("mozaika-bottom-dock");
+          const isBottom = this.getHorizontalTabbarPosition() === "bottom";
+          if (
+            rel &&
+            (tabsToolbarEl.contains?.(rel) ||
+              (isBottom && (rel === bottomDockEl || bottomDockEl?.contains?.(rel))) ||
+              rel?.id === "mozaika-edge-trigger-tabbar")
+          ) {
             return;
           }
+          if (!rel) {
+            // Spurious Windows/tooltip/click mouseleave (relatedTarget=null) while cursor is still
+            // physically inside #TabsToolbar or hovering a rail tab must never collapse the wave.
+            const tbRect = this.getRectWithoutFlushing(tabsToolbarEl);
+            const cx = typeof e?.clientX === "number" ? e.clientX : this._lastMouseClientX;
+            const cy = typeof e?.clientY === "number" ? e.clientY : this._lastMouseClientY;
+            const insideTb = Boolean(
+              tbRect &&
+                tbRect.width > 0 &&
+                tbRect.height > 0 &&
+                typeof cx === "number" &&
+                typeof cy === "number" &&
+                cx >= tbRect.left - 2 &&
+                cx <= tbRect.right + 2 &&
+                cy >= tbRect.top - 2 &&
+                cy <= tbRect.bottom + 2
+            );
+            if (insideTb || this.isPointerOverHorizontalRailBand?.(cx, cy)) {
+              return;
+            }
+          }
+          const isAutoHide = this.isHorizontalTabbarAutoHide();
           const hMode = this.getHorizontalTabbarMode();
-          if (hMode === "hidden") {
+          if (isAutoHide) {
             this.setHorizontalTabbarHovered(false);
-          } else if (hMode === "rail" && this.sidebarRailExpandOnHover) {
+          }
+          if (hMode === "rail" && this.sidebarRailExpandOnHover) {
             this.setHorizontalTabbarRailExpanded(false);
           }
         });
       }
 
-      // 2. Firefox Vertical Tabs / Toolbar Context Menu (#toolbar-context-menu)
+      // 2. Firefox Tab Bar / Toolbar Context Menu (#toolbar-context-menu)
+      // Keep the menu clean: inject a single gear-icon Mozaika settings entry right beside
+      // Firefox's native "Customize Toolbar…", adapting its label & target to Tab Bar vs Toolbar.
       const toolbarCtx = this.doc.getElementById("toolbar-context-menu");
-      if (toolbarCtx && !this.doc.getElementById("mozaika-ctx-compact-sidebar")) {
+      if (toolbarCtx && !this.doc.getElementById("mozaika-ctx-customize-mozaika")) {
         const createXUL = (tag) =>
           typeof this.doc.createXULElement === "function"
             ? this.doc.createXULElement(tag)
             : this.doc.createElement(tag);
 
-        const sep = createXUL("menuseparator");
-        sep.id = "mozaika-ctx-compact-sep";
+        const itemCustomize = createXUL("menuitem");
+        itemCustomize.id = "mozaika-ctx-customize-mozaika";
+        itemCustomize.setAttribute("class", "menuitem-iconic mozaika-ctx-customize-mozaika-item");
+        itemCustomize.className = "menuitem-iconic mozaika-ctx-customize-mozaika-item";
+        itemCustomize.setAttribute("image", "chrome://global/skin/icons/settings.svg");
+        itemCustomize.setAttribute("label", "Customize Mozaika Toolbar…");
+        if (itemCustomize.dataset) {
+          itemCustomize.dataset.mozaikaSettingsSection = "mozaika-pref-toolbar-group";
+        }
+        itemCustomize.addEventListener("command", () => {
+          const sectionId =
+            itemCustomize.dataset?.mozaikaSettingsSection || "mozaika-pref-toolbar-group";
+          if (typeof this.win.gMozaikaPreferences?.openPreferencesPane === "function") {
+            this.win.gMozaikaPreferences.openPreferencesPane(sectionId);
+          } else if (typeof this.win.openPreferences === "function") {
+            this.win.openPreferences("paneMozaika");
+          }
+        });
 
-        const itemSidebar = createXUL("menuitem");
-        itemSidebar.id = "mozaika-ctx-compact-sidebar";
-        itemSidebar.setAttribute("type", "checkbox");
-        itemSidebar.setAttribute("label", "Compact Mode: Hide Vertical Tabs on Hover (Zen/Arc)");
-        itemSidebar.setAttribute("acceltext", "Alt+C");
-        itemSidebar.addEventListener("command", () => this.toggleCompactSidebar());
-
-        const itemRail = createXUL("menuitem");
-        itemRail.id = "mozaika-ctx-sidebar-rail";
-        itemRail.setAttribute("type", "checkbox");
-        itemRail.setAttribute("label", "Collapsed Icon Rail (Expand on Hover)");
-        itemRail.addEventListener("command", () => this.toggleSidebarCollapsedRail());
-
-        const itemRailHover = createXUL("menuitem");
-        itemRailHover.id = "mozaika-ctx-sidebar-rail-hover";
-        itemRailHover.setAttribute("type", "checkbox");
-        itemRailHover.setAttribute("label", "Auto-Expand Icon Rail on Hover");
-        itemRailHover.addEventListener("command", () =>
-          this.setSidebarRailExpandOnHover(!this.sidebarRailExpandOnHover)
-        );
-
-        const itemTopbar = createXUL("menuitem");
-        itemTopbar.id = "mozaika-ctx-compact-topbar";
-        itemTopbar.setAttribute("type", "checkbox");
-        itemTopbar.setAttribute("label", "Compact Mode: Hide Top Bar on Hover");
-        itemTopbar.setAttribute("acceltext", "Alt+T");
-        itemTopbar.addEventListener("command", () => this.toggleCompactTopbar());
-
-        const itemBoth = createXUL("menuitem");
-        itemBoth.id = "mozaika-ctx-compact-both";
-        itemBoth.setAttribute("type", "checkbox");
-        itemBoth.setAttribute("label", "Full Compact Mode (Hide Both on Hover)");
-        itemBoth.setAttribute("acceltext", "Ctrl+Alt+C");
-        itemBoth.addEventListener("command", () => this.toggleCompactBoth());
-
-        const anchor =
-          this.doc.getElementById("sidebarRevampSeparator") ||
-          this.doc.getElementById("toolbar-context-toggle-vertical-tabs")?.nextSibling ||
-          null;
-
-        if (anchor && anchor.parentNode === toolbarCtx) {
-          toolbarCtx.insertBefore(sep, anchor);
-          toolbarCtx.insertBefore(itemSidebar, anchor);
-          toolbarCtx.insertBefore(itemRail, anchor);
-          toolbarCtx.insertBefore(itemRailHover, anchor);
-          toolbarCtx.insertBefore(itemTopbar, anchor);
-          toolbarCtx.insertBefore(itemBoth, anchor);
+        const nativeCustomize = this.doc.getElementById("toolbar-context-customize");
+        if (nativeCustomize && nativeCustomize.parentNode === toolbarCtx) {
+          toolbarCtx.insertBefore(itemCustomize, nativeCustomize.nextSibling);
         } else {
-          toolbarCtx.appendChild(sep);
-          toolbarCtx.appendChild(itemSidebar);
-          toolbarCtx.appendChild(itemRail);
-          toolbarCtx.appendChild(itemRailHover);
-          toolbarCtx.appendChild(itemTopbar);
-          toolbarCtx.appendChild(itemBoth);
+          toolbarCtx.appendChild(itemCustomize);
         }
 
-        this._boundToolbarCtxShowing = () => {
-          this.win.setTimeout(() => {
-            for (const id of [
-              "mozaika-ctx-compact-sep",
-              "mozaika-ctx-compact-sidebar",
-              "mozaika-ctx-sidebar-rail",
-              "mozaika-ctx-sidebar-rail-hover",
-              "mozaika-ctx-compact-topbar",
-              "mozaika-ctx-compact-both",
-            ]) {
-              const el = this.doc.getElementById(id);
-              if (el) {
-                el.hidden =
-                  id === "mozaika-ctx-sidebar-rail-hover" ? !this.sidebarCollapsedRail : false;
-              }
+        const hideStockVerticalTabsToggle = () => {
+          const toggleVTabsEl = this.doc.getElementById("toolbar-context-toggle-vertical-tabs");
+          if (toggleVTabsEl) {
+            toggleVTabsEl.hidden = true;
+          }
+          const enableVTabsEl = this.doc.getElementById("sidebar-context-menu-enable-vertical-tabs");
+          if (enableVTabsEl) {
+            enableVTabsEl.hidden = true;
+          }
+          const customizeSidebarEl = this.doc.getElementById("toolbar-context-customize-sidebar");
+          const revampSepEl = this.doc.getElementById("sidebarRevampSeparator");
+          if (revampSepEl && (!customizeSidebarEl || customizeSidebarEl.hidden)) {
+            revampSepEl.hidden = true;
+          }
+        };
+
+        hideStockVerticalTabsToggle();
+        const sidebarCtx = this.doc.getElementById("sidebar-context-menu");
+        if (sidebarCtx && !sidebarCtx._mozaikaHideVTabsBound) {
+          sidebarCtx._mozaikaHideVTabsBound = true;
+          sidebarCtx.addEventListener("popupshowing", () => {
+            this.win.setTimeout(hideStockVerticalTabsToggle, 0);
+          });
+        }
+
+        const updateCustomizeEntry = (triggerNode) => {
+          hideStockVerticalTabsToggle();
+          const isTabBar = this.isToolbarContextTabBarTarget(triggerNode);
+          const itemEl = this.doc.getElementById("mozaika-ctx-customize-mozaika");
+          if (itemEl) {
+            itemEl.hidden = false;
+            itemEl.setAttribute(
+              "label",
+              isTabBar ? "Customize Mozaika Tab Bar…" : "Customize Mozaika Toolbar…"
+            );
+            if (itemEl.dataset) {
+              itemEl.dataset.mozaikaSettingsSection = isTabBar
+                ? "mozaika-pref-compact-group"
+                : "mozaika-pref-toolbar-group";
             }
-            this.syncCompactMenuCheckmarks();
+          }
+        };
+
+        this._boundToolbarCtxShowing = (event) => {
+          if (event?.target && event.target !== toolbarCtx) return;
+          const resolveTrigger = () =>
+            toolbarCtx.triggerNode ||
+            toolbarCtx.anchorNode ||
+            this.doc.popupNode ||
+            event?.explicitOriginalTarget ||
+            null;
+          const triggerNode = resolveTrigger();
+          updateCustomizeEntry(triggerNode);
+          this.win.setTimeout(() => {
+            updateCustomizeEntry(resolveTrigger());
           }, 0);
         };
         toolbarCtx.addEventListener("popupshowing", this._boundToolbarCtxShowing);
@@ -6351,8 +8039,33 @@
     }
 
     /* ========================================================================
-       Helium Style Modular Toolbar & Centered Search Bar Customization Engine
+       Toolbar & Centered Address Bar Customization Engine
        ======================================================================== */
+
+    isToolbarContextTabBarTarget(triggerNode) {
+      if (!triggerNode) return false;
+      const selector =
+        "#TabsToolbar, #tabbrowser-tabs, #vertical-tabs, #sidebar-main, #sidebar-container, #mozaika-bottom-dock";
+      if (typeof triggerNode.closest === "function") {
+        try {
+          if (triggerNode.closest(selector)) return true;
+        } catch (_) {}
+      }
+      let cur = triggerNode;
+      const tabBarIds = new Set([
+        "TabsToolbar",
+        "tabbrowser-tabs",
+        "vertical-tabs",
+        "sidebar-main",
+        "sidebar-container",
+        "mozaika-bottom-dock",
+      ]);
+      while (cur) {
+        if (cur.id && tabBarIds.has(cur.id)) return true;
+        cur = cur.parentNode || cur.parentElement || null;
+      }
+      return false;
+    }
 
     isUrlbarCentered() {
       return this.getPrefBool("mozaika.urlbar.centered", true);
@@ -6370,20 +8083,6 @@
 
     setShowFullUrl(full) {
       this.setPrefBool("browser.urlbar.trimURLs", !Boolean(full));
-      this.syncToolbarCustomizations();
-    }
-
-    isToolbarButtonVisible(btnId) {
-      const def = MOZAIKA_TOOLBAR_BUTTONS.find((b) => b.id === btnId);
-      const fallback = def ? def.defaultVal : true;
-      const pref = def ? def.pref : `mozaika.toolbar.show${btnId.charAt(0).toUpperCase() + btnId.slice(1)}`;
-      return this.getPrefBool(pref, fallback);
-    }
-
-    setToolbarButtonVisible(btnId, visible) {
-      const def = MOZAIKA_TOOLBAR_BUTTONS.find((b) => b.id === btnId);
-      const pref = def ? def.pref : `mozaika.toolbar.show${btnId.charAt(0).toUpperCase() + btnId.slice(1)}`;
-      this.setPrefBool(pref, Boolean(visible));
       this.syncToolbarCustomizations();
     }
 
@@ -6809,29 +8508,6 @@
       });
     }
 
-    syncToolbarMenuCheckmarks() {
-      const itemCentered = this.doc.getElementById("mozaika-ctx-item-urlbar-centered");
-      if (itemCentered) {
-        const val = this.isUrlbarCentered();
-        itemCentered.setAttribute("checked", val ? "true" : "false");
-        itemCentered.checked = val;
-      }
-      const itemFullUrl = this.doc.getElementById("mozaika-ctx-item-full-url");
-      if (itemFullUrl) {
-        const val = this.isShowFullUrl();
-        itemFullUrl.setAttribute("checked", val ? "true" : "false");
-        itemFullUrl.checked = val;
-      }
-      for (const b of MOZAIKA_TOOLBAR_BUTTONS) {
-        const item = this.doc.getElementById(`mozaika-ctx-item-btn-${b.id}`);
-        if (item) {
-          const val = this.isToolbarButtonVisible(b.id);
-          item.setAttribute("checked", val ? "true" : "false");
-          item.checked = val;
-        }
-      }
-    }
-
     syncFromNativeCustomizeMode() {
       const cui =
         this.win.CustomizableUI || (typeof CustomizableUI !== "undefined" ? CustomizableUI : null);
@@ -6859,26 +8535,6 @@
         this.setPrefBool("mozaika.toolbar.userCustomized", true);
       }
 
-      const widgetToBtnId = [
-        ["back-button", "back"],
-        ["forward-button", "forward"],
-        ["stop-reload-button", "reload"],
-        ["home-button", "home"],
-        ["sidebar-button", "sidebar"],
-        ["mozaika-toolbar-split-btn", "split"],
-        ["mozaika-toolbar-overview-btn", "birdseye"],
-        ["mozaika-media-toolbar-btn", "media"],
-        ["unified-extensions-button", "extensions"],
-        ["downloads-button", "downloads"],
-      ];
-      for (const [widgetId, btnId] of widgetToBtnId) {
-        const placement = cui.getPlacementOfWidget(widgetId);
-        const visibleInChrome = Boolean(placement && placement.area);
-        const def = MOZAIKA_TOOLBAR_BUTTONS.find((b) => b.id === btnId);
-        if (def) {
-          this.setPrefBool(def.pref, visibleInChrome);
-        }
-      }
       if (isDefault) {
         this.normalizeToolbarLayout({ force: true });
       }
@@ -6966,7 +8622,7 @@
             cui.ensureWidgetPlacedInWindow("stop-reload-button", this.win);
             reloadBtn = this.doc.getElementById("stop-reload-button");
           }
-          if (!reloadBtn && hasRealCui && !userCustomized && this.isToolbarButtonVisible?.("reload") !== false) {
+          if (!reloadBtn && hasRealCui && !userCustomized) {
             const areaNav = cui.AREA_NAVBAR || "nav-bar";
             const fwdPlacement = cui.getPlacementOfWidget?.("forward-button");
             const insertPos =
@@ -7365,79 +9021,34 @@
       const centered = this.isUrlbarCentered();
       root.setAttribute("mozaika-urlbar-centered", centered ? "true" : "false");
 
-      for (const b of MOZAIKA_TOOLBAR_BUTTONS) {
-        const visible = this.isToolbarButtonVisible(b.id);
-        root.setAttribute(`mozaika-hide-btn-${b.id}`, visible ? "false" : "true");
+      // Ensure legacy Helium hide flags are stripped so native Firefox Customize Toolbar owns visibility
+      for (const btnId of LEGACY_TOOLBAR_HIDE_BTN_IDS) {
+        root.removeAttribute(`mozaika-hide-btn-${btnId}`);
       }
 
-      this.syncToolbarMenuCheckmarks();
       this.scheduleUrlbarCentering();
     }
 
     ensureToolbarCustomization() {
       this.normalizeToolbarLayout();
       this.ensureUrlbarResizeObserver();
-      const toolbarCtx = this.doc.getElementById("toolbar-context-menu");
-      if (toolbarCtx && !this.doc.getElementById("mozaika-ctx-toolbar-menu")) {
-        const createXUL = (tag) =>
-          typeof this.doc.createXULElement === "function"
-            ? this.doc.createXULElement(tag)
-            : this.doc.createElement(tag);
 
-        const menu = createXUL("menu");
-        menu.id = "mozaika-ctx-toolbar-menu";
-        menu.setAttribute("label", "Customize Toolbar Icons (Helium Style)");
+      // Remove any legacy Helium toolbar submenu if present
+      this.doc.getElementById("mozaika-ctx-toolbar-menu")?.remove();
 
-        const popup = createXUL("menupopup");
-        popup.id = "mozaika-ctx-toolbar-popup";
-        popup.addEventListener("popupshowing", () => {
-          this.syncToolbarMenuCheckmarks();
-        });
-
-        // 1. Centered Address Bar
-        const itemCentered = createXUL("menuitem");
-        itemCentered.id = "mozaika-ctx-item-urlbar-centered";
-        itemCentered.setAttribute("type", "checkbox");
-        itemCentered.setAttribute("label", "Centered Address Bar");
-        itemCentered.addEventListener("command", () => {
-          this.setUrlbarCentered(!this.isUrlbarCentered());
-        });
-        popup.appendChild(itemCentered);
-
-        // 2. Show Full URL
-        const itemFullUrl = createXUL("menuitem");
-        itemFullUrl.id = "mozaika-ctx-item-full-url";
-        itemFullUrl.setAttribute("type", "checkbox");
-        itemFullUrl.setAttribute("label", "Show Full URL (https://)");
-        itemFullUrl.addEventListener("command", () => {
-          this.setShowFullUrl(!this.isShowFullUrl());
-        });
-        popup.appendChild(itemFullUrl);
-
-        // Separator
-        const sep = createXUL("menuseparator");
-        sep.id = "mozaika-ctx-item-sep";
-        popup.appendChild(sep);
-
-        // 3. 12 Buttons
-        for (const b of MOZAIKA_TOOLBAR_BUTTONS) {
-          const item = createXUL("menuitem");
-          item.id = `mozaika-ctx-item-btn-${b.id}`;
-          item.setAttribute("type", "checkbox");
-          item.setAttribute("label", b.label);
-          item.addEventListener("command", () => {
-            this.setToolbarButtonVisible(b.id, !this.isToolbarButtonVisible(b.id));
-          });
-          popup.appendChild(item);
+      const menubar = this.doc.getElementById("toolbar-menubar");
+      if (menubar && !menubar._mozaikaVisibilityBound) {
+        menubar._mozaikaVisibilityBound = true;
+        if (!this._boundMenubarVisibility) {
+          this._boundMenubarVisibility = () => {
+            this.debloat?.enforceCleanTitlebarMenubar?.();
+            this.updateTopbarHeightCSS?.();
+            this.scheduleTopbarHeightCSS?.();
+            this.scheduleUrlbarCentering?.();
+          };
         }
-
-        menu.appendChild(popup);
-
-        const compactBoth = this.doc.getElementById("mozaika-ctx-compact-both");
-        if (compactBoth && compactBoth.nextSibling && compactBoth.parentNode === toolbarCtx) {
-          toolbarCtx.insertBefore(menu, compactBoth.nextSibling);
-        } else {
-          toolbarCtx.appendChild(menu);
+        for (const evt of ["toolbarvisibilitychange", "DOMMenuBarActive", "DOMMenuBarInactive"]) {
+          menubar.addEventListener(evt, this._boundMenubarVisibility);
         }
       }
 
@@ -7449,7 +9060,6 @@
         };
         try {
           if (typeof Services !== "undefined" && Services.prefs) {
-            Services.prefs.addObserver("mozaika.toolbar.", this._toolbarPrefObserver);
             Services.prefs.addObserver("mozaika.urlbar.", this._toolbarPrefObserver);
             Services.prefs.addObserver("browser.urlbar.trimURLs", this._toolbarPrefObserver);
           }
@@ -7460,10 +9070,16 @@
     }
 
     destroyToolbarCustomization() {
-      this.doc.getElementById("mozaika-ctx-toolbar-menu")?.remove();
+      const menubar = this.doc?.getElementById?.("toolbar-menubar");
+      if (menubar && this._boundMenubarVisibility) {
+        for (const evt of ["toolbarvisibilitychange", "DOMMenuBarActive", "DOMMenuBarInactive"]) {
+          menubar.removeEventListener(evt, this._boundMenubarVisibility);
+        }
+        menubar._mozaikaVisibilityBound = false;
+        this._boundMenubarVisibility = null;
+      }
       try {
         if (typeof Services !== "undefined" && Services.prefs && this._toolbarPrefObserver) {
-          Services.prefs.removeObserver("mozaika.toolbar.", this._toolbarPrefObserver);
           Services.prefs.removeObserver("mozaika.urlbar.", this._toolbarPrefObserver);
           Services.prefs.removeObserver("browser.urlbar.trimURLs", this._toolbarPrefObserver);
           this._toolbarPrefObserver = null;
@@ -7622,9 +9238,11 @@
         const sr = scEl?.shadowRoot;
         if (!sr || !sr.getElementById?.("mozaika-customize-m3-root")) return;
 
+        const isVertical = this.isVerticalTabsEnabled();
         const sidebarMode = this.getDockDisplayMode();
         const dockPos = this.getDockPosition();
         const isRail = sidebarMode === "rail";
+        const isHorizAutoHide = !isVertical && this.isHorizontalTabbarAutoHide();
         const isCompactTopbar = Boolean(this.compactTopbar);
         const railHover = Boolean(this.getPrefBool("mozaika.sidebar.railExpandOnHover", true));
         const topbarStyle = this.getCompactTopbarStyle();
@@ -7636,9 +9254,20 @@
         }
 
         for (const btn of sr.querySelectorAll?.(".mozaika-cust-sidebar-mode-btn") || []) {
-          const active = btn.getAttribute("data-sidebar-mode") === sidebarMode;
+          const modeVal = btn.getAttribute("data-sidebar-mode");
+          if (modeVal === "hidden") {
+            btn.hidden = !isVertical;
+            if (btn.style) btn.style.display = isVertical ? "" : "none";
+          }
+          const active = modeVal === sidebarMode;
           btn.classList?.toggle?.("active", active);
           btn.setAttribute("aria-pressed", active ? "true" : "false");
+        }
+        const modeSubtitle = sr.querySelector?.("#mozaika-cust-sidebar-mode-row .mozaika-pref-item-subtitle");
+        if (modeSubtitle) {
+          modeSubtitle.textContent = isVertical
+            ? "Full strip, compact icon rail, or auto-hide on hover"
+            : "Full tab strip or compact icon rail";
         }
 
         const cbSidebar = sr.getElementById("mozaika-cust-cb-sidebar");
@@ -7652,6 +9281,32 @@
           btn.setAttribute("aria-pressed", active ? "true" : "false");
         }
 
+        const custScaleRow = sr.getElementById("mozaika-cust-tabbar-scale-row");
+        const showCustScale = isRail || (!isVertical && sidebarMode === "expanded");
+        if (custScaleRow) {
+          custScaleRow.hidden = !showCustScale;
+          if (custScaleRow.style) custScaleRow.style.display = showCustScale ? "" : "none";
+        }
+        if (showCustScale) {
+          const curScaleVal = isRail ? this.getRailScale() : this.getHorizontalTabbarScale();
+          const maxScaleVal = isRail ? 135 : 130;
+          const custTitle = sr.getElementById("mozaika-cust-tabbar-scale-title");
+          const custBadge = sr.getElementById("mozaika-cust-tabbar-scale-badge");
+          const custSlider = sr.getElementById("mozaika-cust-tabbar-scale-slider");
+          if (custTitle) custTitle.textContent = isRail ? "Icon rail scale" : "Tab bar scale";
+          if (custBadge) custBadge.textContent = `${curScaleVal}%`;
+          if (custSlider) {
+            custSlider.min = "75";
+            custSlider.max = String(maxScaleVal);
+            custSlider.value = String(curScaleVal);
+          }
+        }
+
+        const horizAutohideRow = sr.getElementById("mozaika-cust-horiz-autohide-row");
+        if (horizAutohideRow) horizAutohideRow.hidden = isVertical;
+        const cbHorizAutohide = sr.getElementById("mozaika-cust-cb-horiz-autohide");
+        if (cbHorizAutohide) cbHorizAutohide.checked = isHorizAutoHide;
+
         const cbRight = sr.getElementById("mozaika-cust-cb-position-right");
         if (cbRight) cbRight.checked = Boolean(this.isSidebarOnRight());
 
@@ -7659,7 +9314,7 @@
         if (cbTopbar) cbTopbar.checked = isCompactTopbar;
 
         const topbarStyleRow = sr.getElementById("mozaika-cust-topbar-style-row");
-        if (topbarStyleRow) topbarStyleRow.hidden = !isCompactTopbar;
+        if (topbarStyleRow) topbarStyleRow.hidden = !(isCompactTopbar || isHorizAutoHide);
         for (const btn of sr.querySelectorAll?.(".mozaika-cust-topbar-style-btn") || []) {
           const active = btn.getAttribute("data-topbar-style") === topbarStyle;
           btn.classList?.toggle?.("active", active);
@@ -7779,11 +9434,14 @@
             posRow.appendChild(cbRightCompat);
             layoutGroup.appendChild(posRow);
 
+            const isVertNow = this.isVerticalTabsEnabled();
             const curMode = this.getDockDisplayMode();
             const { row: modeRow } = this._makeCustomizeSegmentedRow(sbDoc, {
               rowId: "mozaika-cust-sidebar-mode-row",
               title: "Tab bar mode",
-              subtitle: "Full strip, compact icon rail, or auto-hide on hover",
+              subtitle: isVertNow
+                ? "Full strip, compact icon rail, or auto-hide on hover"
+                : "Full tab strip or compact icon rail",
               segGroupClass: "mozaika-cust-sidebar-mode-tabs",
               btnClass: "mozaika-cust-sidebar-mode-btn",
               options: [
@@ -7796,6 +9454,13 @@
                 this.refreshCustomizeSidebarControls();
               },
             });
+            if (!isVertNow) {
+              const hiddenModeBtn = modeRow.querySelector?.('[data-sidebar-mode="hidden"]');
+              if (hiddenModeBtn) {
+                hiddenModeBtn.hidden = true;
+                if (hiddenModeBtn.style) hiddenModeBtn.style.display = "none";
+              }
+            }
 
             // Preserve accessible/test-compatible checkbox inside modeRow synced with compactSidebar
             const cbSidebarCompat = sbDoc.createElement("input");
@@ -7830,6 +9495,63 @@
             });
             layoutGroup.appendChild(railHoverRow);
 
+            const showCustScaleInit = curMode === "rail" || (!isVertNow && curMode === "expanded");
+            const initScaleVal = curMode === "rail" ? this.getRailScale() : this.getHorizontalTabbarScale();
+            const scaleRow = sbDoc.createElement("div");
+            scaleRow.id = "mozaika-cust-tabbar-scale-row";
+            scaleRow.className = "mozaika-pref-segmented-item mozaika-theme-stack";
+            if (!showCustScaleInit) {
+              scaleRow.hidden = true;
+              if (scaleRow.style) scaleRow.style.display = "none";
+            }
+            const scaleHdr = sbDoc.createElement("div");
+            scaleHdr.className = "mozaika-cust-slider-header";
+            const scaleTitle = sbDoc.createElement("div");
+            scaleTitle.id = "mozaika-cust-tabbar-scale-title";
+            scaleTitle.className = "mozaika-pref-item-title";
+            scaleTitle.textContent = curMode === "rail" ? "Icon rail scale" : "Tab bar scale";
+            const scaleBadge = sbDoc.createElement("span");
+            scaleBadge.id = "mozaika-cust-tabbar-scale-badge";
+            scaleBadge.className = "mozaika-slider-badge";
+            scaleBadge.textContent = `${initScaleVal}%`;
+            scaleHdr.appendChild(scaleTitle);
+            scaleHdr.appendChild(scaleBadge);
+            const scaleSlider = sbDoc.createElement("input");
+            scaleSlider.type = "range";
+            scaleSlider.id = "mozaika-cust-tabbar-scale-slider";
+            scaleSlider.className = "mozaika-m3-slider";
+            scaleSlider.min = "75";
+            scaleSlider.max = curMode === "rail" ? "135" : "130";
+            scaleSlider.step = "5";
+            scaleSlider.value = String(initScaleVal);
+            scaleSlider.addEventListener("input", () => {
+              const raw = parseInt(scaleSlider.value, 10);
+              const modeNow = this.getDockDisplayMode();
+              const applied =
+                modeNow === "rail"
+                  ? this.setRailScale(raw)
+                  : this.setHorizontalTabbarScale(raw);
+              scaleBadge.textContent = `${applied}%`;
+            });
+            scaleRow.appendChild(scaleHdr);
+            scaleRow.appendChild(scaleSlider);
+            layoutGroup.appendChild(scaleRow);
+
+            const curHorizAutohide = !isVertNow && this.isHorizontalTabbarAutoHide();
+            const { row: horizAutohideRow } = this._makeCustomizeToggleRow(sbDoc, {
+              id: "mozaika-cust-cb-horiz-autohide",
+              rowId: "mozaika-cust-horiz-autohide-row",
+              title: "Auto-hide tab bar",
+              subtitle: "Hide top/bottom tab bar on hover (works with Expanded & Icon rail)",
+              checked: curHorizAutohide,
+              onChange: (checked) => {
+                this.setHorizontalTabbarAutoHide(checked);
+                this.refreshCustomizeSidebarControls();
+              },
+            });
+            if (isVertNow) horizAutohideRow.hidden = true;
+            layoutGroup.appendChild(horizAutohideRow);
+
             const { row: topbarRow } = this._makeCustomizeToggleRow(sbDoc, {
               id: "mozaika-cust-cb-topbar",
               rowId: "mozaika-cust-topbar-row",
@@ -7850,7 +9572,7 @@
               subtitle: "Slide content down or float above web page",
               segGroupClass: "mozaika-cust-topbar-style-tabs",
               btnClass: "mozaika-cust-topbar-style-btn",
-              hidden: !this.compactTopbar,
+              hidden: !(this.compactTopbar || curHorizAutohide),
               options: [
                 { attr: "data-topbar-style", value: "pushdown", label: "Push-down", active: curTopbarStyle === "pushdown" },
                 { attr: "data-topbar-style", value: "floating", label: "Floating", active: curTopbarStyle === "floating" },
@@ -8109,11 +9831,26 @@
       return style === "floating" ? "floating" : "pushdown";
     }
 
+    getHorizontalTabbarAutohideStyle() {
+      const style = this.getPrefString("mozaika.tabbar.autohideStyle", "floating");
+      return style === "pushdown" ? "pushdown" : "floating";
+    }
+
     initCompactPrefObserver() {
       if (this._compactPrefObserver) return;
       this._compactPrefObserver = {
-        observe: () => {
+        observe: (_subject, _topic, data) => {
           if (this._suppressCompactObserver > 0) return;
+          if (data === "mozaika.home.enabled") {
+            this.syncHomeEnabledState?.({ fromPrefObserver: true });
+            this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+            return;
+          }
+          if (data === "mozaika.newtab.action") {
+            this.syncNewTabButtonActionState?.();
+            this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+            return;
+          }
           this.compactSidebar = this.getPrefBool("mozaika.compact.sidebar", false);
           this.sidebarCollapsedRail =
             !this.compactSidebar && this.getPrefBool("mozaika.sidebar.collapsedRail", false);
@@ -8122,6 +9859,10 @@
           this.compactTopbarStyle = this.getCompactTopbarStyle();
           this.horizontalTabbarPosition = this.getHorizontalTabbarPosition();
           this.horizontalTabbarMode = this.getHorizontalTabbarMode();
+          this.horizontalTabbarAutoHide = this.isHorizontalTabbarAutoHide();
+          this.horizontalTabbarAutohideStyle = this.getHorizontalTabbarAutohideStyle();
+          this.railScale = this.getRailScale();
+          this.horizontalTabbarScale = this.getHorizontalTabbarScale();
           try {
             this.win.SidebarController?.setPosition?.();
           } catch (_) {}
@@ -8131,6 +9872,9 @@
           this.syncModulesAxisPlacement?.();
           this.renderWorkspacesBar?.();
           this.renderSidebarDownloadBadge?.();
+          try {
+            (this.win.gMozaikaEssentials || this.win.gMozaikaPinPeek)?.renderDock?.();
+          } catch (_) {}
           this.refreshCustomizeSidebarControls?.();
           this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
         },
@@ -8145,6 +9889,8 @@
         this.getServices()?.prefs?.addObserver("mozaika.tabbar.", this._compactPrefObserver);
         this.getServices()?.prefs?.addObserver("mozaika.workspaces.", this._compactPrefObserver);
         this.getServices()?.prefs?.addObserver("mozaika.media.sidebarCompact", this._compactPrefObserver);
+        this.getServices()?.prefs?.addObserver("mozaika.home.enabled", this._compactPrefObserver);
+        this.getServices()?.prefs?.addObserver("mozaika.newtab.action", this._compactPrefObserver);
       } catch (_) {}
     }
 
@@ -8163,7 +9909,260 @@
 
     getHorizontalTabbarMode() {
       const raw = this.getPrefString("mozaika.tabbar.horizontalMode", "expanded");
-      return raw === "rail" || raw === "hidden" ? raw : "expanded";
+      return raw === "rail" ? "rail" : "expanded";
+    }
+
+    clampRailScale(value) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return 100;
+      return Math.max(75, Math.min(135, Math.round(n)));
+    }
+
+    clampHorizontalTabbarScale(value) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return 100;
+      return Math.max(75, Math.min(130, Math.round(n)));
+    }
+
+    getRailScale() {
+      return this.clampRailScale(this.getPrefInt("mozaika.tabbar.railScale", 100));
+    }
+
+    getRailScaleFactor() {
+      return this.getRailScale() / 100;
+    }
+
+    getRailWidthPx() {
+      const r = this.getRailScaleFactor();
+      const tile = Math.round(40 * r);
+      const pad = Math.max(6, Math.round(8 * r));
+      return tile + pad * 2;
+    }
+
+    getHorizontalTabbarScale() {
+      return this.clampHorizontalTabbarScale(this.getPrefInt("mozaika.tabbar.horizontalScale", 100));
+    }
+
+    getHorizontalTabbarScaleFactor() {
+      return this.getHorizontalTabbarScale() / 100;
+    }
+
+    setRailScale(value, { silent = false } = {}) {
+      const clamped = this.clampRailScale(value);
+      this.railScale = clamped;
+      this._suppressCompactObserver++;
+      try {
+        this.setPrefInt("mozaika.tabbar.railScale", clamped);
+      } finally {
+        this._suppressCompactObserver--;
+      }
+      this.applyTabbarScaleCSS();
+      this.updateSidebarLiveWidthCSS?.();
+      this.updateTopbarHeightCSS?.();
+      try {
+        (this.win.gMozaikaEssentials || this.win.gMozaikaPinPeek)?.renderDock?.();
+      } catch (_) {}
+      try {
+        this.win.requestAnimationFrame?.(() => this.updateTopbarHeightCSS?.());
+      } catch (_) {}
+      this.refreshCustomizeSidebarControls?.();
+      if (!silent) {
+        this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+      }
+      return clamped;
+    }
+
+    setHorizontalTabbarScale(value, { silent = false } = {}) {
+      const clamped = this.clampHorizontalTabbarScale(value);
+      this.horizontalTabbarScale = clamped;
+      this._suppressCompactObserver++;
+      try {
+        this.setPrefInt("mozaika.tabbar.horizontalScale", clamped);
+      } finally {
+        this._suppressCompactObserver--;
+      }
+      this.applyTabbarScaleCSS();
+      this.updateTopbarHeightCSS?.();
+      try {
+        this.win.requestAnimationFrame?.(() => this.updateTopbarHeightCSS?.());
+      } catch (_) {}
+      this.refreshCustomizeSidebarControls?.();
+      if (!silent) {
+        this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+      }
+      return clamped;
+    }
+
+    applyTabbarScaleCSS() {
+      const root = this.doc?.documentElement;
+      if (!root?.style?.setProperty) return;
+      const railPct = this.getRailScale();
+      const horizPct = this.getHorizontalTabbarScale();
+      this.railScale = railPct;
+      this.horizontalTabbarScale = horizPct;
+      const isHorizRail = !this.isVerticalTabsEnabled() && this.getHorizontalTabbarMode() === "rail";
+      const rScale = railPct / 100;
+      const hScale = (isHorizRail ? railPct : horizPct) / 100;
+
+      const railTile = Math.round(40 * rScale);
+      const railPad = Math.max(6, Math.round(8 * rScale));
+      const railWidthPx = railTile + railPad * 2;
+      const railIcon = Math.max(13, Math.round(16 * rScale));
+      const railSelTile = railTile + Math.max(4, Math.round(6 * rScale));
+      const railSelIcon = Math.min(26, railIcon + 2);
+      const railGroupPad = Math.max(2, Math.round(3 * rScale));
+      const railGroupW = railTile;
+      const railGroupInner = Math.max(20, railGroupW - railGroupPad * 2);
+      const hbarItem = Math.round(38 * hScale);
+      const hbarPadY = Math.max(4, Math.min(9, Math.round(6 * hScale)));
+
+      const props = {
+        "--mozaika-rail-scale": String(rScale),
+        "--mozaika-horiz-scale": String(horizPct / 100),
+        "--mozaika-hbar-scale": String(hScale),
+        "--mozaika-rail-tile": `${railTile}px`,
+        "--mozaika-rail-pad": `${railPad}px`,
+        "--mozaika-rail-width": `${railWidthPx}px`,
+        "--mozaika-rail-tab-h": `${Math.round(36 * rScale)}px`,
+        "--mozaika-rail-home-h": `${Math.max(24, Math.round(32 * rScale))}px`,
+        "--mozaika-rail-icon": `${railIcon}px`,
+        "--mozaika-rail-icon-pad": `${Math.floor((railTile - railIcon) / 2)}px`,
+        "--mozaika-rail-ess-icon": `${Math.max(15, Math.round(20 * rScale))}px`,
+        "--mozaika-rail-more-h": `${Math.max(20, Math.round(26 * rScale))}px`,
+        "--mozaika-rail-sel-tile": `${railSelTile}px`,
+        "--mozaika-rail-sel-margin": `${Math.max(3, Math.floor((railWidthPx - railSelTile) / 2))}px`,
+        "--mozaika-rail-sel-h": `${Math.round(42 * rScale)}px`,
+        "--mozaika-rail-sel-icon": `${railSelIcon}px`,
+        "--mozaika-rail-sel-icon-pad": `${Math.floor((railSelTile - railSelIcon) / 2)}px`,
+        "--mozaika-rail-group-pad": `${railGroupPad}px`,
+        "--mozaika-rail-group-w": `${railGroupW}px`,
+        "--mozaika-rail-group-inner": `${railGroupInner}px`,
+        "--mozaika-rail-group-icon-pad": `${Math.max(2, Math.floor((railGroupInner - railIcon) / 2))}px`,
+        "--mozaika-rail-group-mx": `${Math.max(2, Math.floor((railWidthPx - railGroupW) / 2))}px`,
+        "--mozaika-rail-group-h": `${Math.max(22, Math.round(30 * rScale))}px`,
+        "--mozaika-rail-group-letter": `${Math.max(10, Math.round(12.5 * rScale * 2) / 2)}px`,
+        "--mozaika-rail-group-over-h": `${Math.max(16, Math.round(20 * rScale))}px`,
+        "--mozaika-rail-media-h": `${Math.round(46 * rScale)}px`,
+        "--mozaika-rail-play-btn": `${Math.max(20, Math.round(28 * rScale))}px`,
+        "--mozaika-rail-play-svg": `${Math.max(11, Math.round(14 * rScale))}px`,
+        "--mozaika-rail-badge": `${Math.max(13, Math.round(15 * rScale))}px`,
+        "--mozaika-rail-tools-size": `${Math.max(26, Math.round(32 * rScale))}px`,
+        "--mozaika-rail-tools-btn": `${Math.max(22, Math.round(28 * rScale))}px`,
+        "--mozaika-rail-footer-h": `${Math.max(36, Math.round(44 * rScale))}px`,
+        "--mozaika-rail-radius": `${Math.max(8, Math.round(12 * rScale))}px`,
+        "--mozaika-rail-label-size": `${Math.max(11, Math.min(16, Math.round(13 * rScale * 10) / 10))}px`,
+        "--mozaika-hbar-item": `${hbarItem}px`,
+        "--mozaika-hbar-strip-h": `${hbarItem + 4}px`,
+        "--mozaika-hbar-pad-y": `${hbarPadY}px`,
+        "--mozaika-hbar-min-h": `${hbarItem + hbarPadY * 2 + 2}px`,
+        "--mozaika-hbar-win-min-h": `${hbarItem + 14 + hbarPadY}px`,
+        "--mozaika-hbar-radius": `${Math.max(8, Math.min(16, Math.round(12 * hScale)))}px`,
+        "--mozaika-hbar-icon": `${Math.max(14, Math.min(24, Math.round(18 * hScale)))}px`,
+        "--mozaika-hbar-ess-wrap": `${Math.max(16, Math.min(28, Math.round(22 * hScale)))}px`,
+        "--mozaika-hbar-ess-icon": `${Math.max(15, Math.min(26, Math.round(20 * hScale)))}px`,
+        "--mozaika-hbar-ess-emoji": `${Math.max(13, Math.min(24, Math.round(18 * hScale)))}px`,
+        "--mozaika-hbar-ess-more-w": `${Math.round(36 * hScale)}px`,
+        "--mozaika-hbar-ess-more-svg": `${Math.max(13, Math.min(22, Math.round(16 * hScale)))}px`,
+        "--mozaika-hbar-nav-w": `${Math.round(34 * hScale)}px`,
+        "--mozaika-hbar-nav-icon": `${Math.max(13, Math.min(22, Math.round(17 * hScale)))}px`,
+        "--mozaika-hbar-label-size": `${Math.max(11, Math.min(16, Math.round(13 * hScale * 10) / 10))}px`,
+        "--mozaika-hbar-close-size": `${Math.max(15, Math.min(24, Math.round(20 * hScale)))}px`,
+        "--mozaika-hbar-tab-min-w": `${Math.max(60, Math.round(76 * hScale))}px`,
+        "--mozaika-hbar-tab-max-w": `${Math.round(225 * hScale)}px`,
+        "--mozaika-hbar-group-h": `${Math.max(26, hbarItem - 2)}px`,
+        "--mozaika-hbar-group-inner-h": `${Math.max(20, hbarItem - 8)}px`,
+        "--mozaika-hbar-group-label-size": `${Math.max(10, Math.min(15, Math.round(12 * hScale * 10) / 10))}px`,
+        "--mozaika-hbar-group-icon": `${Math.max(10, Math.min(17, Math.round(13 * hScale)))}px`,
+        "--mozaika-hbar-tools-btn": `${Math.max(24, hbarItem - 4)}px`,
+        "--mozaika-hbar-ws-icon": `${Math.max(13, Math.min(22, Math.round(17 * hScale)))}px`,
+        "--mozaika-hbar-media-min-w": `${Math.round(172 * hScale)}px`,
+        "--mozaika-hbar-media-max-w": `${Math.round(244 * hScale)}px`,
+        "--mozaika-hbar-media-play": `${Math.max(20, Math.round(28 * hScale))}px`,
+        "--mozaika-hbar-media-play-rail": `${Math.max(18, Math.round(26 * hScale))}px`,
+        "--mozaika-hbar-media-play-svg": `${Math.max(11, Math.round(14 * hScale))}px`,
+        "--mozaika-hbar-media-next-w": `${Math.max(17, Math.round(22 * hScale))}px`,
+        "--mozaika-hbar-media-next-h": `${Math.max(20, Math.round(26 * hScale))}px`,
+        "--mozaika-hbar-media-title": `${Math.max(9.5, Math.min(14, Math.round(11.5 * hScale * 10) / 10))}px`,
+        "--mozaika-hbar-media-sub": `${Math.max(8.5, Math.min(12.5, Math.round(10 * hScale * 10) / 10))}px`,
+        "--mozaika-hbar-dl-max-w": `${Math.round(184 * hScale)}px`,
+        "--mozaika-hrail-tab-w": `${Math.round(40 * rScale)}px`,
+        "--mozaika-hrail-prox-0": `${Math.round(172 * rScale)}px`,
+        "--mozaika-hrail-prox-1": `${Math.round(114 * rScale)}px`,
+        "--mozaika-hrail-prox-2": `${Math.round(76 * rScale)}px`,
+        "--mozaika-hrail-group-inner-h": `${Math.max(22, Math.round(38 * rScale) - 6)}px`,
+        "--mozaika-hrail-group-max-w": `${Math.round(84 * rScale)}px`,
+        "--mozaika-hrail-group-hover-w": `${Math.round(148 * rScale)}px`,
+        "--mozaika-hrail-close-badge": `${Math.max(13, Math.min(21, Math.round(16 * rScale)))}px`,
+        "--mozaika-hrail-folder-toggle-w": `${Math.max(20, Math.round(26 * rScale))}px`,
+      };
+      for (const [k, v] of Object.entries(props)) {
+        if (root.style.getPropertyValue?.(k) !== v) {
+          root.style.setProperty(k, v);
+        }
+      }
+    }
+
+    isHorizontalTabbarAutoHide() {
+      const prefs = this.getServices()?.prefs;
+      if (prefs) {
+        try {
+          if (typeof prefs.getPrefType === "function") {
+            const prefType = prefs.getPrefType("mozaika.tabbar.horizontalAutoHide");
+            if (prefType === 128 || (prefs.PREF_BOOL && prefType === prefs.PREF_BOOL)) {
+              return Boolean(prefs.getBoolPref("mozaika.tabbar.horizontalAutoHide", false));
+            }
+          } else if (
+            typeof prefs.prefHasUserValue === "function" &&
+            prefs.prefHasUserValue("mozaika.tabbar.horizontalAutoHide")
+          ) {
+            return Boolean(prefs.getBoolPref("mozaika.tabbar.horizontalAutoHide", false));
+          } else {
+            const val = prefs.getBoolPref("mozaika.tabbar.horizontalAutoHide", undefined);
+            if (typeof val === "boolean") return val;
+          }
+        } catch (_) {}
+      }
+      if (typeof this._horizontalTabbarAutoHideCache === "boolean") {
+        return this._horizontalTabbarAutoHideCache;
+      }
+      return this.getPrefString("mozaika.tabbar.horizontalMode", "expanded") === "hidden";
+    }
+
+    setHorizontalTabbarAutoHide(enabled, { silent = false } = {}) {
+      const next = Boolean(enabled);
+      this.horizontalTabbarAutoHide = next;
+      this._horizontalTabbarAutoHideCache = next;
+      this._horizTabbarHovered = false;
+      this._suppressCompactObserver = (this._suppressCompactObserver || 0) + 1;
+      try {
+        this.setPrefBool("mozaika.tabbar.horizontalAutoHide", next);
+        if (this.getPrefString("mozaika.tabbar.horizontalMode", "expanded") === "hidden") {
+          this.horizontalTabbarMode = "expanded";
+          this.setPrefString("mozaika.tabbar.horizontalMode", "expanded");
+        }
+        // Enabling Horizontal Auto-Hide automatically enables Auto-hide top toolbar so
+        // the combined bar attaches smoothly and Push-down / Floating controls unlock.
+        if (next && !this.compactTopbar) {
+          this.compactTopbar = true;
+          this.setPrefBool("mozaika.compact.topbar", true);
+        }
+        this.getServices()?.prefs?.savePrefFile?.(null);
+      } finally {
+        this._suppressCompactObserver = Math.max(0, this._suppressCompactObserver - 1);
+      }
+      this.applyCompactModeAttributes();
+      this.syncCompactMenuCheckmarks();
+      this.syncModulesAxisPlacement?.();
+      this.refreshCustomizeSidebarControls?.();
+      try {
+        this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+      } catch (_) {}
+      if (!silent) {
+        this.showStatusToast(
+          next ? "Horizontal Tab Bar: Auto-Hide On" : "Horizontal Tab Bar: Always Visible"
+        );
+      }
+      return next;
     }
 
     getDockPosition() {
@@ -8211,9 +10210,12 @@
     }
 
     setHorizontalTabbarMode(mode, { silent = false } = {}) {
-      const normalized = mode === "rail" || mode === "hidden" ? mode : "expanded";
+      if (mode === "hidden") {
+        this.setHorizontalTabbarAutoHide(true, { silent });
+        return this.getHorizontalTabbarMode();
+      }
+      const normalized = mode === "rail" ? "rail" : "expanded";
       this.horizontalTabbarMode = normalized;
-      this._horizTabbarHovered = false;
       this._horizTabbarRailExpanded = false;
       this._suppressCompactObserver = (this._suppressCompactObserver || 0) + 1;
       try {
@@ -8223,6 +10225,7 @@
         this._suppressCompactObserver = Math.max(0, this._suppressCompactObserver - 1);
       }
       this.applyCompactModeAttributes();
+      this.syncCompactMenuCheckmarks();
       this.syncModulesAxisPlacement?.();
       this.refreshCustomizeSidebarControls?.();
       try {
@@ -8232,12 +10235,14 @@
         this.showStatusToast(
           normalized === "rail"
             ? "Horizontal Tabs: Icon Rail"
-            : normalized === "hidden"
-              ? "Horizontal Tabs: Auto-Hide on Hover"
-              : "Horizontal Tabs: Standard Bar"
+            : "Horizontal Tabs: Standard Bar"
         );
       }
       return normalized;
+    }
+
+    setHorizontalTabbarAutohideStyle(style, { silent = false } = {}) {
+      return this.setCompactTopbarStyle(style, { silent });
     }
 
     setDockPosition(position, { silent = false } = {}) {
@@ -8253,6 +10258,10 @@
           this.horizontalTabbarPosition = normalized;
           this.setPrefString("mozaika.tabbar.position", normalized);
           this.setPrefBool("sidebar.verticalTabs", false);
+          if (this.isHorizontalTabbarAutoHide() && !this.compactTopbar) {
+            this.compactTopbar = true;
+            this.setPrefBool("mozaika.compact.topbar", true);
+          }
         }
         this.setPrefBool("mozaika.tabbar.verticalSeeded_v1", true);
         this.getServices()?.prefs?.savePrefFile?.(null);
@@ -8295,6 +10304,7 @@
         this._railDownloadPreviewOpen ||
         this._toolsTrayOpen ||
         this._folderCtxOpen ||
+        this._newTabCtxOpen ||
         Boolean(this._folderEditorTargetId) ||
         Boolean(this._workspaceEditorTargetId)
       ) {
@@ -8317,6 +10327,28 @@
       return false;
     }
 
+    isPointerOverHorizontalRailBand(clientX = null, clientY = null) {
+      if (this.isVerticalTabsEnabled?.()) return false;
+      const tabs = this.getVisibleHorizontalRailTabs?.() || [];
+      if (tabs.some((t) => t?.matches?.(":hover"))) return true;
+      const cx = typeof clientX === "number" ? clientX : this._lastMouseClientX;
+      const cy = typeof clientY === "number" ? clientY : this._lastMouseClientY;
+      if (typeof cx !== "number" || typeof cy !== "number" || cx < 0 || cy < 0) return false;
+      const rScale = this.getRailScaleFactor?.() || 1;
+      const keepRadius = Math.round(118 * rScale);
+      const vertRadius = Math.round(26 * Math.max(0.85, rScale));
+      for (const tab of tabs) {
+        const r = this.getRectWithoutFlushing(tab);
+        if (!r || r.width <= 0 || r.height <= 0) continue;
+        const dx = cx < r.left ? r.left - cx : cx > r.right ? cx - r.right : 0;
+        const dy = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
+        if (dy <= vertRadius && Math.hypot(dx, dy) <= keepRadius) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     syncHorizontalPopupLock() {
       const root = this.doc?.documentElement;
       if (!root) return;
@@ -8324,22 +10356,54 @@
         root.removeAttribute?.("mozaika-tabbar-popup-open");
         return;
       }
+      const horizMode = this.getHorizontalTabbarMode();
+      const horizAutoHide = this.isHorizontalTabbarAutoHide();
+      const isTopAutoHide = horizAutoHide && this.getHorizontalTabbarPosition() === "top";
+      const isTopAttached = this.isTopAttachedHidden();
       const open = this.isAnyHorizontalPopupOpen();
       if (open) {
         root.setAttribute?.("mozaika-tabbar-popup-open", "true");
-        if (this.getHorizontalTabbarMode() === "hidden") {
-          this.setHorizontalTabbarHovered(true, true);
-        } else if (this.getHorizontalTabbarMode() === "rail" && this.sidebarRailExpandOnHover) {
+        if (horizAutoHide) {
+          if (isTopAttached) {
+            // In combined Top Auto-Hide (both toolbar + tabbar hidden), _topbarHovered owns hover
+            // so we don't leave a duplicate sticky _horizTabbarHovered lock after popup close.
+            this.setTopbarHovered(true, true);
+          } else {
+            this.setHorizontalTabbarHovered(true, true);
+            if (isTopAutoHide && this.compactTopbar) {
+              this.setTopbarHovered(true, true);
+            }
+          }
+        }
+        if (horizMode === "rail" && this.sidebarRailExpandOnHover && this._horizTabbarRailExpanded) {
           this.setHorizontalTabbarRailExpanded(true, { immediate: true });
         }
       } else {
+        const wasPopupOpen = root.hasAttribute?.("mozaika-tabbar-popup-open");
         root.removeAttribute?.("mozaika-tabbar-popup-open");
-        if (this.getHorizontalTabbarMode() === "hidden" && this._horizTabbarHovered) {
+        if (isTopAttached && this._horizTabbarHovered) {
           this.setHorizontalTabbarHovered(false);
-        } else if (
-          this.getHorizontalTabbarMode() === "rail" &&
+        }
+        if (!wasPopupOpen) return;
+        const pointerOnRail = this.isPointerOverHorizontalRailBand?.();
+        if (horizAutoHide) {
+          if (isTopAttached) {
+            this.setHorizontalTabbarHovered(false);
+            if (this.compactTopbar && !this.isUrlbarActive() && !this.isAnyToolbarPopupOpen()) {
+              this.checkAndHideTopbarIfOutside();
+            }
+          } else if (this._horizTabbarHovered && !pointerOnRail) {
+            this.setHorizontalTabbarHovered(false);
+            if (isTopAutoHide && this.compactTopbar && !this.isUrlbarActive() && !this.isAnyToolbarPopupOpen()) {
+              this.checkAndHideTopbarIfOutside();
+            }
+          }
+        }
+        if (
+          horizMode === "rail" &&
           this.sidebarRailExpandOnHover &&
-          this._horizTabbarRailExpanded
+          this._horizTabbarRailExpanded &&
+          !pointerOnRail
         ) {
           this.setHorizontalTabbarRailExpanded(false);
         }
@@ -8353,16 +10417,20 @@
         this.win.clearTimeout?.(this._horizHoverTimer);
         this._horizHoverTimer = null;
       }
-      if (this.isVerticalTabsEnabled() || this.getHorizontalTabbarMode() !== "hidden") {
+      if (this.isVerticalTabsEnabled() || !this.isHorizontalTabbarAutoHide()) {
         this._horizTabbarHovered = false;
         root.removeAttribute?.("mozaika-tabbar-hovered");
         return;
       }
+      const isTop = this.getHorizontalTabbarPosition() === "top";
       if (hovered) {
         const apply = () => {
           this._horizHoverTimer = null;
           this._horizTabbarHovered = true;
           root.setAttribute?.("mozaika-tabbar-hovered", "true");
+          if (isTop && this.compactTopbar) {
+            this.setTopbarHovered(true, true);
+          }
         };
         if (immediate || this._horizTabbarHovered || this.isWindowedMode()) {
           apply();
@@ -8376,7 +10444,213 @@
       }
     }
 
-    setHorizontalTabbarRailExpanded(expanded, { immediate = false } = {}) {
+    getVisibleHorizontalRailTabs() {
+      const strip = this.doc?.getElementById?.("tabbrowser-tabs");
+      if (!strip) return [];
+      const gbTabs = this.win.gBrowser?.tabs;
+      const rawTabs =
+        gbTabs && gbTabs.length
+          ? Array.from(gbTabs)
+          : strip.querySelectorAll
+            ? Array.from(strip.querySelectorAll(".tabbrowser-tab"))
+            : [];
+      const isHorizRail = Boolean(this.isHorizontalRailMode?.());
+      return rawTabs.filter((t) => {
+        if (!t || t.closing || t.hidden || t.pinned) return false;
+        if (t.getAttribute?.("hidden") === "true" || t.getAttribute?.("pinned") === "true") return false;
+        if (t.getAttribute?.("mozaika-workspace-hidden") === "true") return false;
+        if (t.getAttribute?.("mozaika-home-hidden") === "true") return false;
+        if (t.hasAttribute?.("mozaika-folder-id")) {
+          const isSelected = Boolean(
+            t.selected ||
+              t.visuallySelected ||
+              t.multiselected ||
+              t.hasAttribute?.("selected") ||
+              t.hasAttribute?.("visuallyselected") ||
+              t.hasAttribute?.("multiselected")
+          );
+          if (!isSelected) {
+            if (isHorizRail) {
+              if (
+                this.isTabUnloaded?.(t) ||
+                t.getAttribute?.("mozaika-folder-rail-hidden") === "true"
+              ) {
+                return false;
+              }
+            } else if (t.getAttribute?.("mozaika-folder-collapsed") === "true") {
+              return false;
+            }
+          }
+        }
+        const tg = t.group || t.closest?.("tab-group");
+        if (
+          tg &&
+          (tg.collapsed || tg.hasAttribute?.("collapsed")) &&
+          !t.selected &&
+          !t.visuallySelected &&
+          !t.multiselected &&
+          !t.hasAttribute?.("selected") &&
+          !t.hasAttribute?.("visuallyselected") &&
+          !t.hasAttribute?.("multiselected") &&
+          !t.hasAttribute?.("mozaika-tg-peek-tab")
+        ) {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    clearHorizontalRailProximity() {
+      if (this._horizRailProxTabs) {
+        for (const tab of this._horizRailProxTabs) {
+          try {
+            tab?.removeAttribute?.("mozaika-rail-prox");
+          } catch (_) {}
+        }
+        this._horizRailProxTabs.clear();
+      }
+      const strip = this.doc?.getElementById?.("tabbrowser-tabs");
+      if (strip?.querySelectorAll) {
+        for (const tab of strip.querySelectorAll(".tabbrowser-tab[mozaika-rail-prox]")) {
+          tab.removeAttribute?.("mozaika-rail-prox");
+        }
+      }
+      this._horizRailFocalTab = null;
+    }
+
+    updateHorizontalRailProximity(clientX = null, { focusTab = null, clientY = null, force = false } = {}) {
+      if (this.isActiveDragInProgress?.()) {
+        this.clearHorizontalRailProximity();
+        return null;
+      }
+      const isHorizRailHover =
+        !this.isVerticalTabsEnabled() &&
+        this.getHorizontalTabbarMode() === "rail" &&
+        this.sidebarRailExpandOnHover;
+      if (!isHorizRailHover) {
+        this.clearHorizontalRailProximity();
+        return null;
+      }
+
+      const tabs = this.getVisibleHorizontalRailTabs();
+      if (!tabs.length) {
+        this.clearHorizontalRailProximity();
+        return null;
+      }
+
+      const rScale = this.getRailScaleFactor();
+      const PROXIMITY_RADIUS = Math.round(
+        (this._horizTabbarRailExpanded && this._horizRailFocalTab ? 118 : 96) * rScale
+      );
+      const VERTICAL_RADIUS = Math.round(26 * Math.max(0.85, rScale));
+      let targetTab = focusTab && tabs.includes(focusTab) ? focusTab : null;
+      if (!targetTab && typeof clientX === "number") {
+        let bestDist = Infinity;
+        let bestCenterDist = Infinity;
+        for (const tab of tabs) {
+          const r = this.getRectWithoutFlushing(tab);
+          if (!r || r.width <= 0 || r.height <= 0) continue;
+          const dx =
+            clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+          const dy =
+            typeof clientY === "number"
+              ? clientY < r.top
+                ? r.top - clientY
+                : clientY > r.bottom
+                  ? clientY - r.bottom
+                  : 0
+              : 0;
+          if (dy > VERTICAL_RADIUS) continue;
+          const dist = Math.hypot(dx, dy);
+          if (dist > PROXIMITY_RADIUS) continue;
+          const centerDist = Math.abs(clientX - (r.left + r.right) / 2);
+          if (
+            dist < bestDist - 0.5 ||
+            (Math.abs(dist - bestDist) <= 0.5 && centerDist < bestCenterDist)
+          ) {
+            bestDist = dist;
+            bestCenterDist = centerDist;
+            targetTab = tab;
+          }
+        }
+      }
+      if (!targetTab) {
+        if (typeof clientX === "number" || focusTab) {
+          // No tab within cursor proximity radius (e.g., far empty dragspace): keep rail compact
+          return null;
+        }
+        const selected = this.win.gBrowser?.selectedTab;
+        targetTab = selected && tabs.includes(selected) ? selected : tabs[0];
+      }
+
+      // Anti-jitter lock: while cursor stays within the same focal tab, never shift neighbors
+      if (!force && targetTab === this._horizRailFocalTab && this._horizTabbarRailExpanded) {
+        return targetTab;
+      }
+
+      const idx = tabs.indexOf(targetTab);
+      if (idx === -1) return null;
+
+      // Anti-runaway physics check: only expand left neighbor when doing so keeps targetTab
+      // strictly under clientX (prevents vertical drop-in or fast jump from pushing targetTab away!)
+      const widthForProx = (p) =>
+        Math.round((p === "0" ? 172 : p === "1" ? 114 : p === "2" ? 76 : 40) * rScale);
+      const neighborW = Math.round(114 * rScale);
+      const compactW = Math.round(40 * rScale);
+      let canExpandLeft = false;
+      if (idx > 0) {
+        if (typeof clientX !== "number") {
+          canExpandLeft = true;
+        } else {
+          let currentLeftSum = 0;
+          let nextLeftSum = 0;
+          for (let j = 0; j < idx; j++) {
+            currentLeftSum += widthForProx(tabs[j].getAttribute?.("mozaika-rail-prox"));
+            nextLeftSum += j === idx - 1 ? neighborW : compactW;
+          }
+          const deltaLeft = nextLeftSum - currentLeftSum;
+          const targetRect = this.getRectWithoutFlushing(targetTab);
+          canExpandLeft = !targetRect || targetRect.left + deltaLeft <= clientX - 6;
+        }
+      }
+
+      const nextMap = new Map();
+      nextMap.set(tabs[idx], "0");
+      if (canExpandLeft && idx > 0) {
+        nextMap.set(tabs[idx - 1], "1");
+        if (idx + 1 < tabs.length) {
+          nextMap.set(tabs[idx + 1], "1");
+        }
+      } else {
+        if (idx + 1 < tabs.length) {
+          nextMap.set(tabs[idx + 1], "1");
+        }
+        if (idx + 2 < tabs.length) {
+          nextMap.set(tabs[idx + 2], "2");
+        }
+      }
+
+      if (!this._horizRailProxTabs) {
+        this._horizRailProxTabs = new Set();
+      }
+      for (const oldTab of Array.from(this._horizRailProxTabs)) {
+        if (!nextMap.has(oldTab)) {
+          oldTab.removeAttribute?.("mozaika-rail-prox");
+          this._horizRailProxTabs.delete(oldTab);
+        }
+      }
+      for (const [tab, tier] of nextMap.entries()) {
+        if (tab.getAttribute?.("mozaika-rail-prox") !== tier) {
+          tab.setAttribute?.("mozaika-rail-prox", tier);
+        }
+        this._horizRailProxTabs.add(tab);
+      }
+
+      this._horizRailFocalTab = targetTab;
+      return targetTab;
+    }
+
+    setHorizontalTabbarRailExpanded(expanded, { immediate = false, clientX = null, clientY = null, focusTab = null, forceDuringDrag = false } = {}) {
       const root = this.doc?.documentElement;
       if (!root) return;
       if (this._horizRailTimer) {
@@ -8390,25 +10664,50 @@
       if (!isHorizRailHover) {
         this._horizTabbarRailExpanded = false;
         root.removeAttribute?.("mozaika-tabbar-rail-expanded");
+        this.clearHorizontalRailProximity();
         return;
       }
       if (expanded) {
+        if (this.isActiveDragInProgress?.()) {
+          this._horizTabbarRailExpanded = false;
+          root.removeAttribute?.("mozaika-tabbar-rail-expanded");
+          this.clearHorizontalRailProximity();
+          return;
+        }
         const apply = () => {
           this._horizRailTimer = null;
+          if (this.isActiveDragInProgress?.()) {
+            this._horizTabbarRailExpanded = false;
+            root.removeAttribute?.("mozaika-tabbar-rail-expanded");
+            this.clearHorizontalRailProximity();
+            return;
+          }
+          const resolved = this.updateHorizontalRailProximity(clientX, {
+            focusTab,
+            clientY,
+            force: !this._horizTabbarRailExpanded && !focusTab && typeof clientX !== "number",
+          });
+          if (!resolved && (typeof clientX === "number" || focusTab)) {
+            if (this._horizTabbarRailExpanded || root.hasAttribute?.("mozaika-tabbar-rail-expanded")) {
+              this.setHorizontalTabbarRailExpanded(false, { immediate: true });
+            }
+            return;
+          }
           this._horizTabbarRailExpanded = true;
           root.setAttribute?.("mozaika-tabbar-rail-expanded", "true");
         };
-        if (immediate || this._horizTabbarRailExpanded) {
+        if (immediate || this._horizTabbarRailExpanded || focusTab || typeof clientX === "number") {
           apply();
         } else {
-          this._horizRailTimer = this.win.setTimeout?.(apply, 140);
+          this._horizRailTimer = this.win.setTimeout?.(apply, 35);
         }
       } else {
-        if (this.isAnyHorizontalPopupOpen() || root.hasAttribute?.("customizing")) return;
+        if (!forceDuringDrag && (this.isAnyHorizontalPopupOpen() || root.hasAttribute?.("customizing"))) return;
         const applyClose = () => {
           this._horizRailTimer = null;
           this._horizTabbarRailExpanded = false;
           root.removeAttribute?.("mozaika-tabbar-rail-expanded");
+          this.clearHorizontalRailProximity();
         };
         if (immediate) applyClose();
         else this._horizRailTimer = this.win.setTimeout?.(applyClose, 110);
@@ -8447,6 +10746,41 @@
         }
         dock.hidden = false;
         dock.removeAttribute?.("hidden");
+        if (!dock._mozaikaBottomHoverBound && typeof dock.addEventListener === "function") {
+          dock._mozaikaBottomHoverBound = true;
+          dock.addEventListener("mouseenter", () => {
+            if (
+              !this.isVerticalTabsEnabled() &&
+              this.getHorizontalTabbarPosition() === "bottom" &&
+              this.isHorizontalTabbarAutoHide() &&
+              this._horizTabbarHovered
+            ) {
+              this.setHorizontalTabbarHovered(true, true);
+            }
+          });
+          dock.addEventListener("mouseleave", (e) => {
+            if (
+              !this.isVerticalTabsEnabled() &&
+              this.getHorizontalTabbarPosition() === "bottom" &&
+              this.isHorizontalTabbarAutoHide() &&
+              !this.isAnyHorizontalPopupOpen?.() &&
+              !doc?.documentElement?.hasAttribute?.("customizing")
+            ) {
+              const rel = e?.relatedTarget || null;
+              const edgeTabbar = doc.getElementById?.("mozaika-edge-trigger-tabbar");
+              if (rel && (dock.contains?.(rel) || rel === edgeTabbar)) {
+                return;
+              }
+              const winH = this.win?.innerHeight || 900;
+              const dockH = Math.max(54, Math.round(this.getRectWithoutFlushing(dock)?.height || 0), this._bottomDockHeight || 66);
+              const cy = typeof e?.clientY === "number" ? e.clientY : null;
+              if (rel && cy !== null && cy >= winH - dockH - 2 && cy <= winH) {
+                return;
+              }
+              this.setHorizontalTabbarHovered(false);
+            }
+          });
+        }
         if (tabsParent !== dock) {
           dock.appendChild(tabsToolbar);
         }
@@ -8527,7 +10861,8 @@
 
     isRailCollapsedMode() {
       return Boolean(
-        this.sidebarCollapsedRail &&
+        this.isVerticalTabsEnabled?.() &&
+          this.sidebarCollapsedRail &&
           !this.compactSidebar &&
           !this._sidebarRailManualExtended &&
           !this._sidebarRailExpanded &&
@@ -8537,6 +10872,10 @@
 
     isHorizontalRailMode() {
       return Boolean(!this.isVerticalTabsEnabled() && this.getHorizontalTabbarMode() === "rail");
+    }
+
+    isAnyRailFolderMode() {
+      return Boolean(this.isRailCollapsedMode() || this.isHorizontalRailMode());
     }
 
     isHorizontalStaticRailCollapsed() {
@@ -8805,7 +11144,6 @@
         this.hideRailDownloadPreview?.({ immediate: true });
         this.win.gMozaikaMedia?.closeRailMediaPopover?.(this.win, { force: true });
       }
-      this.syncAllFolderVisibilityStates?.();
 
       const isCollapsedVisual = Boolean(isRail && !isExpanded && !isClosing);
       if (sidebarMain) {
@@ -8846,6 +11184,8 @@
           tc?.removeAttribute?.("mozaika-tabbar-rail");
         }
       }
+      this.syncAllFolderVisibilityStates?.();
+      this.syncFolderPlacementAboveHome?.();
       this.updateSidebarLiveWidthCSS();
       this.renderVerticalToolsTray?.();
     }
@@ -8875,6 +11215,7 @@
       const isVerticalTabs = this.isVerticalTabsEnabled();
       const horizPos = this.getHorizontalTabbarPosition();
       const horizMode = this.getHorizontalTabbarMode();
+      const horizAutoHide = this.isHorizontalTabbarAutoHide();
       const dockPos = this.getDockPosition();
 
       root.setAttribute("mozaika-tabbar-axis", isVerticalTabs ? "vertical" : "horizontal");
@@ -8887,7 +11228,10 @@
         root.removeAttribute("mozaika-tabbar-rail-hover");
         root.removeAttribute("mozaika-tabbar-rail-static");
         root.removeAttribute("mozaika-tabbar-rail-expanded");
+        this._horizTabbarRailExpanded = false;
+        this.clearHorizontalRailProximity();
         root.removeAttribute("mozaika-tabbar-autohide");
+        root.removeAttribute("mozaika-tabbar-autohide-style");
         root.removeAttribute("mozaika-tabbar-hovered");
       } else {
         root.removeAttribute("mozaika-vertical-tabs");
@@ -8896,10 +11240,9 @@
         } else {
           root.removeAttribute("mozaika-tabbar-bottom");
         }
+        // Horizontal Tab Bar Mode (Expanded | Icon rail) is independent of Auto-Hide!
         if (horizMode === "rail") {
           root.setAttribute("mozaika-tabbar-rail", "true");
-          root.removeAttribute("mozaika-tabbar-autohide");
-          root.removeAttribute("mozaika-tabbar-hovered");
           if (this.sidebarRailExpandOnHover) {
             root.setAttribute("mozaika-tabbar-rail-hover", "true");
             root.removeAttribute("mozaika-tabbar-rail-static");
@@ -8907,25 +11250,38 @@
             root.removeAttribute("mozaika-tabbar-rail-hover");
             root.setAttribute("mozaika-tabbar-rail-static", "true");
             root.removeAttribute("mozaika-tabbar-rail-expanded");
+            this._horizTabbarRailExpanded = false;
+            this.clearHorizontalRailProximity();
           }
-        } else if (horizMode === "hidden") {
-          root.removeAttribute("mozaika-tabbar-rail");
-          root.removeAttribute("mozaika-tabbar-rail-hover");
-          root.removeAttribute("mozaika-tabbar-rail-static");
-          root.removeAttribute("mozaika-tabbar-rail-expanded");
-          root.setAttribute("mozaika-tabbar-autohide", "true");
         } else {
           root.removeAttribute("mozaika-tabbar-rail");
           root.removeAttribute("mozaika-tabbar-rail-hover");
           root.removeAttribute("mozaika-tabbar-rail-static");
           root.removeAttribute("mozaika-tabbar-rail-expanded");
+          this._horizTabbarRailExpanded = false;
+          this.clearHorizontalRailProximity();
+        }
+        // Separate Auto-Hide Tab Bar Toggle (works with BOTH Expanded & Icon rail!)
+        if (horizAutoHide) {
+          root.setAttribute("mozaika-tabbar-autohide", "true");
+          root.removeAttribute("mozaika-tabbar-autohide-style");
+        } else {
           root.removeAttribute("mozaika-tabbar-autohide");
+          root.removeAttribute("mozaika-tabbar-autohide-style");
           root.removeAttribute("mozaika-tabbar-hovered");
         }
       }
       this.syncSidebarSideAttribute();
+      this.applyTabbarScaleCSS();
       this.syncHorizontalTabbarPositionDOM();
+      this.ensureHorizontalNavControls?.();
+      this.syncHomeEnabledState?.();
+      this.ensureVerticalNewTabButton?.();
+      this.ensureHorizontalHomeButton?.();
+      this.ensureHorizontalNewTabButton?.();
+      this.syncNewTabButtonActionState?.();
       this.updateTopbarHeightCSS();
+      this.scheduleTopbarHeightCSS?.();
 
       if (this.isVerticalTabsEnabled() && this.compactSidebar) {
         this.sidebarCollapsedRail = false;
@@ -8989,17 +11345,8 @@
     }
 
     syncCompactMenuCheckmarks() {
-      const setChecked = (id, val) => {
-        const el = this.doc.getElementById(id);
-        if (!el) return;
-        if (val) el.setAttribute("checked", "true");
-        else el.removeAttribute("checked");
-      };
-      setChecked("mozaika-ctx-compact-sidebar", this.compactSidebar);
-      setChecked("mozaika-ctx-sidebar-rail", this.sidebarCollapsedRail);
-      setChecked("mozaika-ctx-sidebar-rail-hover", this.sidebarRailExpandOnHover);
-      setChecked("mozaika-ctx-compact-topbar", this.compactTopbar);
-      setChecked("mozaika-ctx-compact-both", this.compactSidebar && this.compactTopbar);
+      // Compact/rail checkmark items were removed from #toolbar-context-menu in favor of
+      // a single gear-icon Customize Mozaika entry opening Settings.
     }
 
     isSidebarRailLockedOpen() {
@@ -9066,7 +11413,7 @@
       };
     }
 
-    setSidebarRailExpanded(expanded, { immediate = false, allowStaticManual = false, clearManual = false } = {}) {
+    setSidebarRailExpanded(expanded, { immediate = false, allowStaticManual = false, clearManual = false, allowDuringDrag = false } = {}) {
       if (!this.sidebarCollapsedRail || this.compactSidebar) return;
 
       // Static Icon Rail mode NEVER expands on hover/popups — only when explicitly triggered by keybind.
@@ -9081,6 +11428,9 @@
       }
 
       if (expanded) {
+        if (!allowDuringDrag && !allowStaticManual && this.isActiveDragInProgress?.()) {
+          return;
+        }
         if (this._sidebarRailExpandTimer) {
           this.win.clearTimeout(this._sidebarRailExpandTimer);
           this._sidebarRailExpandTimer = null;
@@ -9117,6 +11467,9 @@
           this.win.clearTimeout(this._sidebarRailExpandTimer);
           this._sidebarRailExpandTimer = null;
         }
+        if (!allowDuringDrag && this.isTabDragActive?.() && !this._dropOverlayActive) {
+          return;
+        }
         if (!immediate && this.isSidebarRailLockedOpen()) {
           return;
         }
@@ -9136,6 +11489,7 @@
         }
         const doRetract = () => {
           this._sidebarRailRetractTimer = null;
+          if (!allowDuringDrag && this.isTabDragActive?.() && !this._dropOverlayActive) return;
           if (!immediate && this.isSidebarRailLockedOpen()) return;
           const wasExpanded = Boolean(this._sidebarRailExpanded);
           this._sidebarRailExpanded = false;
@@ -9150,7 +11504,7 @@
               this._sidebarRailClosingTimer = null;
               this._sidebarRailClosing = false;
               this.syncSidebarRailDomState();
-            }, 110);
+            }, 125);
           } else {
             this._sidebarRailClosing = false;
             this.syncSidebarRailDomState();
@@ -9159,7 +11513,7 @@
         if (immediate) {
           doRetract();
         } else {
-          this._sidebarRailRetractTimer = this.win.setTimeout(doRetract, 75);
+          this._sidebarRailRetractTimer = this.win.setTimeout(doRetract, 50);
         }
       }
     }
@@ -9229,6 +11583,11 @@
       const ctxMenu = this.doc?.getElementById?.("mozaika-folder-context-menu");
       if (ctxMenu && !ctxMenu.hidden && ctxMenu.getAttribute?.("open") === "true") {
         this.closeFolderContextMenu?.();
+        handled = true;
+      }
+      const newTabCtxMenu = this.doc?.getElementById?.("mozaika-newtab-context-menu");
+      if (newTabCtxMenu && !newTabCtxMenu.hidden && newTabCtxMenu.getAttribute?.("open") === "true") {
+        this.closeNewTabContextMenu?.();
         handled = true;
       }
       const folderEd = this.doc?.getElementById?.("mozaika-folder-editor-popover");
@@ -9303,7 +11662,7 @@
         return false;
       }
       const tabs = this.getFolderTabsForRail(grp);
-      if (tabs.length === 0) return false;
+      if (tabs.length === 0 && !this._railFolderOpenedEmpty) return false;
       return true;
     }
 
@@ -9352,6 +11711,99 @@
       }
     }
 
+    applyPopoverOrigin(
+      pop,
+      anchorOrEvent = null,
+      { dockPos = null, fallbackWidth = 260, fallbackHeight = 260, isContextMenu = false } = {}
+    ) {
+      if (!pop?.style) return;
+      const resolvedDock = dockPos || this.getDockPosition?.() || "left";
+      const isRight =
+        resolvedDock === "right" ||
+        (resolvedDock !== "top" &&
+          resolvedDock !== "bottom" &&
+          Boolean(
+            this.isSidebarOnRight?.() ||
+              this.doc?.documentElement?.getAttribute?.("mozaika-sidebar-right") === "true"
+          ));
+
+      // Extract anchor screen point (cursor for context menus, or center of trigger button)
+      let ax = null;
+      let ay = null;
+      if (
+        anchorOrEvent &&
+        typeof anchorOrEvent.clientX === "number" &&
+        typeof anchorOrEvent.clientY === "number"
+      ) {
+        ax = anchorOrEvent.clientX;
+        ay = anchorOrEvent.clientY;
+      } else if (typeof anchorOrEvent?.getBoundingClientRect === "function") {
+        const ar = anchorOrEvent.getBoundingClientRect();
+        if (ar && (ar.width > 0 || ar.height > 0 || ar.left > 0 || ar.top > 0)) {
+          ax = ar.left + ar.width / 2;
+          ay = ar.top + ar.height / 2;
+        }
+      }
+
+      const winW = this.win?.innerWidth || 1280;
+      const winH = this.win?.innerHeight || 800;
+      const pr = typeof pop.getBoundingClientRect === "function" ? pop.getBoundingClientRect() : null;
+      const pw = pr && pr.width > 20 ? pr.width : fallbackWidth;
+      const ph = pr && pr.height > 20 ? pr.height : fallbackHeight;
+
+      let px = pr && pr.width > 20 ? pr.left : Number.parseFloat(pop.style.left);
+      if (!Number.isFinite(px)) {
+        const rightStyle = Number.parseFloat(pop.style.right);
+        if (Number.isFinite(rightStyle)) {
+          px = winW - rightStyle - pw;
+        } else {
+          px = isRight ? winW - pw - 228 : 228;
+        }
+      }
+
+      let py = pr && pr.height > 20 ? pr.top : Number.parseFloat(pop.style.top);
+      if (!Number.isFinite(py)) {
+        const bottomStyle = Number.parseFloat(pop.style.bottom);
+        if (Number.isFinite(bottomStyle)) {
+          py = winH - bottomStyle - ph;
+        } else {
+          py = 60;
+        }
+      }
+
+      let ox = isRight ? 100 : 0;
+      let oy = 50;
+      let sx = isRight ? 6 : -6;
+      let sy = 0;
+
+      if (isContextMenu && ax !== null && ay !== null) {
+        ox = Math.max(0, Math.min(100, ((ax - px) / Math.max(1, pw)) * 100));
+        oy = Math.max(0, Math.min(100, ((ay - py) / Math.max(1, ph)) * 100));
+        sx = ox > 65 ? 5 : ox < 35 ? -5 : 0;
+        sy = oy > 65 ? 5 : -5;
+      } else if (resolvedDock === "top") {
+        ox = ax !== null ? Math.max(8, Math.min(92, ((ax - px) / Math.max(1, pw)) * 100)) : 50;
+        oy = 0;
+        sx = 0;
+        sy = -6;
+      } else if (resolvedDock === "bottom") {
+        ox = ax !== null ? Math.max(8, Math.min(92, ((ax - px) / Math.max(1, pw)) * 100)) : 50;
+        oy = 100;
+        sx = 0;
+        sy = 6;
+      } else {
+        ox = isRight ? 100 : 0;
+        oy = ay !== null ? Math.max(8, Math.min(92, ((ay - py) / Math.max(1, ph)) * 100)) : 24;
+        sx = isRight ? 6 : -6;
+        sy = 0;
+      }
+
+      pop.style.setProperty?.("--mozaika-pop-origin-x", `${ox.toFixed(1)}%`);
+      pop.style.setProperty?.("--mozaika-pop-origin-y", `${oy.toFixed(1)}%`);
+      pop.style.setProperty?.("--mozaika-pop-shift-x", `${sx}px`);
+      pop.style.setProperty?.("--mozaika-pop-shift-y", `${sy}px`);
+    }
+
     positionFloatingPopoverToAnchor(pop, anchorEl, { preferWidth = 280 } = {}) {
       if (!pop) return;
       const dockPos = this.getDockPosition?.() || "left";
@@ -9371,6 +11823,7 @@
         pop.style.removeProperty?.("--mozaika-horiz-popover-left");
         pop.style.removeProperty?.("--mozaika-horiz-popover-top");
         pop.style.removeProperty?.("--mozaika-horiz-popover-bottom");
+        this.applyPopoverOrigin(pop, anchorEl, { dockPos, fallbackWidth: preferWidth });
         return;
       }
 
@@ -9408,6 +11861,7 @@
         pop.style.setProperty?.("bottom", "auto", "important");
         pop.style.setProperty?.("top", `${topPx}px`, "important");
       }
+      this.applyPopoverOrigin(pop, anchorEl, { dockPos, fallbackWidth: preferWidth });
     }
 
     syncModulesAxisPlacement() {
@@ -9433,9 +11887,13 @@
         }
       } catch (_) {}
       try {
+        this.syncHomeEnabledState?.();
+        this.ensureVerticalNewTabButton?.();
         this.ensureHorizontalHomeButton?.();
+        this.ensureHorizontalNewTabButton?.();
         this.syncAllFolders?.();
         this.syncHomeButtonActiveState?.();
+        this.syncNewTabButtonActionState?.();
       } catch (_) {}
     }
 
@@ -9446,6 +11904,7 @@
       this.win.gMozaikaEssentials?.closeDrawerPopover?.();
       this.win.gMozaikaEssentials?.closeEditorPopover?.();
       this.closeRailSpacesPopover();
+      this.closeNewTabContextMenu?.();
       this.closeFolderContextMenu?.();
       this.closeFolderEditorPopover?.();
       this.win.gMozaikaMedia?.closeRailMediaPopover?.(this.win, { force: true });
@@ -9461,6 +11920,7 @@
 
       this._railFolderPopoverGroup = el || folder;
       this._railFolderPopoverFolderId = folderId;
+      this._railFolderOpenedEmpty = this.getFolderTabsForRail(refObj).length === 0;
       this._railFolderPopoverOpen = true;
       this.syncHorizontalPopupLock?.();
 
@@ -9479,6 +11939,7 @@
           ? Math.max(52, Math.min(Math.round(anchorRect.top - 8), Math.max(52, winH - 360)))
           : 60;
         pop.style.top = `${topPos}px`;
+        this.applyPopoverOrigin(pop, anchor, { fallbackWidth: 280, fallbackHeight: 280 });
       }
 
       const colorCode =
@@ -9535,7 +11996,8 @@
                     : "";
               const subLine = [host, statusTag].filter(Boolean).join(" • ");
               return `
-                <div class="mozaika-rail-folder-item${isSelected ? " active" : ""}${isUnloaded ? " unloaded" : ""}"
+                <div id="mozaika-rail-folder-item-${idx}"
+                     class="mozaika-rail-folder-item${isSelected ? " active" : ""}${isUnloaded ? " unloaded" : ""}"
                      role="button"
                      tabindex="0"
                      data-folder-tab-idx="${idx}"
@@ -9646,7 +12108,9 @@
         const tab = tabs[i];
         if (!tab) continue;
         const item =
-          items.find((node) => Number(node.getAttribute?.("data-folder-tab-idx")) === i) || null;
+          items.find((node) => Number(node.getAttribute?.("data-folder-tab-idx")) === i) ||
+          pop.querySelector?.(`#mozaika-rail-folder-item-${i}`) ||
+          null;
         if (item) {
           item.addEventListener?.("click", (e) => {
             if (
@@ -9657,8 +12121,29 @@
             e.preventDefault?.();
             e.stopPropagation?.();
             try {
+              if (folderId) {
+                const fObj = this.getFolderById?.(folderId);
+                if (fObj && fObj.railHidden) {
+                  fObj.railHidden = false;
+                  this.saveFolderCatalog?.();
+                  for (const item of this.getFolderTopItems?.(folderId) || []) {
+                    item?.removeAttribute?.("mozaika-folder-anim");
+                    item?.removeAttribute?.("mozaika-waapi-anim");
+                    if (typeof item?.getAnimations === "function") {
+                      for (const a of item.getAnimations()) {
+                        try {
+                          if (a) a.cancel();
+                        } catch (_) {}
+                      }
+                    }
+                  }
+                }
+              }
               if (this.win.gBrowser) {
                 this.win.gBrowser.selectedTab = tab;
+              }
+              if (folderId) {
+                this.syncFolderVisibilityState?.(folderId);
               }
             } catch (_) {}
             this.closeRailFolderPopover();
@@ -9705,6 +12190,7 @@
     closeRailFolderPopover() {
       const pop = this.doc?.getElementById?.("mozaika-rail-folder-popover");
       this._railFolderPopoverOpen = false;
+      this._railFolderOpenedEmpty = false;
       this._railFolderPopoverGroup = null;
       this._railFolderPopoverFolderId = null;
       if (pop) {
@@ -10048,7 +12534,7 @@
       }
     }
 
-    setSidebarHovered(hovered) {
+    setSidebarHovered(hovered, { allowDuringDrag = false } = {}) {
       const root = this.doc.documentElement;
       if (!root) return;
       if (hovered) {
@@ -10066,7 +12552,8 @@
         if (
           this._sidebarResizeState?.active ||
           root.getAttribute("mozaika-sidebar-resizing") === "true" ||
-          this.isAnySidebarPopupOpen()
+          this.isAnySidebarPopupOpen() ||
+          (!allowDuringDrag && this.isTabDragActive?.() && !this._dropOverlayActive)
         ) {
           return;
         }
@@ -10078,7 +12565,8 @@
           if (
             this._sidebarResizeState?.active ||
             root.getAttribute("mozaika-sidebar-resizing") === "true" ||
-            this.isAnySidebarPopupOpen()
+            this.isAnySidebarPopupOpen() ||
+            (!allowDuringDrag && this.isTabDragActive?.() && !this._dropOverlayActive)
           ) {
             return;
           }
@@ -10105,9 +12593,12 @@
       }, ms + 25);
     }
 
-    dismissCompactOverlays({ force = false, hideTopbar = true } = {}) {
+    dismissCompactOverlays({ force = false, hideTopbar = true, allowDuringDrag = false } = {}) {
       const root = this.doc?.documentElement;
       if (!root) return;
+      if (!allowDuringDrag && this.isTabDragActive?.() && !this._dropOverlayActive) {
+        return;
+      }
 
       if (this.compactSidebar || this.sidebarCollapsedRail) {
         this._sidebarHoveredByMouse = false;
@@ -10159,6 +12650,26 @@
         }
       }
 
+      if (!this.isVerticalTabsEnabled() && !root.hasAttribute("customizing")) {
+        const hMode = this.getHorizontalTabbarMode();
+        const hAutoHide = this.isHorizontalTabbarAutoHide();
+        if (hAutoHide && !this.isAnyHorizontalPopupOpen()) {
+          if (force) {
+            if (this._horizHoverTimer) {
+              this.win.clearTimeout?.(this._horizHoverTimer);
+              this._horizHoverTimer = null;
+            }
+            this._horizTabbarHovered = false;
+            root.removeAttribute("mozaika-tabbar-hovered");
+          } else {
+            this.setHorizontalTabbarHovered(false);
+          }
+        }
+        if (hMode === "rail" && this.sidebarRailExpandOnHover && !this.isAnyHorizontalPopupOpen()) {
+          this.setHorizontalTabbarRailExpanded(false, { immediate: force });
+        }
+      }
+
       if (
         hideTopbar &&
         this.compactTopbar &&
@@ -10202,20 +12713,11 @@
           // or visibility:hidden placeholders never misalign or prematurely hide buttons.
           sidebarMain._toolsIntersectionObserver?.disconnect?.();
 
-          const origUpdated = sidebarMain.updated?.bind(sidebarMain);
-          if (typeof origUpdated === "function") {
-            sidebarMain.updated = (...args) => {
-              const res = origUpdated(...args);
-              sidebarMain._toolsIntersectionObserver?.disconnect?.();
-              this.syncSidebarMainShadowStyles();
-              this.syncSidebarMainToolsLayout();
-              return res;
-            };
-          }
+          this.hookSidebarMainUpdated(sidebarMain);
 
           if (typeof this.win.ResizeObserver === "function") {
             this._sidebarMainResizeObserver = new this.win.ResizeObserver(() => {
-              if (this._sidebarResizeState?.active) return;
+              if (this._isDestroyed || this._sidebarResizeState?.active) return;
               this.updateSidebarLiveWidthCSS();
               this.syncSidebarMainToolsLayout();
             });
@@ -10291,7 +12793,12 @@
             }
             this.renderVerticalToolsTray?.();
           };
-          sbBox.addEventListener("sidebar-show", (e) => {
+          const guardedSyncCustomize = () => {
+            if (this._isDestroyed) return;
+            syncCustomizePopoverState();
+          };
+          this._boundSidebarBoxShow = (e) => {
+            if (this._isDestroyed) return;
             const viewId = e?.detail?.viewId;
             if (viewId) {
               this._prepareToolSidebarTransition(viewId);
@@ -10299,18 +12806,23 @@
             if (!sbBox.hidden) {
               syncCustomizePopoverState();
             }
-          });
-          sbBox.addEventListener("sidebar-hide", syncCustomizePopoverState);
-          this.win.addEventListener("SidebarShown", () => {
+          };
+          this._boundSidebarBoxHide = guardedSyncCustomize;
+          this._boundWinSidebarShown = () => {
+            if (this._isDestroyed) return;
             if (sbBox.getAttribute("data-mozaika-tool-loading") === "true") {
               this._scheduleLoadedToolSidebarReveal?.(sbBox.getAttribute("sidebarcommand") || "");
             } else {
               syncCustomizePopoverState();
             }
-          });
-          this.win.addEventListener("SidebarFocused", syncCustomizePopoverState);
+          };
+          this._boundWinSidebarFocused = guardedSyncCustomize;
+          sbBox.addEventListener("sidebar-show", this._boundSidebarBoxShow);
+          sbBox.addEventListener("sidebar-hide", this._boundSidebarBoxHide);
+          this.win.addEventListener("SidebarShown", this._boundWinSidebarShown);
+          this.win.addEventListener("SidebarFocused", this._boundWinSidebarFocused);
           if (typeof this.win.MutationObserver === "function") {
-            this._sidebarBoxAttrObserver = new this.win.MutationObserver(syncCustomizePopoverState);
+            this._sidebarBoxAttrObserver = new this.win.MutationObserver(guardedSyncCustomize);
             this._sidebarBoxAttrObserver.observe(sbBox, {
               attributes: true,
               attributeFilter: ["hidden", "sidebarcommand"]
@@ -10322,19 +12834,23 @@
         if (!this._sidebarItemsListenerBound) {
           this._sidebarItemsListenerBound = true;
           const onSidebarItemsSync = () => {
+            if (this._isDestroyed) return;
             const sm = this.doc.getElementById?.("sidebar-main") || this.doc.querySelector?.("sidebar-main");
             sm?.requestUpdate?.();
             if (sm?.updateComplete && typeof sm.updateComplete.then === "function") {
               sm.updateComplete.then(() => {
+                if (this._isDestroyed) return;
                 this.syncSidebarMainShadowStyles();
                 this.syncSidebarMainToolsLayout();
               });
             }
             this.win.setTimeout(() => {
+              if (this._isDestroyed) return;
               this.syncSidebarMainShadowStyles();
               this.syncSidebarMainToolsLayout();
             }, 30);
           };
+          this._boundOnSidebarItemsSync = onSidebarItemsSync;
           this.win.addEventListener("SidebarItemChanged", onSidebarItemsSync);
           this.win.addEventListener("SidebarItemAdded", onSidebarItemsSync);
         }
@@ -10479,7 +12995,9 @@
 
         const origGetTools = sc.getTools?.bind(sc);
         if (typeof origGetTools === "function") {
+          sc._mozaikaOrigGetTools = sc._mozaikaOrigGetTools || sc.getTools;
           sc.getTools = () => {
+            if (this._isDestroyed) return origGetTools();
             const base = origGetTools() || [];
             const seen = new Set(base.map((t) => t.commandID));
             for (const def of customTools) {
@@ -10505,6 +13023,7 @@
         }
 
         const handleCustomViewAction = (commandID) => {
+          if (this._isDestroyed) return false;
           if (commandID === "viewDownloadsSidebar") {
             this.openSidebarDownloadsPanel();
             return true;
@@ -10526,7 +13045,9 @@
 
         const origToggle = sc.toggle?.bind(sc);
         if (typeof origToggle === "function") {
+          sc._mozaikaOrigToggle = sc._mozaikaOrigToggle || sc.toggle;
           sc.toggle = async (commandID = sc.lastOpenedId || sc.DEFAULT_SIDEBAR_ID, triggerNode) => {
+            if (this._isDestroyed) return origToggle(commandID, triggerNode);
             if (handleCustomViewAction(commandID)) {
               return true;
             }
@@ -10551,7 +13072,9 @@
 
         const origShow = sc.show?.bind(sc);
         if (typeof origShow === "function") {
+          sc._mozaikaOrigShow = sc._mozaikaOrigShow || sc.show;
           sc.show = async (commandID, triggerNode) => {
+            if (this._isDestroyed) return origShow(commandID, triggerNode);
             if (handleCustomViewAction(commandID)) {
               return true;
             }
@@ -10565,8 +13088,9 @@
 
         const origHide = sc.hide?.bind(sc);
         if (typeof origHide === "function") {
+          sc._mozaikaOrigHide = sc._mozaikaOrigHide || sc.hide;
           sc.hide = (...args) => {
-            if (this._bypassAnimatedToolHide || !this.isToolSidebarPanelOpen()) {
+            if (this._isDestroyed || this._bypassAnimatedToolHide || !this.isToolSidebarPanelOpen()) {
               this._cancelAnimatedToolClose?.();
               return origHide(...args);
             }
@@ -11025,6 +13549,12 @@
       const folderBtn = cardEl.querySelector?.(".mozaika-sdb-folder-btn");
       const progressFill = cardEl.querySelector?.(".mozaika-sdb-progress-fill");
 
+      const prevState = badgeEl.getAttribute?.("data-state") || "";
+      const prevMeta = metaEl?.textContent || "";
+      const justCompleted =
+        viewData.state === "succeeded" &&
+        (prevState === "downloading" || prevState === "paused");
+
       badgeEl.setAttribute?.("data-state", viewData.state);
       cardEl.setAttribute?.("data-draggable", viewData.canDrag ? "true" : "false");
       cardEl.setAttribute?.("draggable", viewData.canDrag ? "true" : "false");
@@ -11043,6 +13573,57 @@
       }
       if (folderBtn) {
         folderBtn.hidden = !viewData.canReveal;
+      }
+
+      if (justCompleted) {
+        badgeEl.setAttribute?.("data-just-completed", "true");
+        if (badgeEl._mozaikaSdbCompleteTimer) {
+          this.win.clearTimeout?.(badgeEl._mozaikaSdbCompleteTimer);
+        }
+        badgeEl._mozaikaSdbCompleteTimer = this.win.setTimeout?.(() => {
+          badgeEl._mozaikaSdbCompleteTimer = null;
+          badgeEl.removeAttribute?.("data-just-completed");
+        }, 480);
+
+        const statusBadge = cardEl.querySelector?.(".mozaika-sdb-status-badge");
+        if (typeof statusBadge?.animate === "function") {
+          try {
+            for (const a of statusBadge.getAnimations?.() || []) a.cancel();
+            statusBadge.animate(
+              [
+                { opacity: 0, filter: "blur(2px)", transform: "scale(0.55)" },
+                { opacity: 1, filter: "blur(0px)", transform: "scale(1.12)", offset: 0.65 },
+                { opacity: 1, filter: "blur(0px)", transform: "scale(1)" },
+              ],
+              { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+            );
+          } catch (_) {}
+        }
+        if (typeof cardEl.animate === "function") {
+          try {
+            for (const a of cardEl.getAnimations?.() || []) a.cancel();
+            cardEl.animate(
+              [
+                { transform: "scale(1)" },
+                { transform: "scale(1.02)", offset: 0.42 },
+                { transform: "scale(1)" },
+              ],
+              { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+            );
+          } catch (_) {}
+        }
+        if (metaEl && prevMeta && prevMeta !== viewData.meta && typeof metaEl.animate === "function") {
+          try {
+            for (const a of metaEl.getAnimations?.() || []) a.cancel();
+            metaEl.animate(
+              [
+                { opacity: 0.35, filter: "blur(1.5px)" },
+                { opacity: 0.88, filter: "blur(0px)" },
+              ],
+              { duration: 170, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+            );
+          } catch (_) {}
+        }
       }
 
       if (thumbEl && !thumbEl._mozaikaErrBound) {
@@ -11377,6 +13958,7 @@
             pop.style.top = "auto";
             pop.style.bottom = `${bottomPx}px`;
           }
+          this.applyPopoverOrigin(pop, badgeEl, { fallbackWidth: 270, fallbackHeight: 68 });
         }
         this._populateDownloadBadgeCardDOM(pop, viewData);
         this._railDownloadPreviewOpen = true;
@@ -11817,6 +14399,12 @@
           background-color: var(--mozaika-blur-recessed-open-bg, var(--mozaika-recessed-surface-open, rgba(255, 255, 255, 0.14))) !important;
           color: var(--md-sys-color-on-surface, #ffffff) !important;
         }
+        .mozaika-tools-tray-btn:active,
+        #mozaika-tools-trigger-btn:active,
+        #mozaika-workspaces-bar .mozaika-workspace-btn:active {
+          transform: scale(0.94) !important;
+          transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+        }
         .mozaika-tools-tray-btn .mozaika-tool-img {
           display: block !important;
           width: 16px !important;
@@ -12116,9 +14704,9 @@
           flex-direction: row !important;
           justify-content: center !important;
           align-items: center !important;
-          height: 44px !important;
-          min-height: 44px !important;
-          max-height: 44px !important;
+          height: var(--mozaika-rail-footer-h, 44px) !important;
+          min-height: var(--mozaika-rail-footer-h, 44px) !important;
+          max-height: var(--mozaika-rail-footer-h, 44px) !important;
           padding-inline: 0 !important;
           padding-block: 6px !important;
           gap: 0 !important;
@@ -12126,13 +14714,32 @@
         :host([mozaika-rail-collapsed="true"]) #mozaika-tools-dock {
           order: 0 !important;
           display: block !important;
+          width: var(--mozaika-rail-tools-size, 32px) !important;
+          height: var(--mozaika-rail-tools-size, 32px) !important;
+          min-width: var(--mozaika-rail-tools-size, 32px) !important;
+          min-height: var(--mozaika-rail-tools-size, 32px) !important;
+          flex: 0 0 var(--mozaika-rail-tools-size, 32px) !important;
+        }
+        :host([mozaika-rail-collapsed="true"]) #mozaika-tools-capsule {
+          width: var(--mozaika-rail-tools-size, 32px) !important;
+        }
+        :host([mozaika-rail-collapsed="true"]) :is(#mozaika-tools-trigger-btn, .mozaika-tools-tray-btn) {
+          width: var(--mozaika-rail-tools-btn, 28px) !important;
+          height: var(--mozaika-rail-tools-btn, 28px) !important;
+          min-width: var(--mozaika-rail-tools-btn, 28px) !important;
+          min-height: var(--mozaika-rail-tools-btn, 28px) !important;
+          flex: 0 0 var(--mozaika-rail-tools-btn, 28px) !important;
+        }
+        :host([mozaika-rail-collapsed="true"]) #mozaika-tools-capsule :is(.mozaika-tool-img, .mozaika-ws-svg, .mozaika-workspace-icon) {
+          width: var(--mozaika-rail-icon, 16px) !important;
+          height: var(--mozaika-rail-icon, 16px) !important;
         }
         :host([mozaika-rail-collapsed="true"]) #mozaika-workspaces-bar .mozaika-workspace-btn.active {
-          width: 32px !important;
-          height: 32px !important;
-          min-width: 32px !important;
-          min-height: 32px !important;
-          flex: 0 0 32px !important;
+          width: var(--mozaika-rail-tools-size, 32px) !important;
+          height: var(--mozaika-rail-tools-size, 32px) !important;
+          min-width: var(--mozaika-rail-tools-size, 32px) !important;
+          min-height: var(--mozaika-rail-tools-size, 32px) !important;
+          flex: 0 0 var(--mozaika-rail-tools-size, 32px) !important;
         }
         :host([mozaika-rail-collapsed="true"]) #mozaika-workspaces-bar,
         :host([mozaika-rail-collapsed="true"]) .tools-and-extensions[orientation="horizontal"] {
@@ -12144,27 +14751,35 @@
       }
     }
 
+    hookSidebarMainUpdated(sidebarMain) {
+      if (!sidebarMain || sidebarMain._mozaikaUpdatedHooked || typeof sidebarMain.updated !== "function") {
+        return;
+      }
+      sidebarMain._mozaikaUpdatedHooked = true;
+      if (Object.prototype.hasOwnProperty.call(sidebarMain, "updated")) {
+        sidebarMain._mozaikaOrigUpdated = sidebarMain.updated;
+      }
+      const origUpdated = sidebarMain.updated.bind(sidebarMain);
+      sidebarMain.updated = (...args) => {
+        const res = origUpdated(...args);
+        if (this._isDestroyed) return res;
+        try {
+          sidebarMain._toolsIntersectionObserver?.disconnect?.();
+          this.syncSidebarMainShadowStyles?.();
+          this.syncSidebarMainToolsLayout?.();
+        } catch (_) {}
+        return res;
+      };
+    }
+
     syncSidebarMainToolsLayout() {
+      if (this._isDestroyed) return;
       const sidebarMain = this.doc.getElementById?.("sidebar-main") || this.doc.querySelector?.("sidebar-main");
       const sr = sidebarMain?.shadowRoot;
       if (!sr) return;
 
       sidebarMain._toolsIntersectionObserver?.disconnect?.();
-
-      if (!sidebarMain._mozaikaUpdatedHooked && typeof sidebarMain.updated === "function") {
-        sidebarMain._mozaikaUpdatedHooked = true;
-        const origUpdated = sidebarMain.updated.bind(sidebarMain);
-        sidebarMain.updated = (...args) => {
-          const res = origUpdated(...args);
-          try {
-            this.syncSidebarMainShadowStyles?.();
-            this.ensureVerticalToolsTriggerButton?.();
-            this.renderWorkspacesBar?.();
-            this.renderVerticalToolsTray?.();
-          } catch (_) {}
-          return res;
-        };
-      }
+      this.hookSidebarMainUpdated(sidebarMain);
 
       this.syncSidebarMainShadowStyles?.();
       this.ensureVerticalToolsTriggerButton?.();
@@ -12229,7 +14844,7 @@
       const fallbackW = this._sidebarCustomWidth || 220;
       if (this.sidebarCollapsedRail && !this.compactSidebar) {
         const isExpanded = Boolean(this._sidebarRailExpanded || this.isSidebarRailLockedOpen());
-        const effectiveW = isExpanded ? fallbackW : 56;
+        const effectiveW = isExpanded ? fallbackW : this.getRailWidthPx();
         root.style.setProperty("--mozaika-sidebar-live-width", `${effectiveW}px`);
         return;
       }
@@ -12940,6 +15555,47 @@
                 margin: 0;
                 pointer-events: none;
               }
+              .mozaika-cust-slider-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                width: 100%;
+              }
+              .mozaika-slider-badge {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                padding: 2px 9px;
+                border-radius: 9999px;
+                font-size: 11px;
+                font-weight: 600;
+                background: var(--md-sys-color-surface-container-high, rgba(128, 128, 128, 0.16));
+                color: var(--md-sys-color-on-surface, inherit);
+                min-width: 42px;
+                text-align: center;
+                box-sizing: border-box;
+              }
+              .mozaika-m3-slider {
+                appearance: none;
+                -webkit-appearance: none;
+                width: 100%;
+                height: 6px;
+                border-radius: 9999px;
+                background: var(--md-sys-color-surface-container-highest, rgba(128, 128, 128, 0.24));
+                outline: none;
+                cursor: pointer;
+                accent-color: var(--md-sys-color-primary, #818cf8);
+                margin: 4px 0 2px 0;
+              }
+              .mozaika-m3-slider::-moz-range-thumb {
+                width: 16px;
+                height: 16px;
+                border-radius: 50%;
+                background: var(--md-sys-color-primary, #818cf8);
+                border: 2px solid var(--md-sys-color-surface-container, #1f1f25);
+                cursor: pointer;
+              }
               /* Material 3 Toggle Switch */
               .mozaika-m3-switch {
                 position: relative;
@@ -13249,7 +15905,7 @@
         this._sidebarReturnTimer = this.win.setTimeout(() => {
           this._sidebarReturnTimer = null;
           root.removeAttribute("mozaika-sidebar-spring-return");
-        }, 460);
+        }, 280);
       }
     }
 
@@ -13264,6 +15920,7 @@
       }
       if (this._toolPanelLoadListener && this._toolPanelLoadBrowser) {
         try {
+          this._toolPanelLoadBrowser.removeEventListener("DOMContentLoaded", this._toolPanelLoadListener, true);
           this._toolPanelLoadBrowser.removeEventListener("load", this._toolPanelLoadListener, true);
         } catch (_) {}
       }
@@ -13304,10 +15961,7 @@
         this._revealLoadedToolSidebarPanel(commandID);
       };
       if (typeof this.win.requestAnimationFrame === "function") {
-        // Wait 2 animation frames after DOM load so Lit/XUL panel contents finish their first paint
-        this._toolPanelRevealRaf = this.win.requestAnimationFrame(() => {
-          this._toolPanelRevealRaf = this.win.requestAnimationFrame(runReveal);
-        });
+        this._toolPanelRevealRaf = this.win.requestAnimationFrame(runReveal);
       } else {
         runReveal();
       }
@@ -13378,13 +16032,14 @@
           }
         };
         try {
+          sbBrowser.addEventListener("DOMContentLoaded", this._toolPanelLoadListener, true);
           sbBrowser.addEventListener("load", this._toolPanelLoadListener, true);
         } catch (_) {}
         if (typeof this.win.setTimeout === "function") {
           this._toolPanelLoadTimeout = this.win.setTimeout(() => {
             this._toolPanelLoadTimeout = null;
             this._revealLoadedToolSidebarPanel(commandID);
-          }, 420);
+          }, 100);
         }
         return;
       }
@@ -13491,6 +16146,15 @@
 
     isSidebarPopup(popup) {
       if (!popup) return false;
+      const popupTag = (popup.localName || popup.tagName || "").toLowerCase();
+      if (
+        popupTag === "tooltip" ||
+        popup.id === "tab-preview-panel" ||
+        popup.id === "mozaika-rail-app-preview" ||
+        popup.getAttribute?.("role") === "tooltip"
+      ) {
+        return false;
+      }
       const sc = this.doc.getElementById("sidebar-container");
       const sidebarMain = this.doc.getElementById?.("sidebar-main") || this.doc.querySelector?.("sidebar-main");
 
@@ -13588,6 +16252,11 @@
 
       const folderCtx = this.doc.getElementById("mozaika-folder-context-menu");
       if (folderCtx && closingPopup !== folderCtx && !folderCtx.hidden && folderCtx.getAttribute("open") === "true") {
+        return true;
+      }
+
+      const newTabCtx = this.doc.getElementById("mozaika-newtab-context-menu");
+      if (newTabCtx && closingPopup !== newTabCtx && !newTabCtx.hidden && newTabCtx.getAttribute("open") === "true") {
         return true;
       }
 
@@ -13723,6 +16392,17 @@
 
     isToolbarPopup(popup, depth = 0) {
       if (!popup || depth > 4) return false;
+      const popupTag = (popup.localName || popup.tagName || "").toLowerCase();
+      // Tooltips and Tab Hover Previews appear when resting the cursor over tabs/essentials/buttons;
+      // they must NEVER trigger or hold open the auto-hidden #nav-bar (especially in Top Floating Overlay).
+      if (
+        popupTag === "tooltip" ||
+        popup.id === "tab-preview-panel" ||
+        popup.id === "mozaika-rail-app-preview" ||
+        popup.classList?.contains?.("tab-preview-panel")
+      ) {
+        return false;
+      }
       if (
         (popup.id === "downloadsPanel" || popup.id === "downloadsContextMenu") &&
         this._downloadsTriggeredFromSidebar
@@ -13733,6 +16413,27 @@
       const tb = this.doc.getElementById("navigator-toolbox");
       if (!tb) return false;
 
+      const tabsToolbar = this.doc.getElementById?.("TabsToolbar");
+      const navBar = this.doc.getElementById?.("nav-bar");
+      const [anchor, trigger] = this._getPopupAnchorAndTrigger(popup);
+      const isSeparateTopHoriz =
+        !this.isVerticalTabsEnabled?.() &&
+        this.getHorizontalTabbarPosition?.() === "top" &&
+        !this.isTopAttachedHidden?.();
+      if (isSeparateTopHoriz && tabsToolbar) {
+        const fromTabsToolbar =
+          this._isNodeInContainerOrHost(popup, tabsToolbar) ||
+          [anchor, trigger].some(
+            (n) =>
+              n &&
+              this._isNodeInContainerOrHost(n, tabsToolbar) &&
+              !(navBar && this._isNodeInContainerOrHost(n, navBar))
+          );
+        if (fromTabsToolbar) {
+          return false;
+        }
+      }
+
       // 1. Known toolbar popup / panel IDs in Firefox Chrome (covers lazy-cloned panels like Translations & Trust)
       if (popup.id && this._getToolbarPopupIds().has(popup.id)) return true;
 
@@ -13740,7 +16441,6 @@
       if (this._isNodeInContainerOrHost(popup, tb)) return true;
 
       // 3. Anchored to or triggered by an element inside toolbox (or an active toolbar popup, e.g. Translations <menulist> dropdowns)
-      const [anchor, trigger] = this._getPopupAnchorAndTrigger(popup);
       for (const node of [anchor, trigger]) {
         if (!node) continue;
         if (this._isNodeInContainerOrHost(node, tb)) return true;
@@ -13782,7 +16482,19 @@
     isAnyToolbarPopupOpen(closingPopup = null) {
       if (this._activeToolbarPopups && this._activeToolbarPopups.size > 0) {
         for (const popup of this._activeToolbarPopups) {
-          if (popup === closingPopup || !popup.isConnected || popup.state === "closed" || popup.state === "hiding") {
+          const isStaleClosed =
+            popup === closingPopup ||
+            !popup.isConnected ||
+            popup.hidden ||
+            popup.state === "closed" ||
+            popup.state === "hiding" ||
+            (typeof popup.state === "string" &&
+              popup.state !== "open" &&
+              popup.state !== "showing") ||
+            (popup.state === undefined &&
+              popup.getAttribute?.("open") !== "true" &&
+              popup.getAttribute?.("panelopen") !== "true");
+          if (isStaleClosed) {
             this._activeToolbarPopups.delete(popup);
           }
         }
@@ -13830,8 +16542,13 @@
 
     checkAndHideTopbarIfOutside() {
       if (!this.compactTopbar || this.doc.documentElement?.hasAttribute?.("customizing")) return;
-      if (this.isUrlbarActive() || this.isAnyToolbarPopupOpen()) return;
-      const tbH = Math.max(46, this._topbarHeight || 46);
+      const keepTopbarForTabbar =
+        !this.isVerticalTabsEnabled() &&
+        this.getHorizontalTabbarPosition() === "top" &&
+        this.isHorizontalTabbarAutoHide() &&
+        (this._horizTabbarHovered || this.isAnyHorizontalPopupOpen());
+      if (this.isUrlbarActive() || this.isAnyToolbarPopupOpen() || keepTopbarForTabbar) return;
+      const tbH = Math.max(46, this._topbarHeight || (this.isTopAttachedHidden() ? 106 : 46));
       const mouseY = typeof this._lastMouseClientY === "number" ? this._lastMouseClientY : 9999;
       if (mouseY > tbH) {
         const activeEl = this.doc.activeElement;
@@ -13854,9 +16571,15 @@
       this._topbarHideTimer = this.win.setTimeout(() => {
         this._topbarHideTimer = null;
         if (!this.compactTopbar) return;
+        const keepTopbarForTabbar =
+          !this.isVerticalTabsEnabled() &&
+          this.getHorizontalTabbarPosition() === "top" &&
+          this.isHorizontalTabbarAutoHide() &&
+          (this._horizTabbarHovered || this.isAnyHorizontalPopupOpen());
+        if (keepTopbarForTabbar) return;
         const winH = this.win.innerHeight || 900;
         const y = typeof this._lastMouseClientY === "number" ? this._lastMouseClientY : -1;
-        const tbH = Math.max(46, this._topbarHeight || 46);
+        const tbH = Math.max(46, this._topbarHeight || (this.isTopAttachedHidden() ? 106 : 46));
         // Only cancel if we have an updated in-window pointer inside the toolbar bounds;
         // if cursor left window (y < 0 or window mouseleave), proceed to hide.
         if (y >= 0 && y <= tbH + 2 && !this._windowPointerOutside) {
@@ -13873,6 +16596,11 @@
         this.win.clearTimeout(this._topbarHideTimer);
         this._topbarHideTimer = null;
       }
+      const keepTopbarForTabbar =
+        !this.isVerticalTabsEnabled() &&
+        this.getHorizontalTabbarPosition() === "top" &&
+        this.isHorizontalTabbarAutoHide() &&
+        (this._horizTabbarHovered || this.isAnyHorizontalPopupOpen());
       if (hovered) {
         const applyHover = () => {
           const wasHovered = this._topbarHovered;
@@ -13882,18 +16610,19 @@
             return;
           }
           this._topbarHovered = true;
-          if (!wasHovered) {
-            this.updateTopbarHeightCSS();
-            this.updateUrlbarCentering();
-            this.scheduleUrlbarCentering();
-          }
           if (!alreadyAttr) {
             root.setAttribute("mozaika-topbar-hovered", "true");
+          }
+          if (!wasHovered) {
+            // Defer layout measurements via rAF/promiseDocumentFlushed so frame 0 of the
+            // GPU transform transition launches immediately with zero synchronous reflow stall.
+            this.scheduleTopbarHeightCSS?.();
+            this.scheduleUrlbarCentering?.();
           }
         };
 
         const dwellMs = this.isWindowedMode() ? 0 : 80;
-        if (immediate || dwellMs === 0 || this._topbarHovered || this.isUrlbarActive() || this.isAnyToolbarPopupOpen()) {
+        if (immediate || dwellMs === 0 || this._topbarHovered || this.isUrlbarActive() || this.isAnyToolbarPopupOpen() || keepTopbarForTabbar) {
           if (this._topbarShowTimer) {
             this.win.clearTimeout(this._topbarShowTimer);
             this._topbarShowTimer = null;
@@ -13910,7 +16639,8 @@
         if (
           this.doc.documentElement?.hasAttribute?.("customizing") ||
           this.isUrlbarActive() ||
-          this.isAnyToolbarPopupOpen()
+          this.isAnyToolbarPopupOpen() ||
+          keepTopbarForTabbar
         ) {
           return;
         }
@@ -13920,12 +16650,33 @@
         if (hadAttr) {
           root.removeAttribute("mozaika-topbar-hovered");
         }
+        if (root.hasAttribute("mozaika-topbar-popup-open")) {
+          root.removeAttribute("mozaika-topbar-popup-open");
+        }
+        if (root.hasAttribute("mozaika-topbar-focused")) {
+          root.removeAttribute("mozaika-topbar-focused");
+        }
+        // Release any leftover non-urlbar focus on a toolbarbutton after closing a pop-out menu
+        // so `#navigator-toolbox:focus-within` never holds push-down stuck open.
+        const activeEl = this.doc.activeElement;
+        const tb = this.doc.getElementById("navigator-toolbox");
+        if (activeEl && tb?.contains?.(activeEl) && !this.isUrlbarActive()) {
+          try {
+            activeEl.blur?.();
+          } catch (_) {}
+        }
+        if (this.isTopAttachedHidden() && this._horizTabbarRailExpanded) {
+          this.setHorizontalTabbarRailExpanded(false, { immediate: true });
+        }
       }
     }
 
     updateCompactHoverFromMouse(event) {
       if (this._windowDragState?.active || this._sidebarResizeState?.active) return;
       this._windowPointerOutside = false;
+      if (event && typeof event.clientX === "number") {
+        this._lastMouseClientX = event.clientX;
+      }
       if (event && typeof event.clientY === "number") {
         this._lastMouseClientY = event.clientY;
       }
@@ -13970,7 +16721,8 @@
 
       const isVerticalTabs = this.isVerticalTabsEnabled();
       const horizMode = !isVerticalTabs ? this.getHorizontalTabbarMode() : "expanded";
-      if (!this.compactSidebar && !this.sidebarCollapsedRail && !this.compactTopbar && horizMode === "expanded") return;
+      const horizAutoHide = !isVerticalTabs && this.isHorizontalTabbarAutoHide();
+      if (!this.compactSidebar && !this.sidebarCollapsedRail && !this.compactTopbar && !horizAutoHide && horizMode === "expanded") return;
 
       const toolbarCtx = this.doc.getElementById("toolbar-context-menu");
       const menuOpen = toolbarCtx?.state === "open" || this.isAnySidebarPopupOpen();
@@ -13985,7 +16737,7 @@
           event.clientY <= winH;
         const sc = this.doc.getElementById("sidebar-container");
         const scRect = this.getRectWithoutFlushing(sc);
-        const railW = 56;
+        const railW = this.getRailWidthPx();
         const expandedW = this._sidebarCustomWidth || 220;
         const activeW = this._sidebarRailExpanded ? Math.max(railW, scRect?.width || expandedW) : railW;
         const topBound = scRect ? scRect.top - 2 : 0;
@@ -14006,15 +16758,18 @@
           this.setSidebarRailExpanded(true, { immediate: true });
         } else if (insideSidebar) {
           this._sidebarHoveredByMouse = true;
-          // Only cancel a pending retract when the overlay is already expanded.
-          // Expansion from the collapsed rail is owned solely by the inner-edge
-          // outbound trigger line handler (sc._mozaikaRailMouseMoveFn) so hovering
-          // or moving quickly across icons never conflicts with or flickers it.
-          if (this._sidebarRailExpanded && this._sidebarRailRetractTimer) {
+          if (
+            this.sidebarRailExpandOnHover &&
+            !this._sidebarRailExpanded &&
+            !event?.buttons &&
+            !this._sidebarResizeState?.active
+          ) {
+            this.setSidebarRailExpanded(true, { immediate: true });
+          } else if (this._sidebarRailExpanded && this._sidebarRailRetractTimer) {
             this.win.clearTimeout(this._sidebarRailRetractTimer);
             this._sidebarRailRetractTimer = null;
           }
-        } else {
+        } else if (!this.isTabDragActive?.() || this._dropOverlayActive) {
           this._sidebarHoveredByMouse = false;
           this.resetSidebarRailGesture();
           if (this._sidebarRailExpanded) {
@@ -14039,7 +16794,7 @@
           this.doc.documentElement?.removeAttribute("mozaika-sidebar-popup-open");
         }
         let insideSidebar = false;
-        if (inWindowBounds && !nearEdge && !menuOpen && this._sidebarHovered) {
+        if (inWindowBounds && this._sidebarHovered) {
           const sc = this.doc.getElementById("sidebar-container");
           const scRect = this.getRectWithoutFlushing(sc);
           insideSidebar = Boolean(
@@ -14051,41 +16806,189 @@
               event.clientY >= scRect.top - 4 &&
               event.clientY <= scRect.bottom + 4
           );
+          if (!insideSidebar && this._toolsTrayOpen) {
+            const cap = this.getVerticalToolsCapsuleEl?.();
+            const capRect = this.getRectWithoutFlushing(cap);
+            if (
+              capRect &&
+              capRect.width > 0 &&
+              event.clientX >= capRect.left - 8 &&
+              event.clientX <= capRect.right + 8 &&
+              event.clientY >= capRect.top - 8 &&
+              event.clientY <= capRect.bottom + 8
+            ) {
+              insideSidebar = true;
+            }
+          }
         }
 
         if (nearEdge || menuOpen || (this._sidebarHovered && insideSidebar)) {
           this._sidebarHoveredByMouse = Boolean(nearEdge || insideSidebar);
           this.setSidebarHovered(true);
-        } else if (this._sidebarHovered) {
+        } else if (this._sidebarHovered && (!this.isTabDragActive?.() || this._dropOverlayActive)) {
           this._sidebarHoveredByMouse = false;
           this.setSidebarHovered(false);
         }
       }
 
+      if (!isVerticalTabs && (horizAutoHide || (horizMode === "rail" && this.sidebarRailExpandOnHover))) {
+        const isBottom = this.getHorizontalTabbarPosition() === "bottom";
+        const isTopAttached = this.isTopAttachedHidden();
+        const winH = this.win.innerHeight || 900;
+        const edgeThresh = this.isWindowedMode() ? 8 : 5;
+        const horizPopupOpen = this.isAnyHorizontalPopupOpen();
+        if (horizAutoHide && !isBottom && !isTopAttached) {
+          // Manual combo: Top toolbar always visible + Top tabbar auto-hidden underneath it
+          const navBarEl = this.doc.getElementById("nav-bar");
+          const navRect = this.getRectWithoutFlushing(navBarEl);
+          const tabsToolbarEl = this.doc.getElementById("TabsToolbar");
+          const ttRect = this.getRectWithoutFlushing(tabsToolbarEl);
+          const navBottom = Math.max(
+            42,
+            Math.round(navRect?.bottom || 0),
+            this._topbarHeight || 52
+          );
+          const ttH = Math.max(46, Math.round(ttRect?.height || 0), this._tabbarHeight || 54);
+          const nearTabbarTrigger =
+            event.clientY >= navBottom - 3 &&
+            event.clientY <= navBottom + 5;
+          const overOpenTabbar = Boolean(
+            (this._horizTabbarHovered || horizPopupOpen) &&
+              event.clientY >= navBottom - 3 &&
+              event.clientY <= Math.max(navBottom + ttH + 4, Math.round(ttRect?.bottom || 0) + 4)
+          );
+          if (horizPopupOpen || nearTabbarTrigger || overOpenTabbar) {
+            this.setHorizontalTabbarHovered(true, overOpenTabbar || horizPopupOpen);
+          } else if (this._horizTabbarHovered) {
+            this.setHorizontalTabbarHovered(false);
+          }
+        } else if (horizAutoHide && isBottom) {
+          const bottomDockEl = this.doc.getElementById("mozaika-bottom-dock");
+          const barRect = this.getRectWithoutFlushing(bottomDockEl || this.doc.getElementById("TabsToolbar"));
+          const dockH = Math.max(54, Math.round(barRect?.height || 0), this._bottomDockHeight || 66);
+          const nearBottomEdge = event.clientY >= winH - edgeThresh && event.clientY <= winH;
+          const overBottomZone = Boolean(
+            this._horizTabbarHovered &&
+              event.clientY >= Math.max(0, winH - dockH - 3) &&
+              event.clientY <= winH
+          );
+          if (nearBottomEdge || overBottomZone || horizPopupOpen) {
+            this.setHorizontalTabbarHovered(true, overBottomZone || horizPopupOpen);
+          } else if (this._horizTabbarHovered) {
+            this.setHorizontalTabbarHovered(false);
+          }
+        } else if (horizAutoHide && isTopAttached && this._horizTabbarHovered && !horizPopupOpen) {
+          const tbEl = this.doc.getElementById("navigator-toolbox");
+          const tbRect = this.getRectWithoutFlushing(tbEl);
+          const tbH = Math.max(
+            90,
+            Math.round(tbRect?.height || 0),
+            Math.round(tbRect?.bottom || 0),
+            this._topbarHeight || 106
+          );
+          if (event.clientY > tbH + 2) {
+            this.setHorizontalTabbarHovered(false);
+          }
+        }
+        // Horizontal Icon Rail expand-on-hover works cleanly BOTH standalone AND with Auto-Hide ON!
+        if (horizMode === "rail" && this.sidebarRailExpandOnHover) {
+          const barVisible =
+            !horizAutoHide ||
+            (isBottom
+              ? this._horizTabbarHovered || horizPopupOpen
+              : isTopAttached
+                ? this._topbarHovered || horizPopupOpen
+                : this._horizTabbarHovered || horizPopupOpen);
+          const tabStripEl = this.doc.getElementById("tabbrowser-tabs");
+          const tabsToolbarEl = this.doc.getElementById("TabsToolbar");
+          const tsRect = barVisible ? this.getRectWithoutFlushing(tabStripEl) : null;
+          const ttRect = barVisible ? this.getRectWithoutFlushing(tabsToolbarEl) : null;
+          const rScale = this.getRailScaleFactor();
+          const bandPadY = Math.round(10 * Math.max(0.85, rScale));
+          const bandTop = tsRect
+            ? Math.min(
+                tsRect.top - (isBottom ? bandPadY : 4),
+                ttRect?.height > 0 ? ttRect.top - (isBottom ? bandPadY : 2) : tsRect.top - (isBottom ? bandPadY : 4)
+              )
+            : 0;
+          const bandBottom = tsRect
+            ? Math.max(
+                tsRect.bottom + (isBottom ? 4 : bandPadY),
+                ttRect?.height > 0 ? ttRect.bottom + (isBottom ? 4 : bandPadY) : tsRect.bottom + (isBottom ? 4 : bandPadY)
+              )
+            : 0;
+          const proxPadX = Math.round(
+            (this._horizTabbarRailExpanded ? 118 : 96) * rScale
+          );
+          const overTabStrip = Boolean(
+            barVisible &&
+              tsRect &&
+              tsRect.width > 0 &&
+              tsRect.height > 0 &&
+              event.clientY >= bandTop &&
+              event.clientY <= bandBottom &&
+              event.clientX >= tsRect.left - proxPadX &&
+              event.clientX <= tsRect.right + proxPadX
+          );
+          const targetEl = event?.target || null;
+          const overNonTabControl = Boolean(
+            targetEl?.closest?.(
+              "#mozaika-essentials-dock, #mozaika-horiz-home-btn, #mozaika-horiz-newtab-btn, #new-tab-button, #mozaika-horiz-nav-controls, #mozaika-workspaces-bar, .titlebar-buttonbox-container, .tab-group-label-container, .tab-group-overflow-count-container, mozaika-folder, mozaika-folder-toggle"
+            )
+          );
+          if (overTabStrip && !overNonTabControl) {
+            const hoveredTab = targetEl?.closest ? targetEl.closest(".tabbrowser-tab") : null;
+            this.setHorizontalTabbarRailExpanded(true, {
+              immediate: true,
+              clientX: typeof event?.clientX === "number" ? event.clientX : null,
+              clientY: typeof event?.clientY === "number" ? event.clientY : null,
+              focusTab: hoveredTab,
+            });
+          } else if (horizPopupOpen && this._horizTabbarRailExpanded) {
+            this.setHorizontalTabbarRailExpanded(true, { immediate: true });
+          } else if (this._horizTabbarRailExpanded) {
+            this.setHorizontalTabbarRailExpanded(false);
+          }
+        }
+      }
+
       if (this.compactTopbar) {
-        const isTopHoriz = !isVerticalTabs && this.getHorizontalTabbarPosition() === "top";
-        const nt = isTopHoriz
+        const isTopHoriz =
+          !isVerticalTabs &&
+          this.getHorizontalTabbarPosition() === "top";
+        const isTopAttached = this.isTopAttachedHidden();
+        const isSeparateTopHoriz = isTopHoriz && !isTopAttached;
+        const keepTopbarForTabbar =
+          isTopHoriz &&
+          horizAutoHide &&
+          (this._horizTabbarHovered || this.isAnyHorizontalPopupOpen());
+        const nt = isSeparateTopHoriz
           ? this.doc.getElementById("nav-bar") || this.doc.getElementById("navigator-toolbox")
           : this.doc.getElementById("navigator-toolbox");
         const ntRect = this.getRectWithoutFlushing(nt);
-        const tbH = Math.max(46, Math.round(ntRect?.height || 0), this._topbarHeight || 46);
-        const topThreshold = isTopHoriz
+        const tbH = Math.max(
+          46,
+          Math.round(ntRect?.height || 0),
+          this._topbarHeight || (isTopAttached ? 106 : 46)
+        );
+        const topThreshold = isSeparateTopHoriz
           ? this.isWindowedMode()
-            ? 6
+            ? 13
             : 4
           : this.isWindowedMode()
             ? 12
             : 4;
         const nearTop = event.clientY >= 0 && event.clientY <= topThreshold;
         const urlbarActive = this.isUrlbarActive();
-        const popupOpen = this.isAnyToolbarPopupOpen();
+        const popupOpen = this.isAnyToolbarPopupOpen() || keepTopbarForTabbar;
         const isFloating = this.compactTopbarStyle === "floating";
-        if (!popupOpen) {
+        if (!this.isAnyToolbarPopupOpen()) {
           this.doc.documentElement?.removeAttribute("mozaika-topbar-popup-open");
         }
 
         const visibleBottom = ntRect ? ntRect.bottom : 0;
-        const isClosingMidFlight = !isFloating && !this._topbarHovered && visibleBottom >= 10;
+        const usesFixedGpuTopbar = isFloating || !isVerticalTabs;
+        const isClosingMidFlight = !usesFixedGpuTopbar && !this._topbarHovered && visibleBottom >= 10;
         const overVisibleTopbar = Boolean(
           ntRect &&
             ntRect.height > 0 &&
@@ -14104,50 +17007,6 @@
         } else if (this._topbarShowTimer) {
           this.win.clearTimeout(this._topbarShowTimer);
           this._topbarShowTimer = null;
-        }
-      }
-
-      if (!isVerticalTabs && (horizMode === "hidden" || (horizMode === "rail" && this.sidebarRailExpandOnHover))) {
-        const tabsToolbar = this.doc.getElementById("TabsToolbar");
-        const ttRect = this.getRectWithoutFlushing(tabsToolbar);
-        const winH = this.win.innerHeight || 900;
-        const isBottom = this.getHorizontalTabbarPosition() === "bottom";
-        const edgeThresh = this.isWindowedMode() ? 10 : 5;
-        const navEl = !isBottom ? this.doc.getElementById("nav-bar") : null;
-        const navVisible = Boolean(
-          !isBottom &&
-            (!this.compactTopbar ||
-              this._topbarHovered ||
-              this.isUrlbarActive() ||
-              this.isAnyToolbarPopupOpen())
-        );
-        const navBottom = navVisible ? Math.max(46, Math.round(this.getRectWithoutFlushing(navEl)?.bottom || 52)) : 0;
-        const nearHorizEdge = isBottom
-          ? event.clientY >= winH - edgeThresh && event.clientY <= winH
-          : navVisible
-            ? event.clientY >= Math.max(0, navBottom - 4) && event.clientY <= navBottom + edgeThresh
-            : event.clientY >= 0 && event.clientY <= edgeThresh;
-        const overTabbar = Boolean(
-          ttRect &&
-            ttRect.height > 0 &&
-            event.clientY >= ttRect.top - 2 &&
-            event.clientY <= ttRect.bottom + 2 &&
-            event.clientX >= ttRect.left &&
-            event.clientX <= ttRect.right
-        );
-        const horizPopupOpen = this.isAnyHorizontalPopupOpen();
-        if (horizMode === "hidden") {
-          if (nearHorizEdge || overTabbar || horizPopupOpen) {
-            this.setHorizontalTabbarHovered(true, overTabbar || horizPopupOpen);
-          } else if (this._horizTabbarHovered) {
-            this.setHorizontalTabbarHovered(false);
-          }
-        } else if (horizMode === "rail" && this.sidebarRailExpandOnHover) {
-          if (overTabbar || horizPopupOpen) {
-            this.setHorizontalTabbarRailExpanded(true, { immediate: horizPopupOpen });
-          } else if (this._horizTabbarRailExpanded) {
-            this.setHorizontalTabbarRailExpanded(false);
-          }
         }
       }
     }
@@ -14342,6 +17201,7 @@
       }
 
       panels.setAttribute("mozaika-opencanvas", "true");
+      this._canvasDomActive = true;
       splitterHost?.setAttribute("mozaika-opencanvas", "true");
       if (animate && !this.dragState) {
         panels.setAttribute("mozaika-animating", "true");
@@ -15004,9 +17864,20 @@
       }
     }
 
-    deactivateCanvasDOM() {
+    deactivateCanvasDOM({ force = false } = {}) {
       const panels = this.doc.getElementById("tabbrowser-tabpanels");
       const splitterHost = this.getSplitterContainer();
+      if (
+        !force &&
+        !this._canvasDomActive &&
+        !panels?.hasAttribute?.("mozaika-opencanvas") &&
+        !panels?.hasAttribute?.("splitview") &&
+        !splitterHost?.hasAttribute?.("mozaika-opencanvas") &&
+        (!this.sessions || this.sessions.size === 0)
+      ) {
+        return;
+      }
+      this._canvasDomActive = false;
       splitterHost?.removeAttribute("mozaika-opencanvas");
       splitterHost?.removeAttribute("mozaika-animating");
       splitterHost?.removeAttribute("mozaika-resizing");
@@ -15216,10 +18087,59 @@
       this._splitReorderDrag = null;
     }
 
+    isActiveDragInProgress() {
+      const tc = this.win?.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      return Boolean(
+        this._draggedTab ||
+          this._draggedEssentialAppId ||
+          this._splitReorderDrag ||
+          tc?.hasAttribute?.("movingtab") ||
+          tc?.hasAttribute?.("mozaika-drag-uniform")
+      );
+    }
+
+    isTabDragActive() {
+      const tc = this.win?.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      const recentPotentialDrag = Boolean(
+        this._isPotentialTabDrag &&
+          this._mouseDownOnTabTime &&
+          Date.now() - this._mouseDownOnTabTime < 2000
+      );
+      return Boolean(
+        recentPotentialDrag ||
+          this._draggedTab ||
+          this._draggedEssentialAppId ||
+          this._splitReorderDrag ||
+          tc?.hasAttribute?.("movingtab") ||
+          tc?.hasAttribute?.("mozaika-drag-uniform")
+      );
+    }
+
+    clearFolderDropTargetHighlight() {
+      if (this._sidebarDropFolderEl) {
+        this._sidebarDropFolderEl.removeAttribute?.("dragover-folder-target");
+        this._sidebarDropFolderEl = null;
+      }
+      this._sidebarDropFolderId = null;
+      try {
+        const host = this.getFolderHeaderHost?.();
+        if (host) {
+          for (const el of Array.from(host.children || [])) {
+            if (el?.localName === "mozaika-folder" || el?.localName === "mozaika-folder-toggle") {
+              el.removeAttribute?.("dragover-folder-target");
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     resetTabDragState() {
       this.clearSplitReorderDragState();
       this.clearSidebarDropHighlight();
+      this.clearFolderDropTargetHighlight();
       this.hideTabSnapIndicator();
+      const tc = this.win?.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      tc?.removeAttribute?.("mozaika-drag-uniform");
       this._dropOverlayActive = false;
       this._isDroppingTab = false;
       this._isPotentialTabDrag = false;
@@ -15231,11 +18151,15 @@
       this._preDragSession = null;
       this._activeDropZone = null;
       this._everEnteredDropCanvas = false;
+      this._pendingFolderDropAction = null;
+      this._lastDragNearTabBarEdge = false;
+      this._dragStartSidebarRect = null;
+      this._dragStartRailWasExpanded = false;
     }
 
     ensureTabSnapIndicator() {
       const tc = this.win.gBrowser?.tabContainer || this.doc.getElementById("tabbrowser-tabs");
-      if (!tc || tc.getAttribute?.("orient") !== "vertical") return null;
+      if (!tc) return null;
       let ind =
         this.doc.getElementById("mozaika-tab-snap-indicator") ||
         tc.querySelector?.("#mozaika-tab-snap-indicator");
@@ -15254,8 +18178,183 @@
       const ind =
         this.doc?.getElementById?.("mozaika-tab-snap-indicator") ||
         tc?.querySelector?.("#mozaika-tab-snap-indicator");
-      if (!ind) return;
-      ind.removeAttribute("data-active");
+      if (ind) {
+        ind.removeAttribute("data-active");
+      }
+      if (!tc?.hasAttribute?.("movingtab")) {
+        this.clearTabGroupDragVisualBounds();
+      }
+    }
+
+    _parseInlineTranslateAxis(el, axis = "Y") {
+      if (!el?.style) return 0;
+      const raw = el.style.transform || el.style.getPropertyValue?.("transform") || "";
+      if (!raw || raw === "none") return 0;
+      const re =
+        axis === "X"
+          ? /translateX\(\s*([-\d.]+)px\s*\)/i
+          : /translateY\(\s*([-\d.]+)px\s*\)/i;
+      const m = raw.match(re);
+      return m ? parseFloat(m[1]) || 0 : 0;
+    }
+
+    _parseInlineTranslateY(el) {
+      return this._parseInlineTranslateAxis(el, "Y");
+    }
+
+    _parseInlineTranslateX(el) {
+      return this._parseInlineTranslateAxis(el, "X");
+    }
+
+    _parseInlineOffsetPx(el, prop) {
+      if (!el?.style) return 0;
+      const raw = el.style[prop] || el.style.getPropertyValue?.(prop) || "";
+      if (!raw) return 0;
+      const n = parseFloat(raw);
+      return Number.isFinite(n) ? n : 0;
+    }
+
+    clearTabGroupDragVisualBounds() {
+      const tc = this.win?.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      const asb = tc?.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      if (!asb?.querySelectorAll) return;
+      for (const grp of asb.querySelectorAll("tab-group")) {
+        grp.style?.removeProperty?.("--mozaika-tg-drag-top");
+        grp.style?.removeProperty?.("--mozaika-tg-drag-bottom");
+        grp.style?.removeProperty?.("--mozaika-tg-drag-left");
+        grp.style?.removeProperty?.("--mozaika-tg-drag-right");
+      }
+    }
+
+    syncTabGroupDragVisualBounds() {
+      const tc = this.win?.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      const asb = tc?.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      if (!tc || !asb) return;
+      if (!tc.hasAttribute?.("movingtab")) {
+        this.clearTabGroupDragVisualBounds();
+        return;
+      }
+      const isVertical = tc.getAttribute?.("orient") === "vertical";
+      const activeDragged =
+        tc.dragAndDropElements?.find?.((el) => el?._dragData) ||
+        (this._draggedTab?._dragData ? this._draggedTab : null);
+      const dragData = activeDragged?._dragData || null;
+      const dropEl = dragData?.dropElement || null;
+      const dropBefore = Boolean(dragData?.dropBefore);
+      const isDraggingGroupLabel = Boolean(activeDragged?.classList?.contains?.("tab-group-label"));
+      const draggedBox = activeDragged ? this.getDragVisualBox(activeDragged) : null;
+      const draggedRect = draggedBox ? this.getRectWithoutFlushing(draggedBox) : null;
+      const draggedSize = draggedRect
+        ? isVertical
+          ? draggedRect.height
+          : draggedRect.width
+        : 0;
+
+      const groups = asb.querySelectorAll?.("tab-group") || [];
+      for (const grp of groups) {
+        if (!grp?.style) continue;
+        const axisShift = (el) =>
+          isVertical
+            ? this._parseInlineOffsetPx(el, "top") + this._parseInlineTranslateY(el)
+            : this._parseInlineOffsetPx(el, "left") + this._parseInlineTranslateX(el);
+        const startProp = isVertical ? "--mozaika-tg-drag-top" : "--mozaika-tg-drag-left";
+        const endProp = isVertical ? "--mozaika-tg-drag-bottom" : "--mozaika-tg-drag-right";
+        const otherStartProp = isVertical ? "--mozaika-tg-drag-left" : "--mozaika-tg-drag-top";
+        const otherEndProp = isVertical ? "--mozaika-tg-drag-right" : "--mozaika-tg-drag-bottom";
+        grp.style.removeProperty(otherStartProp);
+        grp.style.removeProperty(otherEndProp);
+
+        // If Firefox already translated the <tab-group> container itself, keep backdrop flush.
+        if (Math.abs(axisShift(grp)) > 0.5) {
+          grp.style.removeProperty(startProp);
+          grp.style.removeProperty(endProp);
+          continue;
+        }
+        const labelWrap = grp.querySelector?.(".tab-group-label-container");
+        const startShift = labelWrap && !labelWrap.hasAttribute?.("dragtarget") ? axisShift(labelWrap) : 0;
+        const visibleKids = Array.from(grp.children || []).filter((c) => {
+          if (!c || c.hasAttribute?.("dragtarget") || c.hidden) return false;
+          if (c.classList?.contains?.("tab-group-label-container")) return true;
+          if (c.localName === "tab" || c.localName === "tab-split-view-wrapper") {
+            return (
+              (c.visible !== false || c.hasAttribute?.("mozaika-tg-peek-tab")) &&
+              c.getAttribute?.("mozaika-workspace-hidden") !== "true" &&
+              (!grp.hasAttribute?.("collapsed") ||
+                c.hasAttribute?.("selected") ||
+                c.hasAttribute?.("visuallyselected") ||
+                c.hasAttribute?.("mozaika-tg-peek-tab"))
+            );
+          }
+          if (c.classList?.contains?.("tab-group-overflow-count-container")) {
+            return Boolean(
+              grp.hasAttribute?.("collapsed") &&
+                grp.hasAttribute?.("hasactivetab") &&
+                grp.hasAttribute?.("hasmultipletabs")
+            );
+          }
+          return false;
+        });
+        const lastKid = visibleKids[visibleKids.length - 1] || labelWrap;
+        const rawEndShift = lastKid && !lastKid.hasAttribute?.("dragtarget") ? axisShift(lastKid) : 0;
+
+        // Keep the dragged tab visually INSIDE the <tab-group> container whenever the current drop
+        // target is inside this group (especially when moving to the trailing/rightmost slot).
+        const isTargetingThisGroup = Boolean(
+          !isDraggingGroupLabel &&
+            dropEl &&
+            dropEl !== grp &&
+            (dropEl.group === grp || dropEl.closest?.("tab-group") === grp) &&
+            (!dropEl.classList?.contains?.("tab-group-label") || !dropBefore)
+        );
+        const draggedFromThisGroup = Boolean(
+          activeDragged &&
+            (activeDragged.group === grp || activeDragged.closest?.("tab-group") === grp)
+        );
+
+        let effectiveStartShift = startShift;
+        let effectiveEndShift = rawEndShift;
+        const snap = dragData?._mozaikaGroupRects?.get?.(grp) || null;
+        const grpLiveRect = snap ? this.getRectWithoutFlushing(grp) : null;
+        const grpLiveEnd = grpLiveRect
+          ? isVertical
+            ? grpLiveRect.bottom
+            : grpLiveRect.right
+          : 0;
+        const rawCollapsedDelta = snap && grpLiveRect ? Math.max(0, snap.end - grpLiveEnd) : 0;
+        const collapsedEndDelta =
+          draggedSize > 0
+            ? Math.min(rawCollapsedDelta, draggedSize + 10)
+            : rawCollapsedDelta;
+
+        if (isTargetingThisGroup) {
+          if (draggedFromThisGroup) {
+            // Reordering inside the same group: keep container at its full pre-drag end edge
+            // (compensating for [dragtarget] position:absolute shrinking the flex container).
+            effectiveStartShift = Math.min(0, startShift);
+            effectiveEndShift = Math.max(0, rawEndShift, collapsedEndDelta);
+          } else {
+            // External tab entering this group: expand container by one slot (never double-count!).
+            const draggedFromBefore = Boolean(
+              typeof activeDragged?.elementIndex === "number" &&
+                typeof lastKid?.elementIndex === "number" &&
+                activeDragged.elementIndex < lastKid.elementIndex
+            );
+            if (draggedFromBefore || startShift < -0.5 || collapsedEndDelta > 0.5) {
+              effectiveEndShift = Math.max(0, rawEndShift, collapsedEndDelta);
+            } else if (dropEl === lastKid && !dropBefore && draggedSize > 0) {
+              effectiveEndShift = Math.max(rawEndShift, draggedSize);
+            }
+          }
+        }
+
+        if (Math.abs(effectiveStartShift) < 0.5 && Math.abs(effectiveEndShift) < 0.5) {
+          grp.style.removeProperty(startProp);
+          grp.style.removeProperty(endProp);
+        } else {
+          grp.style.setProperty(startProp, `${Math.round(effectiveStartShift)}px`);
+          grp.style.setProperty(endProp, `${Math.round(-effectiveEndShift)}px`);
+        }
+      }
     }
 
     getDragVisualBox(el) {
@@ -15269,14 +18368,11 @@
 
     updateTabSnapIndicator(draggedItem, { allowWithoutMovingTab = false } = {}) {
       const tc = this.win.gBrowser?.tabContainer || this.doc.getElementById("tabbrowser-tabs");
-      if (
-        !tc ||
-        tc.getAttribute?.("orient") !== "vertical" ||
-        (!allowWithoutMovingTab && !tc.hasAttribute?.("movingtab"))
-      ) {
+      if (!tc || (!allowWithoutMovingTab && !tc.hasAttribute?.("movingtab"))) {
         this.hideTabSnapIndicator();
         return;
       }
+      const isVertical = tc.getAttribute?.("orient") === "vertical";
 
       const dragData = draggedItem?._dragData;
       if (!dragData || dragData.shouldDropIntoCollapsedTabGroup || dragData.shouldCreateGroupOnDrop) {
@@ -15295,8 +18391,6 @@
 
       const movingBox = this.getDragVisualBox(draggedItem);
       const movingRect = this.getRectWithoutFlushing(movingBox);
-      const slotH = Math.max(26, Math.round((movingRect?.height || 36) - 4));
-      const padV = Math.max(1, Math.round(((movingRect?.height || 36) - slotH) / 2));
 
       let targetBox = null;
       let dropEl = dragData.dropElement;
@@ -15313,8 +18407,12 @@
                 c !== movingBox &&
                 !c.hasAttribute?.("dragtarget") &&
                 (c.localName === "tab" || c.localName === "tab-split-view-wrapper") &&
-                c.visible !== false &&
-                c.getAttribute?.("mozaika-workspace-hidden") !== "true"
+                (c.visible !== false || c.hasAttribute?.("mozaika-tg-peek-tab")) &&
+                c.getAttribute?.("mozaika-workspace-hidden") !== "true" &&
+                (!grp.hasAttribute?.("collapsed") ||
+                  c.hasAttribute?.("selected") ||
+                  c.hasAttribute?.("visuallyselected") ||
+                  c.hasAttribute?.("mozaika-tg-peek-tab"))
             );
             targetBox =
               visibleChildren[visibleChildren.length - 1] ||
@@ -15327,61 +18425,113 @@
       }
 
       const dropRect = this.getRectWithoutFlushing(targetBox);
-      if (!dropRect || dropRect.height <= 0) {
+      if (!dropRect || (isVertical ? dropRect.height <= 0 : dropRect.width <= 0)) {
         this.hideTabSnapIndicator();
         return;
       }
-
-      // Compute final post-transition vertical position of targetBox so the snap pill jumps
-      // immediately to the target slot at t=0ms instead of lagging behind sibling transitions.
-      let computedTY = 0;
-      let targetTY = 0;
-      try {
-        const inlineTransform = targetBox?.style?.transform || "";
-        const m = inlineTransform.match(/translateY\(\s*([-\d.]+)px\s*\)/i);
-        if (m) {
-          targetTY = parseFloat(m[1]) || 0;
-        }
-        const compTransform = this.win.getComputedStyle(targetBox)?.transform;
-        if (compTransform && compTransform !== "none" && typeof this.win.DOMMatrix === "function") {
-          computedTY = new this.win.DOMMatrix(compTransform).m42 || 0;
-        }
-      } catch (_) {}
-      const snappedDropTop = dropRect.top - computedTY + targetTY;
-      const snappedDropBottom = dropRect.bottom - computedTY + targetTY;
-
-      const rawSlotTop =
-        (dropBefore
-          ? snappedDropTop - (movingRect?.height || slotH)
-          : snappedDropBottom) -
-        tcRect.top +
-        padV;
-      const minTop = Math.round(arrowRect.top - tcRect.top + 2);
-      const maxTop = Math.max(minTop, Math.round(arrowRect.bottom - tcRect.top - slotH - 2));
-      const slotTop = Math.min(maxTop, Math.max(minTop, Math.round(rawSlotTop)));
 
       const cardBox =
         targetBox?.localName === "tab"
           ? targetBox.querySelector?.(".tab-background") || targetBox
           : targetBox;
       const cardRect = this.getRectWithoutFlushing(cardBox) || dropRect;
-      const expanded = tc.hasAttribute?.("expanded");
-      const insetX =
-        cardRect.left > tcRect.left + 2
-          ? Math.round(cardRect.left - tcRect.left)
-          : expanded
-            ? 8
-            : 4;
-      const slotW = Math.max(
-        24,
-        Math.min(Math.round(cardRect.width || dropRect.width), Math.round(tcRect.width - insetX * 2))
-      );
+
+      let slotW;
+      let slotH;
+      let insetX;
+      let slotTop;
+
+      if (isVertical) {
+        slotH = Math.max(26, Math.round((movingRect?.height || 36) - 4));
+        const padV = Math.max(1, Math.round(((movingRect?.height || 36) - slotH) / 2));
+
+        // Compute final post-transition vertical position of targetBox so the snap pill jumps
+        // immediately to the target slot at t=0ms instead of lagging behind sibling transitions.
+        let computedTY = 0;
+        let targetTY = 0;
+        try {
+          const inlineTransform = targetBox?.style?.transform || "";
+          const m = inlineTransform.match(/translateY\(\s*([-\d.]+)px\s*\)/i);
+          if (m) {
+            targetTY = parseFloat(m[1]) || 0;
+          }
+          const compTransform = this.win.getComputedStyle(targetBox)?.transform;
+          if (compTransform && compTransform !== "none" && typeof this.win.DOMMatrix === "function") {
+            computedTY = new this.win.DOMMatrix(compTransform).m42 || 0;
+          }
+        } catch (_) {}
+        const snappedDropTop = dropRect.top - computedTY + targetTY;
+        const snappedDropBottom = dropRect.bottom - computedTY + targetTY;
+
+        const rawSlotTop =
+          (dropBefore
+            ? snappedDropTop - (movingRect?.height || slotH)
+            : snappedDropBottom) -
+          tcRect.top +
+          padV;
+        const minTop = Math.round(arrowRect.top - tcRect.top + 2);
+        const maxTop = Math.max(minTop, Math.round(arrowRect.bottom - tcRect.top - slotH - 2));
+        slotTop = Math.min(maxTop, Math.max(minTop, Math.round(rawSlotTop)));
+
+        const expanded = tc.hasAttribute?.("expanded");
+        insetX =
+          cardRect.left > tcRect.left + 2
+            ? Math.round(cardRect.left - tcRect.left)
+            : expanded
+              ? 8
+              : 4;
+        slotW = Math.max(
+          24,
+          Math.min(Math.round(cardRect.width || dropRect.width), Math.round(tcRect.width - insetX * 2))
+        );
+      } else {
+        // Horizontal Tab Bar & Horizontal Rail (Top & Bottom)
+        const baseW = movingRect?.width && movingRect.width > 8 ? movingRect.width : 40;
+        slotW = Math.max(26, Math.round(baseW - 4));
+        const padH = Math.max(1, Math.round((baseW - slotW) / 2));
+
+        let computedTX = 0;
+        let targetTX = 0;
+        try {
+          const inlineTransform = targetBox?.style?.transform || "";
+          const m = inlineTransform.match(/translateX\(\s*([-\d.]+)px\s*\)/i);
+          if (m) {
+            targetTX = parseFloat(m[1]) || 0;
+          }
+          const compTransform = this.win.getComputedStyle(targetBox)?.transform;
+          if (compTransform && compTransform !== "none" && typeof this.win.DOMMatrix === "function") {
+            computedTX = new this.win.DOMMatrix(compTransform).m41 || 0;
+          }
+        } catch (_) {}
+        const snappedDropLeft = dropRect.left - computedTX + targetTX;
+        const snappedDropRight = dropRect.right - computedTX + targetTX;
+
+        const rawSlotLeft =
+          (dropBefore ? snappedDropLeft - baseW : snappedDropRight) - tcRect.left + padH;
+        const minLeft = Math.round(arrowRect.left - tcRect.left + 2);
+        const maxLeft = Math.max(minLeft, Math.round(arrowRect.right - tcRect.left - slotW - 2));
+        insetX = Math.min(maxLeft, Math.max(minLeft, Math.round(rawSlotLeft)));
+
+        slotH = Math.max(
+          24,
+          Math.min(Math.round(cardRect.height || dropRect.height || 34), Math.round(tcRect.height - 2))
+        );
+        slotTop = Math.max(0, Math.round((tcRect.height - slotH) / 2));
+      }
 
       const targetFolder = this.getTabFolder?.(dropEl);
-      const targetGroup =
-        dropEl?.localName === "tab-group"
-          ? dropEl
-          : dropEl?.group || (dropEl?.classList?.contains?.("tab-group-label") ? dropEl.group : null);
+      // Only tint the snap indicator with a <tab-group>'s color when the tab is actually
+      // landing INSIDE that group (on a member tab/split-wrapper, or after its header label).
+      // When dropEl is the <tab-group> container itself (or before its header label), the tab
+      // is being placed ABOVE/BELOW or BEFORE/AFTER the group (outside it), so keep the neutral accent.
+      const isLandingInsideGroup = Boolean(
+        dropEl &&
+          dropEl.localName !== "tab-group" &&
+          (dropEl.classList?.contains?.("tab-group-label")
+            ? !dropBefore && Boolean(dropEl.group)
+            : Boolean(dropEl.group))
+      );
+      const targetGroup = isLandingInsideGroup ? dropEl.group : null;
       if (targetFolder?.color) {
         ind.style.setProperty("--mozaika-snap-accent", `var(--tab-group-${targetFolder.color}, var(--md-sys-color-primary, #82b8ff))`);
       } else if (targetGroup?.color) {
@@ -15390,6 +18540,7 @@
         ind.style.setProperty("--mozaika-snap-accent", "var(--md-sys-color-primary, #82b8ff)");
       }
 
+      ind.setAttribute("data-axis", isVertical ? "vertical" : "horizontal");
       const wasActive = ind.getAttribute("data-active") === "true";
       ind.style.width = `${slotW}px`;
       ind.style.height = `${slotH}px`;
@@ -15400,6 +18551,7 @@
         void ind.offsetWidth;
         ind.setAttribute("data-active", "true");
       }
+      this.syncTabGroupDragVisualBounds();
     }
 
     clearSidebarDropHighlight() {
@@ -15556,8 +18708,27 @@
         return;
       }
 
-      // Zen / Arc Compact Mode edge-hover detection
-      this.updateCompactHoverFromMouse(event);
+      // Zen / Arc Compact Mode edge-hover detection (coalesced to 1x per display frame on live rAF)
+      if (typeof this.win?.requestAnimationFrame === "function") {
+        this._pendingCompactHoverEvent = {
+          clientX: event?.clientX,
+          clientY: event?.clientY,
+          target: event?.target || null,
+          buttons: event?.buttons || 0,
+        };
+        if (!this._compactHoverRaf) {
+          this._compactHoverRaf = this.win.requestAnimationFrame(() => {
+            this._compactHoverRaf = null;
+            const pendingEv = this._pendingCompactHoverEvent;
+            this._pendingCompactHoverEvent = null;
+            if (pendingEv && !this._isDestroyed) {
+              this.updateCompactHoverFromMouse(pendingEv);
+            }
+          });
+        }
+      } else {
+        this.updateCompactHoverFromMouse(event);
+      }
 
       // Keep Ctrl-hold shield synced with actual modifier key state
       const ctrlHeldOnly = Boolean(
@@ -15787,6 +18958,12 @@
     onWindowMouseDown(event) {
       if (event?._mozaikaHandledMouseDown) return;
       if (event) event._mozaikaHandledMouseDown = true;
+      if (event && typeof event.clientX === "number") {
+        this._lastMouseClientX = event.clientX;
+      }
+      if (event && typeof event.clientY === "number") {
+        this._lastMouseClientY = event.clientY;
+      }
 
       const ctrlHeldOnly = Boolean(
         event?.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
@@ -15836,6 +19013,18 @@
         this._isPotentialTabDrag = true;
         this._mouseDownOnTabTime = Date.now();
         this._deferredSingleTabSelect = false;
+        if (
+          !this.isVerticalTabsEnabled() &&
+          this.getHorizontalTabbarMode() === "rail" &&
+          this.sidebarRailExpandOnHover
+        ) {
+          this.setHorizontalTabbarRailExpanded(true, {
+            immediate: true,
+            focusTab: tab,
+            clientX: typeof event?.clientX === "number" ? event.clientX : null,
+            clientY: typeof event?.clientY === "number" ? event.clientY : null,
+          });
+        }
         const cur = this.win.gBrowser?.selectedTab || this._currentActiveTab || null;
         if (cur && cur !== tab) {
           this._preDragActiveTab = cur;
@@ -15910,19 +19099,34 @@
 
     onKeyUp(event) {
       if (event.key === "Control" || !event.ctrlKey) {
+        if (this._ctrlTabSwitcher?.isOpen) {
+          this.closeCtrlTabSwitcher({ commit: true });
+        }
         this._ctrlTabCycling = false;
         this.setCtrlJuggleActive(false);
       }
     }
 
     onWindowBlur(event) {
+      const fm = this.getServices?.()?.focus || this.win?.Services?.focus;
+      // Moving focus inside the same foreground window (e.g., _adjustFocusAfterTabSwitch
+      // focusing a remote <browser> when clicking a tab) fires capture blur while activeWindow
+      // remains this.win. Never collapse hover chrome or rail waves on intra-window focus shifts!
+      if (
+        event &&
+        fm &&
+        fm.activeWindow &&
+        (fm.activeWindow === this.win || (this.doc && fm.activeWindow.document === this.doc))
+      ) {
+        return;
+      }
       const isWindowLevelBlur =
         !event ||
         event.target === this.win ||
         event.target === this.doc ||
         event.target?.document === this.doc ||
         (typeof this.doc?.hasFocus === "function" && !this.doc.hasFocus());
-      if (isWindowLevelBlur) {
+      if (isWindowLevelBlur && !(this.isTabDragActive?.() && !this._dropOverlayActive)) {
         this.finishSidebarResize(null);
         this.finishWindowDrag(null);
         this.dismissCompactOverlays({ force: true, hideTopbar: true });
@@ -15935,18 +19139,25 @@
       this.finishSidebarResize(null);
       this.finishWindowDrag(null);
       this.dismissCompactOverlays({ force: true, hideTopbar: true });
+      if (this._ctrlTabSwitcher?.isOpen) {
+        this.closeCtrlTabSwitcher({ commit: false });
+      }
       this._ctrlTabCycling = false;
       this.setCtrlJuggleActive(false);
     }
 
     onDocumentVisibilityChange() {
       if (this.doc?.hidden) {
+        if (this._ctrlTabSwitcher?.isOpen) {
+          this.closeCtrlTabSwitcher({ commit: false });
+        }
         this.dismissCompactOverlays({ force: true, hideTopbar: true });
       }
     }
 
     onDocumentMouseLeave(event) {
       if (this._sidebarResizeState?.active) return;
+      if (this.isTabDragActive?.() && !this._dropOverlayActive) return;
       if (event && event.relatedTarget) return;
       const winW = this.win?.innerWidth || 1600;
       const nt = this.doc?.getElementById?.("navigator-toolbox");
@@ -16001,16 +19212,53 @@
 
       // Activate Ctrl-hold click shield ONLY when holding down Control alone (never during Ctrl+Tab cycling or Ctrl+<key> shortcuts)
       const isTabKey = event.key === "Tab" || event.code === "Tab" || event.keyCode === 9;
+      if (this._ctrlTabSwitcher?.isOpen) {
+        if (isTabKey && event.ctrlKey && !event.altKey && !event.metaKey) {
+          this.consumeKeyEvent(event);
+          this.openOrAdvanceCtrlTabSwitcher(event.shiftKey ? -1 : 1);
+          return;
+        }
+        if (event.key === "Escape" || event.code === "Escape") {
+          this.consumeKeyEvent(event);
+          this.closeCtrlTabSwitcher({ commit: false });
+          return;
+        }
+        if (event.key === "Enter" || event.code === "Enter") {
+          this.consumeKeyEvent(event);
+          this.closeCtrlTabSwitcher({ commit: true });
+          return;
+        }
+        if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+          this.consumeKeyEvent(event);
+          this.openOrAdvanceCtrlTabSwitcher(1);
+          return;
+        }
+        if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+          this.consumeKeyEvent(event);
+          this.openOrAdvanceCtrlTabSwitcher(-1);
+          return;
+        }
+      }
       if (event.ctrlKey && isTabKey) {
         this._ctrlTabCycling = true;
         this.setCtrlJuggleActive(false);
+        if (
+          !event.altKey &&
+          !event.metaKey &&
+          (!this.win.ctrlTab || !this._ctrlTabHooked || !this.getPrefBool("browser.ctrlTab.sortByRecentlyUsed", true))
+        ) {
+          this.consumeKeyEvent(event);
+          this.openOrAdvanceCtrlTabSwitcher(event.shiftKey ? -1 : 1);
+          return;
+        }
       } else if (
         event.key === "Control" &&
         !event.altKey &&
         !event.metaKey &&
         !event.shiftKey &&
         !this._ctrlTabCycling &&
-        !this.win.ctrlTab?.isOpen
+        !this.win.ctrlTab?.isOpen &&
+        !this._ctrlTabSwitcher?.isOpen
       ) {
         this.setCtrlJuggleActive(true);
       } else {
@@ -16394,7 +19642,14 @@
           newTab?.hasAttribute?.("mozaika-essential-id") ||
           newTab?.getAttribute?.("mozaika-explicit-container") === "true"
       );
-      if (newTab && gBrowser?.tabs && !this._ensuringNewTab && !isEssentialOrExplicitCreate) {
+      if (
+        newTab &&
+        gBrowser?.tabs &&
+        !this._ensuringNewTab &&
+        !isEssentialOrExplicitCreate &&
+        !this.isTabAwaitingSessionRestore(newTab) &&
+        (!this.isWorkspacesEnabled() || this.isTabVisibleInActiveWorkspace(newTab))
+      ) {
         const tabs = Array.from(gBrowser.tabs);
         const uriSpec = newTab.linkedBrowser?.currentURI?.spec || "";
         const anyClosingNormal = tabs.some(
@@ -16419,12 +19674,14 @@
               this.isHomePageURI(t.linkedBrowser?.currentURI?.spec || "")
           );
           if (idleHomes.length > 0) {
-            const retargetTab = this.isHomePageURI(uriSpec) ? newTab : null;
+            const retargetTab =
+              this.isExplicitHomeURI(uriSpec) && !this.isTabInFolder?.(newTab) ? newTab : null;
             this.win.setTimeout(() => {
               for (const homeTab of idleHomes) {
                 if (homeTab.closing || homeTab.pinned || homeTab.splitview) continue;
                 const homeSpec = homeTab.linkedBrowser?.currentURI?.spec || "";
                 if (!this.isHomeTab(homeTab) || !this.isHomePageURI(homeSpec)) continue;
+                if (gBrowser.selectedTab === homeTab && !retargetTab) continue;
                 if (retargetTab && gBrowser.selectedTab === homeTab) {
                   try {
                     gBrowser.selectedTab = retargetTab;
@@ -16441,12 +19698,17 @@
         }
       }
 
+      const hasFolders = this.getFolderCatalog?.().length > 0 || Boolean(this.getTabFolderId?.(newTab));
       if (this.isWorkspacesEnabled()) {
-        this.applyWorkspaceTabVisibility();
+        if (!hasFolders) {
+          this.applyWorkspaceTabVisibility();
+        }
         this.renderWorkspacesBar();
       }
       this.syncTabCloseButtonState?.(newTab);
-      this.syncAllFolders?.();
+      if (hasFolders) {
+        this.syncAllFolders?.({ restoreSplits: false });
+      }
 
       const pending = this._pendingCtrlMiddleLinkSplit;
       if (!pending || Date.now() - pending.time >= 650) return;
@@ -16490,6 +19752,18 @@
         this._previousActiveTab = this._currentActiveTab;
         this._currentActiveTab = cur;
       }
+      if (cur) {
+        this._recordCtrlTabMru(cur);
+        this.recordTabGroupLastUsed?.(cur);
+        if (
+          !this._isRestoringSession &&
+          !this._awaitingSessionRestore &&
+          this.isTabInFolder?.(cur)
+        ) {
+          cur._mozaikaUserActivatedAfterStartup = true;
+          this._deleteCustomTabValue?.(cur, "mozaika-folder-unloaded");
+        }
+      }
 
       if (
         cur &&
@@ -16508,22 +19782,14 @@
           }
           // Prevent accidental cross-workspace teleports (e.g. Firefox's _blurTab on close,
           // switchToTabHavingURI, or selecting a hidden tab from another workspace).
-          const allTabs = Array.from(this.win.gBrowser?.tabs || []).filter((t) => t && !t.closing);
-          const remembered = this._lastTabByWorkspace.get(activeWs);
-          let stayTab =
-            remembered &&
-            !remembered.closing &&
-            allTabs.includes(remembered) &&
-            this.isOpenNormalTabInActiveWorkspace(remembered, activeWs)
-              ? remembered
-              : allTabs.find((t) => this.isOpenNormalTabInActiveWorkspace(t, activeWs)) ||
-                allTabs.find(
-                  (t) =>
-                    this.isRealNormalTab(t) &&
-                    this.getTabWorkspaceId(t) === activeWs &&
-                    this.isHomeTab(t)
-                ) ||
-                this.ensureNewTabWhenNoNormalTabs({ select: false });
+          const excludeSet = new Set();
+          if (this._closingTabInFlight) excludeSet.add(this._closingTabInFlight);
+          for (const t of Array.from(this.win.gBrowser?.tabs || [])) {
+            if (t?.closing) excludeSet.add(t);
+          }
+          const stayTab = this._pickSameWorkspaceFallbackTab(activeWs, excludeSet, {
+            allowCreate: true,
+          });
           if (stayTab && this.win.gBrowser && this.win.gBrowser.selectedTab !== stayTab) {
             this._isInternalTabSelect = true;
             try {
@@ -16536,11 +19802,18 @@
             this.syncHomeButtonActiveState();
             return;
           }
+          // Even if _ensuringNewTab is temporarily re-entrant, NEVER let the foreign workspace tab
+          // overwrite _lastTabByWorkspace or sync into the active workspace viewport.
+          if (this._ensuringNewTab) {
+            this.win.setTimeout?.(() => this._enforceActiveWorkspaceSelection(), 0);
+          }
+          return;
         }
-        if (curWs) {
+        if (curWs && curWs === activeWs) {
           this._lastTabByWorkspace.set(curWs, cur);
         }
       }
+      this.persistLastActiveTabSnapshot?.();
 
       // CRITICAL: When user presses mousedown on a non-split tab in the sidebar while viewing an active Split View,
       // Firefox's <tab> mousedown handler immediately selects that tab synchronously before dragstart!
@@ -16566,6 +19839,21 @@
       if (cur) {
         this.promoteHomeTabIfNavigated(cur);
         this.syncTabCloseButtonState?.(cur);
+        if (
+          this.getPrefBool("mozaika.home.enabled", true) &&
+          this.isHomeUrlTab?.(cur) &&
+          Date.now() > (this._explicitUrlbarFocusUntil || 0)
+        ) {
+          this._suppressUrlbarOnHomeUntil = Date.now() + 450;
+          try {
+            if (this.isUrlbarActive?.()) {
+              this.win.gURLBar?.blur?.();
+              this.doc.getElementById("urlbar")?.removeAttribute?.("focused");
+            }
+            cur.linkedBrowser?.focus?.();
+          } catch (_) {}
+          this._focusHomeSearchIfEnabled?.(cur);
+        }
       }
       this.debloat?.debloatAboutPreferences?.();
       // Fast single-tab sync: only sync in-content pages if active tab is an about: page, never looping all tabs!
@@ -16573,6 +19861,7 @@
         this.theme?.syncInContentPagesForTab?.(cur);
       }
       this.syncHomeButtonActiveState();
+      this.syncHorizontalNavControlStates?.();
       this.syncReloadState();
     }
 
@@ -16602,23 +19891,32 @@
       }
       let promoted = false;
       if (e.target) {
-        promoted = this.promoteHomeTabIfNavigated(e.target);
+        if (
+          e.target._mozaikaIsHomeTab ||
+          e.target.hasAttribute?.("mozaika-home-tab") ||
+          e.target.hasAttribute?.("mozaika-home-hidden")
+        ) {
+          promoted = this.promoteHomeTabIfNavigated(e.target);
+        }
         if (e.target.localName === "tab") {
-          this.syncTabCloseButtonState?.(e.target);
+          const folderStateChanged = Boolean(
+            !changed ||
+              changed.includes?.("pending") ||
+              changed.includes?.("discarded") ||
+              changed.includes?.("mozaika-tab-state") ||
+              changed.includes?.("mozaika-folder-id") ||
+              changed.includes?.("selected")
+          );
+          if (folderStateChanged) {
+            this.syncTabCloseButtonState?.(e.target);
+          }
           if (e.target._mozaikaMirrorTab) {
             this.syncMirrorTabMetadata(e.target, e.target._mozaikaMirrorTab);
           }
           if (!changed || changed.includes?.("image") || changed.includes?.("label")) {
             this.syncInternalTabFavicon?.(e.target);
           }
-          if (
-            !changed ||
-            changed.includes?.("pending") ||
-            changed.includes?.("discarded") ||
-            changed.includes?.("mozaika-tab-state") ||
-            changed.includes?.("mozaika-folder-id") ||
-            changed.includes?.("selected")
-          ) {
+          if (folderStateChanged) {
             const folderId = this.getTabFolderId?.(e.target);
             if (folderId) {
               this.syncFolderVisibilityState?.(folderId);
@@ -16626,10 +19924,11 @@
           }
         }
       }
-      if (e.target === this.win.gBrowser?.selectedTab && !promoted) {
+      const isSelectedTab = e.target === this.win.gBrowser?.selectedTab;
+      if (isSelectedTab && !promoted) {
         this.syncHomeButtonActiveState();
       }
-      if (e.detail?.changed?.includes?.("busy") || e.target === this.win.gBrowser?.selectedTab) {
+      if (isSelectedTab && (!changed || changed.includes?.("busy") || changed.includes?.("progress"))) {
         this.syncReloadState();
       }
     }
@@ -16671,9 +19970,74 @@
       return curSpec;
     }
 
+    isMozaikaHomeEnabled() {
+      return this.getPrefBool("mozaika.home.enabled", true);
+    }
+
+    getNewTabButtonAction() {
+      const raw = String(this.getPrefString("mozaika.newtab.action", "new_tab") || "new_tab")
+        .trim()
+        .toLowerCase();
+      return raw === "floating_search" ? "floating_search" : "new_tab";
+    }
+
+    setNewTabButtonAction(action, { silent = false } = {}) {
+      const normalized =
+        String(action || "").trim().toLowerCase() === "floating_search"
+          ? "floating_search"
+          : "new_tab";
+      this._suppressCompactObserver = (this._suppressCompactObserver || 0) + 1;
+      try {
+        this.setPrefString("mozaika.newtab.action", normalized);
+        this.getServices()?.prefs?.savePrefFile?.(null);
+      } finally {
+        this._suppressCompactObserver = Math.max(0, this._suppressCompactObserver - 1);
+      }
+      this.syncNewTabButtonActionState();
+      this.refreshCustomizeSidebarControls?.();
+      try {
+        this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+      } catch (_) {}
+      if (!silent) {
+        this.showStatusToast?.(
+          normalized === "floating_search"
+            ? "+ Button: Opens Floating Search"
+            : "+ Button: Opens New Page"
+        );
+      }
+      return normalized;
+    }
+
+    createBoldPlusSVG(size = 16) {
+      const svgNS = "http://www.w3.org/2000/svg";
+      if (typeof this.doc?.createElementNS !== "function") {
+        const fallback = this.createHTML("span");
+        fallback.textContent = "+";
+        return fallback;
+      }
+      const svg = this.doc.createElementNS(svgNS, "svg");
+      svg.setAttribute("class", "mozaika-newtab-plus-svg");
+      svg.setAttribute("viewBox", "0 0 16 16");
+      svg.setAttribute("width", String(size));
+      svg.setAttribute("height", String(size));
+      svg.setAttribute("aria-hidden", "true");
+      const path = this.doc.createElementNS(svgNS, "path");
+      path.setAttribute("fill", "currentColor");
+      path.setAttribute(
+        "d",
+        "M8 2a1.25 1.25 0 0 1 1.25 1.25v3.5h3.5a1.25 1.25 0 0 1 0 2.5h-3.5v3.5a1.25 1.25 0 0 1-2.5 0v-3.5h-3.5a1.25 1.25 0 0 1 0-2.5h3.5v-3.5A1.25 1.25 0 0 1 8 2z"
+      );
+      svg.appendChild(path);
+      return svg;
+    }
+
     isEligibleHomeTab(tab, { requireExplicitHomeURI = false } = {}) {
+      if (!this.isMozaikaHomeEnabled()) return false;
       if (!tab || tab.closing || tab.pinned) return false;
       if (tab.getAttribute?.("pinned") === "true") return false;
+      if (tab._mozaikaExplicitNewTab || tab.getAttribute?.("mozaika-explicit-newtab") === "true") {
+        return false;
+      }
       if (tab.getAttribute?.("mozaika-split-mirror") === "true" || tab._mozaikaPinnedTab) return false;
       if (tab.splitview || tab.group || this.isTabInFolder(tab)) return false;
       if (this.getSessionStore?.()?.isTabRestoring?.(tab)) return false;
@@ -16703,6 +20067,7 @@
     }
 
     isHomeTab(tab) {
+      if (!this.isMozaikaHomeEnabled()) return false;
       return Boolean(
         tab &&
           !tab.closing &&
@@ -16776,6 +20141,19 @@
       try {
         const tabs = Array.from(gBrowser.tabs || []).filter((t) => t && !t.closing);
 
+        if (!this.isMozaikaHomeEnabled()) {
+          for (const t of tabs) {
+            if (
+              t.getAttribute?.("mozaika-home-tab") === "true" ||
+              this._getCustomTabValue?.(t, "mozaika-home-tab") === "1"
+            ) {
+              this.setHomeTabState(t, false);
+            }
+          }
+          this.syncHomeButtonActiveState?.();
+          return;
+        }
+
         // 1. Restore/validate mozaika-home-tab metadata persisted across restarts
         for (const t of tabs) {
           const savedHome = this._getCustomTabValue?.(t, "mozaika-home-tab") === "1";
@@ -16795,7 +20173,11 @@
         const byWs = new Map();
         for (const t of Array.from(gBrowser.tabs || [])) {
           if (!t || t.closing || !this.isRealNormalTab(t)) continue;
-          const wsId = this.getTabWorkspaceId(t);
+          if (this.isTabAwaitingSessionRestore(t)) continue;
+          const wsId =
+            this.getTabWorkspaceId(t) ||
+            this.inferWorkspaceIdFromTab(t) ||
+            this.getActiveWorkspaceId();
           if (!byWs.has(wsId)) byWs.set(wsId, []);
           byWs.get(wsId).push(t);
         }
@@ -16844,15 +20226,17 @@
           if (openWebsiteNormals.length > 0) {
             // Remove idle background Home tabs and any startup placeholder once real tabs are open
             const keepSelectedHome = taggedHomes.find((t) => t === gBrowser.selectedTab) || null;
+            const preferredRetarget =
+              openWebsiteNormals.find((t) => !this.isTabInFolder(t)) || openWebsiteNormals[0];
             for (const ht of taggedHomes) {
               if (ht !== keepSelectedHome) {
-                removeExtraTab(ht, openWebsiteNormals[0]);
+                removeExtraTab(ht, preferredRetarget);
               }
             }
             if (fromStartup) {
               for (const ut of untaggedIdleHomes) {
                 if (ut._mozaikaStartupHomeCandidate && ut !== gBrowser.selectedTab) {
-                  removeExtraTab(ut, openWebsiteNormals[0]);
+                  removeExtraTab(ut, preferredRetarget);
                 }
               }
             }
@@ -16878,6 +20262,125 @@
       }
     }
 
+    _pickSameWorkspaceFallbackTab(
+      wsId = null,
+      excludeTabs = null,
+      { referenceTab = null, allowCreate = true } = {}
+    ) {
+      const gBrowser = this.win?.gBrowser;
+      if (!gBrowser?.tabs) return null;
+      const targetWs = wsId || this.getActiveWorkspaceId();
+      const excludeSet =
+        excludeTabs instanceof Set
+          ? excludeTabs
+          : new Set(Array.isArray(excludeTabs) ? excludeTabs : excludeTabs ? [excludeTabs] : []);
+      const rawTabs = Array.from(gBrowser.tabs || []);
+      const validOpen = rawTabs.filter(
+        (t) =>
+          t &&
+          !t.closing &&
+          !excludeSet.has(t) &&
+          this.isOpenNormalTabInActiveWorkspace(t, targetWs)
+      );
+
+      // 1. Prefer adjacent open normal tab in the same workspace (right neighbor, then left neighbor),
+      //    matching Firefox's natural tab-close ergonomics without ever crossing workspace boundaries.
+      if (validOpen.length > 0) {
+        if (referenceTab) {
+          const refIdx = rawTabs.indexOf(referenceTab);
+          if (refIdx >= 0) {
+            const rightLoaded = rawTabs
+              .slice(refIdx + 1)
+              .find((t) => validOpen.includes(t) && !this.isTabUnloaded(t));
+            if (rightLoaded) return rightLoaded;
+            const leftLoaded = rawTabs
+              .slice(0, refIdx)
+              .reverse()
+              .find((t) => validOpen.includes(t) && !this.isTabUnloaded(t));
+            if (leftLoaded) return leftLoaded;
+            const rightAny = rawTabs.slice(refIdx + 1).find((t) => validOpen.includes(t));
+            if (rightAny) return rightAny;
+            const leftAny = rawTabs
+              .slice(0, refIdx)
+              .reverse()
+              .find((t) => validOpen.includes(t));
+            if (leftAny) return leftAny;
+          }
+        }
+        const remembered = this._lastTabByWorkspace?.get?.(targetWs);
+        if (remembered && validOpen.includes(remembered) && !this.isTabUnloaded(remembered)) {
+          return remembered;
+        }
+        return (
+          validOpen.find((t) => !this.isTabInFolder(t) && !this.isTabUnloaded(t)) ||
+          validOpen.find((t) => !this.isTabInFolder(t)) ||
+          validOpen.find((t) => !this.isTabUnloaded(t)) ||
+          validOpen[0]
+        );
+      }
+
+      // 2. Otherwise stay in the same workspace's Home tab (never jump to another space's open tabs!).
+      const existingHome = rawTabs.find(
+        (t) =>
+          t &&
+          !t.closing &&
+          !excludeSet.has(t) &&
+          this.isRealNormalTab(t) &&
+          this.getTabWorkspaceId(t) === targetWs &&
+          this.isHomeTab(t) &&
+          this.isEligibleHomeTab(t)
+      );
+      if (existingHome) return existingHome;
+
+      if (!allowCreate) return null;
+      return this.ensureNewTabWhenNoNormalTabs({
+        excludeTabs: excludeSet,
+        select: false,
+        targetWorkspaceId: targetWs,
+      });
+    }
+
+    _enforceActiveWorkspaceSelection() {
+      if (
+        this._isDestroyed ||
+        this._isClosingWindow ||
+        this._isSwitchingWorkspace ||
+        this._isRestoringSession ||
+        !this.isWorkspacesEnabled()
+      ) {
+        return false;
+      }
+      const gBrowser = this.win?.gBrowser;
+      const cur = gBrowser?.selectedTab;
+      if (!cur || cur.closing || !this.isRealNormalTab(cur)) return false;
+      if (this.isTabAwaitingSessionRestore(cur)) return false;
+      const activeWs = this.getActiveWorkspaceId();
+      const curWs = this.getTabWorkspaceId(cur);
+      if (!curWs || curWs === activeWs) return false;
+
+      const excludeSet = new Set();
+      if (this._closingTabInFlight) excludeSet.add(this._closingTabInFlight);
+      for (const t of Array.from(gBrowser.tabs || [])) {
+        if (t?.closing) excludeSet.add(t);
+      }
+      const stayTab = this._pickSameWorkspaceFallbackTab(activeWs, excludeSet, {
+        allowCreate: true,
+      });
+      if (stayTab && gBrowser.selectedTab !== stayTab) {
+        this._isInternalTabSelect = true;
+        try {
+          gBrowser.selectedTab = stayTab;
+          this._currentActiveTab = stayTab;
+        } finally {
+          this._isInternalTabSelect = false;
+        }
+        this.applyWorkspaceTabVisibility(activeWs);
+        this.syncHomeButtonActiveState?.();
+        return true;
+      }
+      return false;
+    }
+
     hookHomeTabProtection() {
       const gBrowser = this.win?.gBrowser;
       if (!gBrowser) return;
@@ -16890,23 +20393,235 @@
             !params?.mozaikaForceRemove &&
             this.isHomeTab(tab)
           ) {
+            const tabWs = this.getTabWorkspaceId(tab) || this.getActiveWorkspaceId();
             const tabs = Array.from(gBrowser.tabs || []);
             const hasVisibleOther = tabs.some(
-              (t) => t !== tab && this.isOpenNormalTabInActiveWorkspace(t)
+              (t) => t !== tab && this.isOpenNormalTabInActiveWorkspace(t, tabWs)
             );
             if (!hasVisibleOther) {
               if (gBrowser.selectedTab === tab) {
-                try {
-                  this.win.gURLBar?.focus?.();
-                } catch (_) {}
+                if (this.getPrefBool("mozaika.home.enabled", true)) {
+                  this._suppressUrlbarOnHomeUntil = Date.now() + 450;
+                  try {
+                    tab.linkedBrowser?.focus?.();
+                  } catch (_) {}
+                  this._focusHomeSearchIfEnabled?.(tab);
+                } else {
+                  try {
+                    this.win.gURLBar?.focus?.();
+                  } catch (_) {}
+                }
               }
               return;
             }
           }
-          return origRemoveTab(tab, params);
+
+          // Pre-select a same-workspace fallback BEFORE Firefox's _blurTab / _findTabToSelect runs
+          // so closing the last tab in Personal (or any space) NEVER teleports to another workspace!
+          const shouldIsolateClose = Boolean(
+            tab &&
+              !tab.closing &&
+              !this._isDestroyed &&
+              !this._isClosingWindow &&
+              !params?.mozaikaForceRemove &&
+              !tab._mozaikaRecontainerizing &&
+              !tab._mozaikaDivertedToGlance &&
+              this.isWorkspacesEnabled() &&
+              this.isRealNormalTab(tab)
+          );
+          if (shouldIsolateClose) {
+            const activeWsId = this.getActiveWorkspaceId();
+            const tabWs = this.getTabWorkspaceId(tab) || activeWsId;
+            const isSelected = gBrowser.selectedTab === tab || Boolean(tab.selected);
+            if (tabWs === activeWsId && isSelected) {
+              const fallback = this._pickSameWorkspaceFallbackTab(activeWsId, new Set([tab]), {
+                referenceTab: tab,
+                allowCreate: true,
+              });
+              if (fallback && fallback !== tab && gBrowser.selectedTab !== fallback) {
+                this._isInternalTabSelect = true;
+                try {
+                  gBrowser.selectedTab = fallback;
+                  this._currentActiveTab = fallback;
+                } finally {
+                  this._isInternalTabSelect = false;
+                }
+                this.applyWorkspaceTabVisibility(activeWsId);
+                this.syncHomeButtonActiveState?.();
+              }
+            }
+          }
+
+          const prevClosing = this._closingTabInFlight;
+          this._closingTabInFlight = tab || null;
+          try {
+            return origRemoveTab(tab, params);
+          } finally {
+            this._closingTabInFlight = prevClosing || null;
+          }
         };
         wrappedRemoveTab._mozaikaHomeHooked = true;
         gBrowser.removeTab = wrappedRemoveTab;
+      }
+
+      // Isolate bulk tab closes ("Close Multiple Tabs", "Close Tabs to Right", folder/group close)
+      if (typeof gBrowser.removeTabs === "function" && !gBrowser.removeTabs._mozaikaWsHooked) {
+        const origRemoveTabs = gBrowser.removeTabs.bind(gBrowser);
+        const wrappedRemoveTabs = (tabs, params) => {
+          const list = Array.from(tabs || []).filter((t) => t && !t.closing);
+          if (
+            list.length > 0 &&
+            !this._isDestroyed &&
+            !this._isClosingWindow &&
+            !params?.mozaikaForceRemove &&
+            this.isWorkspacesEnabled()
+          ) {
+            const activeWsId = this.getActiveWorkspaceId();
+            const excludeSet = new Set(list);
+            const removesSelected = list.some(
+              (t) =>
+                this.isRealNormalTab(t) &&
+                (this.getTabWorkspaceId(t) || activeWsId) === activeWsId &&
+                (t === gBrowser.selectedTab || Boolean(t.selected))
+            );
+            if (removesSelected) {
+              const fallback = this._pickSameWorkspaceFallbackTab(activeWsId, excludeSet, {
+                referenceTab: gBrowser.selectedTab,
+                allowCreate: true,
+              });
+              if (fallback && !excludeSet.has(fallback) && gBrowser.selectedTab !== fallback) {
+                this._isInternalTabSelect = true;
+                try {
+                  gBrowser.selectedTab = fallback;
+                  this._currentActiveTab = fallback;
+                } finally {
+                  this._isInternalTabSelect = false;
+                }
+                this.applyWorkspaceTabVisibility(activeWsId);
+                this.syncHomeButtonActiveState?.();
+              }
+            }
+          }
+          return origRemoveTabs(tabs, params);
+        };
+        wrappedRemoveTabs._mozaikaWsHooked = true;
+        gBrowser.removeTabs = wrappedRemoveTabs;
+      }
+
+      // Defense-in-depth: Firefox's internal _findTabToSelect must never return a hidden tab from another workspace
+      if (
+        typeof gBrowser._findTabToSelect === "function" &&
+        !gBrowser._findTabToSelect._mozaikaWsHooked
+      ) {
+        const origFindTabToSelect = gBrowser._findTabToSelect.bind(gBrowser);
+        const wrappedFindTabToSelect = (aTab, aOptions) => {
+          const candidate = origFindTabToSelect(aTab, aOptions);
+          if (
+            this.isWorkspacesEnabled() &&
+            !this._isDestroyed &&
+            !this._isClosingWindow &&
+            !this._isSwitchingWorkspace
+          ) {
+            const activeWsId = this.getActiveWorkspaceId();
+            const candIsForeign = Boolean(
+              candidate &&
+                this.isRealNormalTab(candidate) &&
+                (candidate.getAttribute?.("mozaika-workspace-hidden") === "true" ||
+                  (this.getTabWorkspaceId(candidate) &&
+                    this.getTabWorkspaceId(candidate) !== activeWsId))
+            );
+            if (candIsForeign || !candidate) {
+              const safe = this._pickSameWorkspaceFallbackTab(
+                activeWsId,
+                new Set(aTab ? [aTab] : []),
+                { referenceTab: aTab, allowCreate: true }
+              );
+              if (safe) return safe;
+            }
+          }
+          return candidate;
+        };
+        wrappedFindTabToSelect._mozaikaWsHooked = true;
+        gBrowser._findTabToSelect = wrappedFindTabToSelect;
+      }
+
+      // Isolate Ctrl+PageUp / Ctrl+PageDown (advanceSelectedTab) to tabs in the active workspace
+      const tc = gBrowser.tabContainer;
+      if (
+        tc &&
+        typeof tc.advanceSelectedTab === "function" &&
+        !tc.advanceSelectedTab._mozaikaWsHooked
+      ) {
+        const origAdvance = tc.advanceSelectedTab.bind(tc);
+        const wrappedAdvance = (aDir, aWrap) => {
+          if (!this.isWorkspacesEnabled() || this._isDestroyed) {
+            return origAdvance(aDir, aWrap);
+          }
+          const activeWsId = this.getActiveWorkspaceId();
+          const visible = Array.from(gBrowser.tabs || []).filter(
+            (t) =>
+              t &&
+              !t.closing &&
+              !t.hidden &&
+              !t.pinned &&
+              !this.isHomeTab(t) &&
+              t.getAttribute?.("mozaika-workspace-hidden") !== "true" &&
+              this.isTabVisibleInActiveWorkspace(t, activeWsId)
+          );
+          if (visible.length === 0) return;
+          if (visible.length === 1) {
+            if (gBrowser.selectedTab !== visible[0]) {
+              gBrowser.selectedTab = visible[0];
+            }
+            return;
+          }
+          const dir = Number(aDir) < 0 ? -1 : 1;
+          const curIdx = visible.indexOf(gBrowser.selectedTab);
+          let nextIdx;
+          if (curIdx === -1) {
+            nextIdx = dir > 0 ? 0 : visible.length - 1;
+          } else {
+            nextIdx = curIdx + dir;
+            if (nextIdx < 0) nextIdx = aWrap ? visible.length - 1 : 0;
+            if (nextIdx >= visible.length) nextIdx = aWrap ? 0 : visible.length - 1;
+          }
+          gBrowser.selectedTab = visible[nextIdx];
+        };
+        wrappedAdvance._mozaikaWsHooked = true;
+        tc.advanceSelectedTab = wrappedAdvance;
+      }
+
+      // Isolate Ctrl+1..9 (selectTabAtIndex) strictly to visible tabs in the active workspace
+      if (
+        typeof gBrowser.selectTabAtIndex === "function" &&
+        !gBrowser.selectTabAtIndex._mozaikaWsHooked
+      ) {
+        const origSelectAtIndex = gBrowser.selectTabAtIndex.bind(gBrowser);
+        const wrappedSelectAtIndex = (aIndex, aEvent) => {
+          if (!this.isWorkspacesEnabled() || this._isDestroyed) {
+            return origSelectAtIndex(aIndex, aEvent);
+          }
+          const activeWsId = this.getActiveWorkspaceId();
+          const visible = Array.from(gBrowser.tabs || []).filter(
+            (t) =>
+              t &&
+              !t.closing &&
+              !t.hidden &&
+              !t.pinned &&
+              !this.isHomeTab(t) &&
+              t.getAttribute?.("mozaika-workspace-hidden") !== "true" &&
+              this.isTabVisibleInActiveWorkspace(t, activeWsId)
+          );
+          if (visible.length === 0) return;
+          const idx = Number(aIndex);
+          const target = idx < 0 ? visible[visible.length - 1] : visible[idx];
+          if (target) {
+            gBrowser.selectedTab = target;
+            aEvent?.preventDefault?.();
+          }
+        };
+        wrappedSelectAtIndex._mozaikaWsHooked = true;
+        gBrowser.selectTabAtIndex = wrappedSelectAtIndex;
       }
 
       if (
@@ -16994,6 +20709,7 @@
       excludeTabs = null,
       select = true,
       ignoreUnloadedStandalone = false,
+      targetWorkspaceId = null,
     } = {}) {
       const gBrowser = this.win?.gBrowser;
       if (!gBrowser || this.win.closed || gBrowser._windowIsClosing) {
@@ -17017,9 +20733,21 @@
       const isExcluded = (t) =>
         Boolean((excludeTab && t === excludeTab) || (excludeSet && excludeSet.has(t)));
 
-      const activeWsId = this.getActiveWorkspaceId();
-      const activeWs = this.getActiveWorkspace();
+      const activeWsId = targetWorkspaceId || this.getActiveWorkspaceId();
+      const activeWs =
+        this.getWorkspaces().find((w) => w.id === activeWsId) || this.getActiveWorkspace();
       const tabs = Array.from(gBrowser.tabs || []);
+
+      if (!this.isMozaikaHomeEnabled()) {
+        const visibleNormal = tabs.filter(
+          (t) => !isExcluded(t) && this.isOpenNormalTabInActiveWorkspace(t, activeWsId)
+        );
+        if (visibleNormal.length > 0) {
+          return null;
+        }
+        return this.openNewTabPage({ select });
+      }
+
       const remainingVisibleNormal = tabs.filter(
         (t) =>
           !isExcluded(t) &&
@@ -17041,7 +20769,8 @@
           (t) =>
             !isExcluded(t) &&
             !t.closing &&
-            this.isTabVisibleInActiveWorkspace(t) &&
+            this.isRealNormalTab(t) &&
+            this.getTabWorkspaceId(t) === activeWsId &&
             this.isHomeTab(t) &&
             this.isEligibleHomeTab(t)
         ) ||
@@ -17053,7 +20782,7 @@
             !this.isTabInFolder(t) &&
             !t.splitview &&
             !t.pinned &&
-            this.isTabVisibleInActiveWorkspace(t) &&
+            this.isTabVisibleInActiveWorkspace(t, activeWsId) &&
             this.isEligibleHomeTab(t, { requireExplicitHomeURI: true })
         ) ||
         null;
@@ -17075,6 +20804,7 @@
         const createOpts = {
           inBackground: !select,
           mozaikaHomeTab: true,
+          mozaikaWorkspaceId: activeWsId,
           triggeringPrincipal:
             svc?.scriptSecurityManager?.getSystemPrincipal?.() || undefined,
         };
@@ -17110,16 +20840,125 @@
       }
     }
 
+    syncHomeEnabledState({ fromPrefObserver = false } = {}) {
+      if (!this.doc) return;
+      const enabled = this.isMozaikaHomeEnabled();
+      this.doc.documentElement?.setAttribute?.("mozaika-home-enabled", enabled ? "true" : "false");
+
+      const tc = this.win.gBrowser?.tabContainer || this.doc.getElementById?.("tabbrowser-tabs");
+      const asb = tc?.arrowScrollbox || this.doc.getElementById?.("tabbrowser-arrowscrollbox");
+      asb?.setAttribute?.("mozaika-home-enabled", enabled ? "true" : "false");
+
+      const vHome = this.doc.getElementById?.("vertical-tabs-newtab-button");
+      if (vHome) {
+        vHome.hidden = !enabled;
+        if (enabled) {
+          vHome.removeAttribute?.("hidden");
+        } else {
+          vHome.setAttribute?.("hidden", "true");
+        }
+      }
+
+      const arrowHome = this.doc.getElementById?.("tabs-newtab-button");
+      if (arrowHome) {
+        arrowHome.hidden = !enabled;
+        if (enabled) {
+          arrowHome.removeAttribute?.("hidden");
+        } else {
+          arrowHome.setAttribute?.("hidden", "true");
+        }
+      }
+
+      const inlineBtn = this.getVerticalHomeInlineButton?.();
+      if (inlineBtn) {
+        inlineBtn.hidden = !enabled;
+        if (enabled) {
+          inlineBtn.removeAttribute?.("hidden");
+        } else {
+          inlineBtn.setAttribute?.("hidden", "true");
+        }
+      }
+
+      this.ensureHorizontalHomeButton?.();
+      this.ensureVerticalNewTabButton?.();
+      this.ensureHorizontalNewTabButton?.();
+
+      if (fromPrefObserver) {
+        if (!enabled) {
+          for (const t of Array.from(this.win?.gBrowser?.tabs || [])) {
+            if (!t || t.closing) continue;
+            if (
+              t.getAttribute?.("mozaika-home-tab") === "true" ||
+              this._getCustomTabValue?.(t, "mozaika-home-tab") === "1"
+            ) {
+              this.setHomeTabState(t, false);
+              const spec = this.getTabEffectiveURI(t);
+              if (this.isExplicitHomeURI(spec) && typeof t.linkedBrowser?.reload === "function") {
+                try {
+                  t.linkedBrowser.reload();
+                } catch (_) {}
+              }
+            }
+          }
+        } else {
+          for (const t of Array.from(this.win?.gBrowser?.tabs || [])) {
+            if (!t || t.closing || t.pinned) continue;
+            if (
+              t.getAttribute?.("mozaika-explicit-newtab") !== "true" &&
+              !t._mozaikaExplicitNewTab &&
+              this.isExplicitHomeURI(this.getTabEffectiveURI(t)) &&
+              typeof t.linkedBrowser?.reload === "function"
+            ) {
+              try {
+                t.linkedBrowser.reload();
+              } catch (_) {}
+            }
+          }
+          this.reconcileHomeTabs?.();
+        }
+      }
+      this.syncHomeButtonActiveState();
+      this.syncNewTabButtonActionState();
+    }
+
+    syncNewTabButtonActionState() {
+      if (!this.doc) return;
+      const action = this.getNewTabButtonAction();
+      const tip =
+        action === "floating_search"
+          ? "Floating Search Bar (Right-click for folders & options)"
+          : "New Tab Page (Right-click for folders & options)";
+      const shortLabel = action === "floating_search" ? "Search" : "New Tab";
+      for (const btn of [
+        this.doc.getElementById?.("mozaika-vertical-newtab-btn"),
+        this.doc.getElementById?.("mozaika-horiz-newtab-btn"),
+        this.getVerticalNewTabInlineButton?.(),
+      ]) {
+        if (!btn) continue;
+        btn.setAttribute?.("data-newtab-action", action);
+        btn.setAttribute?.("title", tip);
+        btn.setAttribute?.("aria-label", tip);
+        const lbl = btn.querySelector?.('.mozaika-vertical-newtab-label, [part="mozaika-newtab-label"]');
+        if (lbl) {
+          lbl.textContent = shortLabel;
+        }
+      }
+    }
+
     syncHomeButtonActiveState() {
       if (!this.doc) return;
+      const homeEnabled = this.isMozaikaHomeEnabled();
       const sel = this.win?.gBrowser?.selectedTab || null;
       const selSpec = sel?.linkedBrowser?.currentURI?.spec || "";
       const isHomeActive = Boolean(
-        sel &&
+        homeEnabled &&
+          sel &&
           !sel.closing &&
           !sel.pinned &&
           sel.getAttribute?.("pinned") !== "true" &&
           !sel.splitview &&
+          !sel._mozaikaExplicitNewTab &&
+          sel.getAttribute?.("mozaika-explicit-newtab") !== "true" &&
           (this.isHomeTab(sel) || this.isExplicitHomeURI(selSpec))
       );
       for (const id of ["vertical-tabs-newtab-button", "tabs-newtab-button", "mozaika-horiz-home-btn"]) {
@@ -17156,6 +20995,19 @@
       );
     }
 
+    getVerticalNewTabInlineButton() {
+      const asb =
+        this.win.gBrowser?.tabContainer?.arrowScrollbox ||
+        this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      return (
+        asb?.shadowRoot?.getElementById?.("mozaika-vertical-newtab-inline") ||
+        asb?.shadowRoot?.getElementById?.("mozaika-vertical-home-wrap")?.querySelector?.(
+          "#mozaika-vertical-newtab-inline"
+        ) ||
+        null
+      );
+    }
+
     ensureVerticalHomeInlineButton() {
       const tc = this.win.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
       const asb = tc?.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
@@ -17163,148 +21015,221 @@
       const scrollbox = asb?.scrollbox || shadow?.querySelector?.('[part="scrollbox"]');
       if (!shadow || !scrollbox) return null;
 
+      const shadowCss = `
+        :host([orient="vertical"][mozaika-folders-above-home="true"]) slot[part="items-wrapper"],
+        :host([orient="vertical"][mozaika-folders-above-home="true"]) [part="items-wrapper"],
+        :host([mozaika-folders-above-home="true"]) slot[part="items-wrapper"],
+        :host([mozaika-folders-above-home="true"]) [part="items-wrapper"] {
+          display: contents !important;
+        }
+        #mozaika-vertical-home-wrap {
+          display: none !important;
+        }
+        :host([orient="vertical"][mozaika-folders-above-home="true"]) #mozaika-vertical-home-wrap,
+        :host([mozaika-folders-above-home="true"]) #mozaika-vertical-home-wrap {
+          display: flex !important;
+          flex-direction: column !important;
+          align-items: stretch !important;
+          gap: 4px !important;
+          order: 500 !important;
+          flex-shrink: 0 !important;
+          position: relative !important;
+          margin: 4px 8px 4px 8px !important;
+          padding: 0 !important;
+          box-sizing: border-box !important;
+        }
+        :host([orient="vertical"][mozaika-folders-above-home="true"]:not([mozaika-sidebar-expanded="true"])) #mozaika-vertical-home-wrap {
+          margin: 4px 4px 4px 4px !important;
+          align-items: center !important;
+        }
+        :host([mozaika-home-enabled="false"]) #mozaika-vertical-home-inline,
+        #mozaika-vertical-home-inline[hidden] {
+          display: none !important;
+        }
+        #mozaika-vertical-home-inline,
+        #mozaika-vertical-newtab-inline {
+          appearance: none !important;
+          display: flex !important;
+          flex-direction: row !important;
+          align-items: center !important;
+          justify-content: flex-start !important;
+          gap: 8px !important;
+          width: 100% !important;
+          min-height: 32px !important;
+          height: 32px !important;
+          padding: 0 10px !important;
+          border-radius: 12px !important;
+          border: none !important;
+          outline: none !important;
+          box-shadow: none !important;
+          background: none !important;
+          background-color: transparent !important;
+          color: var(--md-sys-color-on-surface-variant, #c8c5d0) !important;
+          font: inherit !important;
+          font-size: 13px !important;
+          font-weight: 500 !important;
+          line-height: 1 !important;
+          text-align: left !important;
+          cursor: pointer !important;
+          user-select: none !important;
+          box-sizing: border-box !important;
+          transition: background-color 140ms ease, color 140ms ease, transform 100ms ease !important;
+        }
+        #mozaika-vertical-home-inline:active,
+        #mozaika-vertical-newtab-inline:active {
+          transform: scale(0.975) !important;
+        }
+        #mozaika-vertical-home-inline:hover,
+        #mozaika-vertical-newtab-inline:hover {
+          background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #e4e1e9) 8%, transparent) !important;
+          color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+        }
+        #mozaika-vertical-home-inline[mozaika-home-active="true"],
+        #mozaika-vertical-home-inline[mozaika-home-active="true"]:hover,
+        #mozaika-vertical-home-inline[mozaika-home-active="true"]:active,
+        #mozaika-vertical-home-inline[mozaika-home-active="true"]:focus {
+          background-color: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 22%, var(--md-sys-color-surface-container-high, #2a2a30)) !important;
+          color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+          font-weight: 600 !important;
+        }
+        :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) :is(#mozaika-vertical-home-inline, #mozaika-vertical-newtab-inline) {
+          width: 32px !important;
+          padding: 0 !important;
+          justify-content: center !important;
+          gap: 0 !important;
+        }
+        #mozaika-vertical-home-inline > [part="mozaika-home-icon"] {
+          width: 16px !important;
+          height: 16px !important;
+          flex: 0 0 16px !important;
+          display: block !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          background-color: currentColor !important;
+          -webkit-mask: url("chrome://browser/skin/home.svg") center / contain no-repeat !important;
+          mask: url("chrome://browser/skin/home.svg") center / contain no-repeat !important;
+          pointer-events: none !important;
+        }
+        #mozaika-vertical-newtab-inline > [part="mozaika-newtab-icon"] {
+          width: 16px !important;
+          height: 16px !important;
+          flex: 0 0 16px !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          color: inherit !important;
+          pointer-events: none !important;
+        }
+        #mozaika-vertical-newtab-inline > [part="mozaika-newtab-icon"] svg {
+          width: 16px !important;
+          height: 16px !important;
+          display: block !important;
+        }
+        #mozaika-vertical-home-inline > [part="mozaika-home-label"],
+        #mozaika-vertical-newtab-inline > [part="mozaika-newtab-label"] {
+          flex: 1 1 auto !important;
+          min-width: 0 !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+          white-space: nowrap !important;
+          color: inherit !important;
+          pointer-events: none !important;
+        }
+        :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) :is(#mozaika-vertical-home-inline > [part="mozaika-home-label"], #mozaika-vertical-newtab-inline > [part="mozaika-newtab-label"]) {
+          display: none !important;
+        }
+        #mozaika-vertical-home-wrap > [part="mozaika-home-divider"] {
+          position: relative !important;
+          width: calc(100% - 4px) !important;
+          margin: 2px 2px !important;
+          height: 1px !important;
+          flex-shrink: 0 !important;
+          border-radius: 1px !important;
+          background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #e4e1e9) 12%, transparent) !important;
+          pointer-events: none !important;
+        }
+        :host([orient="vertical"][mozaika-folders-above-home="true"][mozaika-rail-mode="true"]) #mozaika-vertical-home-wrap,
+        :host([orient="vertical"][mozaika-folders-above-home="true"][mozaika-rail-mode="true"]:not([mozaika-sidebar-expanded="true"])) #mozaika-vertical-home-wrap,
+        :host([mozaika-folders-above-home="true"][mozaika-rail-mode="true"]) #mozaika-vertical-home-wrap,
+        :host([mozaika-rail-mode="true"]) #mozaika-vertical-home-wrap {
+          margin: 4px var(--mozaika-rail-pad, 8px) 4px var(--mozaika-rail-pad, 8px) !important;
+        }
+        :host([orient="vertical"][mozaika-rail-mode="true"]) :is(#mozaika-vertical-home-inline, #mozaika-vertical-newtab-inline),
+        :host([mozaika-rail-mode="true"]) :is(#mozaika-vertical-home-inline, #mozaika-vertical-newtab-inline) {
+          min-height: var(--mozaika-rail-home-h, 32px) !important;
+          height: var(--mozaika-rail-home-h, 32px) !important;
+          border-radius: var(--mozaika-rail-radius, 12px) !important;
+          font-size: var(--mozaika-rail-label-size, 13px) !important;
+          padding-inline-start: var(--mozaika-rail-icon-pad, 12px) !important;
+          gap: 10px !important;
+        }
+        :host([mozaika-rail-mode="true"]) #mozaika-vertical-home-inline > [part="mozaika-home-icon"],
+        :host([mozaika-rail-mode="true"]) #mozaika-vertical-newtab-inline > [part="mozaika-newtab-icon"],
+        :host([mozaika-rail-mode="true"]) #mozaika-vertical-newtab-inline > [part="mozaika-newtab-icon"] svg {
+          width: var(--mozaika-rail-icon, 16px) !important;
+          height: var(--mozaika-rail-icon, 16px) !important;
+          flex: 0 0 var(--mozaika-rail-icon, 16px) !important;
+        }
+        :host([mozaika-rail-mode="true"]) :is(#mozaika-vertical-home-inline > [part="mozaika-home-label"], #mozaika-vertical-newtab-inline > [part="mozaika-newtab-label"]) {
+          transition: opacity 110ms ease !important;
+        }
+        :host([orient="vertical"][mozaika-folders-above-home="true"][mozaika-rail-collapsed="true"]) #mozaika-vertical-home-wrap,
+        :host([orient="vertical"][mozaika-folders-above-home="true"][mozaika-rail-collapsed="true"]:not([mozaika-sidebar-expanded="true"])) #mozaika-vertical-home-wrap,
+        :host([mozaika-folders-above-home="true"][mozaika-rail-collapsed="true"]) #mozaika-vertical-home-wrap,
+        :host([mozaika-rail-collapsed="true"]) #mozaika-vertical-home-wrap {
+          width: var(--mozaika-rail-tile, 40px) !important;
+          min-width: var(--mozaika-rail-tile, 40px) !important;
+          max-width: var(--mozaika-rail-tile, 40px) !important;
+          margin: 4px var(--mozaika-rail-pad, 8px) 4px var(--mozaika-rail-pad, 8px) !important;
+          align-items: center !important;
+        }
+        :host([orient="vertical"][mozaika-rail-collapsed="true"]) :is(#mozaika-vertical-home-inline, #mozaika-vertical-newtab-inline),
+        :host([orient="vertical"][mozaika-rail-collapsed="true"]:not([mozaika-sidebar-expanded="true"])) :is(#mozaika-vertical-home-inline, #mozaika-vertical-newtab-inline),
+        :host([mozaika-rail-collapsed="true"]) :is(#mozaika-vertical-home-inline, #mozaika-vertical-newtab-inline) {
+          width: var(--mozaika-rail-tile, 40px) !important;
+          min-width: var(--mozaika-rail-tile, 40px) !important;
+          max-width: var(--mozaika-rail-tile, 40px) !important;
+          padding: 0 !important;
+          justify-content: center !important;
+          align-items: center !important;
+          gap: 0 !important;
+          overflow: hidden !important;
+        }
+        :host([orient="vertical"][mozaika-rail-collapsed="true"]) :is(#mozaika-vertical-home-inline > [part="mozaika-home-label"], #mozaika-vertical-newtab-inline > [part="mozaika-newtab-label"]),
+        :host([mozaika-rail-collapsed="true"]) :is(#mozaika-vertical-home-inline > [part="mozaika-home-label"], #mozaika-vertical-newtab-inline > [part="mozaika-newtab-label"]) {
+          display: none !important;
+        }
+      `;
+
       let styleEl = shadow.getElementById("mozaika-vertical-home-shadow-style");
       if (!styleEl) {
         styleEl = this.doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
         styleEl.id = "mozaika-vertical-home-shadow-style";
-        styleEl.textContent = `
-          :host([orient="vertical"][mozaika-folders-above-home="true"]) slot[part="items-wrapper"],
-          :host([orient="vertical"][mozaika-folders-above-home="true"]) [part="items-wrapper"],
-          :host([mozaika-folders-above-home="true"]) slot[part="items-wrapper"],
-          :host([mozaika-folders-above-home="true"]) [part="items-wrapper"] {
-            display: contents !important;
-          }
-          #mozaika-vertical-home-wrap {
-            display: none !important;
-          }
-          :host([orient="vertical"][mozaika-folders-above-home="true"]) #mozaika-vertical-home-wrap,
-          :host([mozaika-folders-above-home="true"]) #mozaika-vertical-home-wrap {
-            display: flex !important;
-            flex-direction: column !important;
-            align-items: stretch !important;
-            order: 500 !important;
-            flex-shrink: 0 !important;
-            position: relative !important;
-            margin: 4px 8px 6px 8px !important;
-            padding: 0 0 7px 0 !important;
-            box-sizing: border-box !important;
-          }
-          :host([orient="vertical"][mozaika-folders-above-home="true"]:not([mozaika-sidebar-expanded="true"])) #mozaika-vertical-home-wrap {
-            margin: 4px 4px 6px 4px !important;
-            align-items: center !important;
-          }
-          #mozaika-vertical-home-inline {
-            appearance: none !important;
-            display: flex !important;
-            flex-direction: row !important;
-            align-items: center !important;
-            justify-content: flex-start !important;
-            gap: 8px !important;
-            width: 100% !important;
-            min-height: 32px !important;
-            height: 32px !important;
-            padding: 0 10px !important;
-            border-radius: 12px !important;
-            border: none !important;
-            outline: none !important;
-            box-shadow: none !important;
-            background: none !important;
-            background-color: transparent !important;
-            color: var(--md-sys-color-on-surface-variant, #c8c5d0) !important;
-            font: inherit !important;
-            font-size: 13px !important;
-            font-weight: 500 !important;
-            line-height: 1 !important;
-            text-align: left !important;
-            cursor: pointer !important;
-            user-select: none !important;
-            box-sizing: border-box !important;
-            transition: background-color 140ms ease, color 140ms ease !important;
-          }
-          #mozaika-vertical-home-inline:hover {
-            background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #e4e1e9) 8%, transparent) !important;
-            color: var(--md-sys-color-on-surface, #e4e1e9) !important;
-          }
-          #mozaika-vertical-home-inline[mozaika-home-active="true"],
-          #mozaika-vertical-home-inline[mozaika-home-active="true"]:hover,
-          #mozaika-vertical-home-inline[mozaika-home-active="true"]:active,
-          #mozaika-vertical-home-inline[mozaika-home-active="true"]:focus {
-            background-color: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 22%, var(--md-sys-color-surface-container-high, #2a2a30)) !important;
-            color: var(--md-sys-color-on-surface, #e4e1e9) !important;
-            font-weight: 600 !important;
-          }
-          :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) #mozaika-vertical-home-inline {
-            width: 32px !important;
-            padding: 0 !important;
-            justify-content: center !important;
-            gap: 0 !important;
-          }
-          #mozaika-vertical-home-inline > [part="mozaika-home-icon"] {
-            width: 16px !important;
-            height: 16px !important;
-            flex: 0 0 16px !important;
-            display: inline-block !important;
-            background-color: currentColor !important;
-            -webkit-mask: url("chrome://browser/skin/home.svg") center / contain no-repeat !important;
-            mask: url("chrome://browser/skin/home.svg") center / contain no-repeat !important;
-            pointer-events: none !important;
-          }
-          #mozaika-vertical-home-inline > [part="mozaika-home-label"] {
-            flex: 1 1 auto !important;
-            min-width: 0 !important;
-            overflow: hidden !important;
-            text-overflow: ellipsis !important;
-            white-space: nowrap !important;
-            color: inherit !important;
-            pointer-events: none !important;
-          }
-          :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) #mozaika-vertical-home-inline > [part="mozaika-home-label"] {
-            display: none !important;
-          }
-          #mozaika-vertical-home-wrap > [part="mozaika-home-divider"] {
-            position: absolute !important;
-            left: 2px !important;
-            right: 2px !important;
-            bottom: 0 !important;
-            height: 1px !important;
-            border-radius: 1px !important;
-            background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #e4e1e9) 12%, transparent) !important;
-            pointer-events: none !important;
-          }
-          :host([mozaika-rail-mode="true"]) #mozaika-vertical-home-inline {
-            padding-inline-start: 12px !important;
-            gap: 10px !important;
-          }
-          :host([mozaika-rail-mode="true"]) #mozaika-vertical-home-inline > [part="mozaika-home-label"] {
-            transition: opacity 110ms ease !important;
-          }
-          :host([mozaika-rail-collapsed="true"]) #mozaika-vertical-home-wrap {
-            width: 40px !important;
-            max-width: 40px !important;
-            margin: 4px 8px 6px 8px !important;
-          }
-          :host([mozaika-rail-collapsed="true"]) #mozaika-vertical-home-inline {
-            width: 40px !important;
-            padding: 0 0 0 12px !important;
-            overflow: hidden !important;
-          }
-          :host([mozaika-rail-collapsed="true"]) #mozaika-vertical-home-inline > [part="mozaika-home-label"] {
-            opacity: 0 !important;
-            visibility: hidden !important;
-            pointer-events: none !important;
-          }
-        `;
+        styleEl.textContent = shadowCss;
         shadow.appendChild(styleEl);
+      } else if (styleEl.textContent !== shadowCss) {
+        styleEl.textContent = shadowCss;
       }
 
+      const doc = this.doc;
       let wrap = shadow.getElementById("mozaika-vertical-home-wrap");
       if (!wrap) {
-        const doc = this.doc;
         wrap = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
         wrap.id = "mozaika-vertical-home-wrap";
         wrap.setAttribute("part", "mozaika-home-wrap");
+        wrap.addEventListener?.("dblclick", (e) => {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          e.stopImmediatePropagation?.();
+          if (this.win.gBrowser?.tabContainer) {
+            this.win.gBrowser.tabContainer._blockDblClick = true;
+          }
+        });
+      }
 
-        const btn = doc.createElementNS("http://www.w3.org/1999/xhtml", "button");
+      let btn = wrap.querySelector?.("#mozaika-vertical-home-inline") || null;
+      if (!btn) {
+        btn = doc.createElementNS("http://www.w3.org/1999/xhtml", "button");
         btn.id = "mozaika-vertical-home-inline";
         btn.type = "button";
         btn.setAttribute("part", "mozaika-home-button");
@@ -17318,19 +21243,9 @@
         label.setAttribute("part", "mozaika-home-label");
         label.textContent = "Home";
 
-        const divider = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
-        divider.setAttribute("part", "mozaika-home-divider");
-
         btn.appendChild(icon);
         btn.appendChild(label);
         wrap.appendChild(btn);
-        wrap.appendChild(divider);
-        const itemsWrap = scrollbox.querySelector?.('[part="items-wrapper"]');
-        if (itemsWrap && typeof scrollbox.insertBefore === "function") {
-          scrollbox.insertBefore(wrap, itemsWrap);
-        } else {
-          scrollbox.appendChild(wrap);
-        }
 
         let lastInvoke = 0;
         const onActivate = (e) => {
@@ -17345,26 +21260,224 @@
         };
         btn.addEventListener("click", onActivate);
         btn.addEventListener("keydown", onActivate);
+      }
+
+      let divider = wrap.querySelector?.('[part="mozaika-home-divider"]') || null;
+      if (!divider) {
+        divider = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
+        divider.setAttribute("part", "mozaika-home-divider");
+        wrap.appendChild(divider);
+      }
+
+      let newTabBtn = wrap.querySelector?.("#mozaika-vertical-newtab-inline") || null;
+      if (!newTabBtn) {
+        newTabBtn = doc.createElementNS("http://www.w3.org/1999/xhtml", "button");
+        newTabBtn.id = "mozaika-vertical-newtab-inline";
+        newTabBtn.type = "button";
+        newTabBtn.setAttribute("part", "mozaika-newtab-button");
+        newTabBtn.setAttribute("mozaika-newtab-nav-button", "true");
+
+        const ntIcon = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
+        ntIcon.setAttribute("part", "mozaika-newtab-icon");
+        ntIcon.appendChild(this.createBoldPlusSVG(16));
+        const ntLabel = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
+        ntLabel.setAttribute("part", "mozaika-newtab-label");
+        ntLabel.textContent = "New Tab";
+
+        newTabBtn.appendChild(ntIcon);
+        newTabBtn.appendChild(ntLabel);
+        wrap.appendChild(newTabBtn);
+        this.wireNewTabActionButton(newTabBtn);
       } else {
-        const itemsWrap = scrollbox.querySelector?.('[part="items-wrapper"]');
-        const needsMove =
-          wrap.parentElement !== scrollbox ||
-          (itemsWrap &&
-            typeof scrollbox.insertBefore === "function" &&
-            Array.from(scrollbox.children || []).indexOf(wrap) >
-              Array.from(scrollbox.children || []).indexOf(itemsWrap));
-        if (needsMove) {
-          if (itemsWrap && typeof scrollbox.insertBefore === "function") {
-            scrollbox.insertBefore(wrap, itemsWrap);
-          } else {
-            scrollbox.appendChild(wrap);
-          }
+        if (!newTabBtn.querySelector?.('[part="mozaika-newtab-label"]')) {
+          const ntLabel = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
+          ntLabel.setAttribute("part", "mozaika-newtab-label");
+          ntLabel.textContent = "New Tab";
+          newTabBtn.appendChild(ntLabel);
+        }
+        if (divider.nextSibling !== newTabBtn) {
+          wrap.appendChild(newTabBtn);
         }
       }
-      return wrap.querySelector("#mozaika-vertical-home-inline") || null;
+
+      const homeEnabled = this.isMozaikaHomeEnabled();
+      btn.hidden = !homeEnabled;
+      if (homeEnabled) {
+        btn.removeAttribute?.("hidden");
+      } else {
+        btn.setAttribute?.("hidden", "true");
+      }
+
+      const itemsWrap = scrollbox.querySelector?.('[part="items-wrapper"]');
+      const needsMove =
+        wrap.parentElement !== scrollbox ||
+        (itemsWrap &&
+          typeof scrollbox.insertBefore === "function" &&
+          Array.from(scrollbox.children || []).indexOf(wrap) >
+            Array.from(scrollbox.children || []).indexOf(itemsWrap));
+      if (needsMove) {
+        if (itemsWrap && typeof scrollbox.insertBefore === "function") {
+          scrollbox.insertBefore(wrap, itemsWrap);
+        } else {
+          scrollbox.appendChild(wrap);
+        }
+      }
+      this.syncNewTabButtonActionState();
+      return btn;
+    }
+
+    wireNewTabActionButton(btn) {
+      if (!btn || btn._mozaikaNewTabActionWired) return;
+      btn._mozaikaNewTabActionWired = true;
+      let lastInvoke = 0;
+      let lastType = "";
+      const onActivate = (e) => {
+        if (e.type === "click" && e.button !== 0 && e.button !== 1) return;
+        if (e.type === "auxclick" && e.button !== 1) return;
+        if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        e.stopImmediatePropagation?.();
+        const now = Date.now();
+        if (lastType && e.type !== lastType && now - lastInvoke < 60) return;
+        lastInvoke = now;
+        lastType = e.type;
+        if (e.button === 1) {
+          this.openNewTabPage({ select: true });
+        } else {
+          this.activateNewTabButtonAction(e);
+        }
+      };
+      btn.addEventListener?.("click", onActivate);
+      btn.addEventListener?.("auxclick", onActivate);
+      btn.addEventListener?.("keydown", onActivate);
+      btn.addEventListener?.("contextmenu", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        e.stopImmediatePropagation?.();
+        this.openNewTabContextMenu(e, btn);
+      });
+    }
+
+    openFloatingSearch() {
+      const fs = this.win.gMozaikaFloatingSearch || this.win.gMozaikaPalette;
+      if (fs && typeof fs.open === "function") {
+        fs.open();
+        return true;
+      }
+      return Boolean(this.openNewTabPage({ select: true }));
+    }
+
+    isHomeUrlTab(tab) {
+      if (!tab) return false;
+      if (this.isHomeTab?.(tab)) return true;
+      const spec = String(tab.linkedBrowser?.currentURI?.spec || "").trim().toLowerCase();
+      return (
+        spec.startsWith("about:newtab") ||
+        spec.startsWith("about:home") ||
+        spec === "resource://mozaika/src/browser/components/newtab/mozaika-home.html"
+      );
+    }
+
+    _focusHomeSearchIfEnabled(tab = null) {
+      if (this._isDestroyed) return false;
+      if (!this.getPrefBool("mozaika.home.enabled", true)) return false;
+      if (!this.getPrefBool("mozaika.home.autoFocusSearch", true)) return false;
+      const targetBrowser = tab?.linkedBrowser || this.win.gBrowser?.selectedBrowser || null;
+      try {
+        const ntp = this.win?.MozaikaNewTabParent;
+        if (typeof ntp?.focusSearchInBrowser === "function") {
+          return ntp.focusSearchInBrowser(targetBrowser);
+        }
+        const cu =
+          this.win?.ChromeUtils || (typeof ChromeUtils !== "undefined" ? ChromeUtils : null);
+        if (typeof cu?.importESModule === "function") {
+          const mod = cu.importESModule(
+            "resource://mozaika/src/browser/components/newtab/MozaikaNewTabParent.sys.mjs"
+          );
+          return Boolean(mod?.MozaikaNewTabParent?.focusSearchInBrowser?.(targetBrowser));
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    openNewTabPage({ select = true } = {}) {
+      const gBrowser = this.win?.gBrowser;
+      if (!gBrowser) return null;
+
+      this._ensuringNewTab = true;
+      try {
+        const activeWsId = this.getActiveWorkspaceId?.();
+        const activeWs = this.isWorkspacesEnabled?.() ? this.getActiveWorkspace?.() : null;
+        const svc = this.getServices?.() || this.win.Services;
+        const createOpts = {
+          inBackground: !select,
+          triggeringPrincipal:
+            svc?.scriptSecurityManager?.getSystemPrincipal?.() || undefined,
+        };
+        if (activeWs?.userContextId > 0) {
+          createOpts.userContextId = activeWs.userContextId;
+        }
+        let newTab = null;
+        if (typeof gBrowser.addTrustedTab === "function") {
+          newTab = gBrowser.addTrustedTab("about:newtab", createOpts);
+        } else if (typeof gBrowser.addTab === "function") {
+          newTab = gBrowser.addTab("about:newtab", createOpts);
+        }
+        if (newTab) {
+          newTab._mozaikaExplicitNewTab = true;
+          newTab.setAttribute?.("mozaika-explicit-newtab", "true");
+          if (this.isHomeTab(newTab)) {
+            this.setHomeTabState(newTab, false);
+          }
+          if (activeWsId) {
+            this.setTabWorkspaceId?.(newTab, activeWsId);
+          }
+          if (this.isWorkspacesEnabled?.() && activeWsId) {
+            this.applyWorkspaceTabVisibility?.(activeWsId);
+          }
+          if (select) {
+            const homeEnabled = this.getPrefBool("mozaika.home.enabled", true);
+            if (homeEnabled) {
+              this._suppressUrlbarOnHomeUntil = Date.now() + 450;
+            }
+            gBrowser.selectedTab = newTab;
+            this._currentActiveTab = newTab;
+            if (homeEnabled) {
+              try {
+                if (this.isUrlbarActive?.()) {
+                  this.win.gURLBar?.blur?.();
+                }
+                newTab.linkedBrowser?.focus?.();
+              } catch (_) {}
+              this._focusHomeSearchIfEnabled?.(newTab);
+            } else {
+              try {
+                this.win.gURLBar?.focus?.();
+              } catch (_) {}
+            }
+          }
+          this.syncHomeButtonActiveState();
+        }
+        return newTab || null;
+      } catch (_) {
+        return null;
+      } finally {
+        this._ensuringNewTab = false;
+      }
+    }
+
+    activateNewTabButtonAction(_event = null) {
+      if (this.getNewTabButtonAction() === "floating_search") {
+        return this.openFloatingSearch();
+      }
+      return this.openNewTabPage({ select: true });
     }
 
     openHomePage() {
+      if (!this.isMozaikaHomeEnabled()) {
+        return this.openNewTabPage({ select: true });
+      }
       const gBrowser = this.win?.gBrowser;
       if (!gBrowser) return null;
 
@@ -17402,6 +21515,7 @@
           this._currentActiveTab = homeTab;
         }
         this.syncHomeButtonActiveState();
+        this.persistLastActiveTabSnapshot?.();
         return homeTab;
       }
 
@@ -17443,8 +21557,75 @@
       }
     }
 
+    ensureVerticalNewTabButton() {
+      const doc = this.doc;
+      if (!doc) return null;
+      const tc = this.win.gBrowser?.tabContainer || doc.getElementById?.("tabbrowser-tabs");
+      if (!tc) return null;
+      const isVert = Boolean(this.isVerticalTabsEnabled?.());
+      let btn = doc.getElementById?.("mozaika-vertical-newtab-btn");
+      if (!isVert) {
+        if (btn) {
+          btn.hidden = true;
+          btn.setAttribute?.("hidden", "true");
+        }
+        return btn || null;
+      }
+
+      if (!btn) {
+        btn = this.createHTML("button");
+        btn.type = "button";
+        btn.id = "mozaika-vertical-newtab-btn";
+        btn.className = "mozaika-vertical-newtab-btn";
+        btn.setAttribute?.("mozaika-newtab-nav-button", "true");
+
+        const iconSpan = this.createHTML("span");
+        iconSpan.className = "mozaika-vertical-newtab-icon";
+        iconSpan.setAttribute?.("aria-hidden", "true");
+        iconSpan.appendChild(this.createBoldPlusSVG(16));
+
+        const labelSpan = this.createHTML("span");
+        labelSpan.className = "mozaika-vertical-newtab-label";
+        labelSpan.textContent = "New Tab";
+
+        btn.appendChild(iconSpan);
+        btn.appendChild(labelSpan);
+        this.wireNewTabActionButton(btn);
+      }
+
+      btn.hidden = false;
+      btn.removeAttribute?.("hidden");
+
+      const vHome = doc.getElementById?.("vertical-tabs-newtab-button");
+      const asb = doc.getElementById?.("tabbrowser-arrowscrollbox");
+      const refNode =
+        vHome && (vHome.parentElement || vHome.parentNode) === tc
+          ? vHome.nextSibling
+          : asb && (asb.parentElement || asb.parentNode) === tc
+            ? asb
+            : null;
+      const inExpectedSlot =
+        (btn.parentElement || btn.parentNode) === tc &&
+        (vHome && (vHome.parentElement || vHome.parentNode) === tc
+          ? vHome.nextSibling === btn
+          : asb && (asb.parentElement || asb.parentNode) === tc
+            ? btn.nextSibling === asb
+            : true);
+      if (!inExpectedSlot) {
+        if (refNode && refNode !== btn && (refNode.parentElement || refNode.parentNode) === tc) {
+          tc.insertBefore(btn, refNode);
+        } else {
+          tc.appendChild(btn);
+        }
+      }
+      this.syncNewTabButtonActionState();
+      return btn;
+    }
+
     setupTabBarHomeButtons() {
       if (!this.doc) return;
+      const homeEnabled = this.isMozaikaHomeEnabled();
+      this.doc.documentElement?.setAttribute?.("mozaika-home-enabled", homeEnabled ? "true" : "false");
       for (const id of ["vertical-tabs-newtab-button", "tabs-newtab-button"]) {
         const btn = this.doc.getElementById(id);
         if (!btn) continue;
@@ -17459,6 +21640,12 @@
         btn.setAttribute?.("label", "Home");
         btn.setAttribute?.("tooltiptext", "Mozaika Home Page");
         btn.setAttribute?.("aria-label", "Mozaika Home Page");
+        btn.hidden = !homeEnabled;
+        if (homeEnabled) {
+          btn.removeAttribute?.("hidden");
+        } else {
+          btn.setAttribute?.("hidden", "true");
+        }
 
         const labelEl = btn.querySelector?.(".toolbarbutton-text");
         if (labelEl) {
@@ -17490,16 +21677,243 @@
           btn.addEventListener?.("keydown", handleGoHome, true);
         }
       }
+      this.ensureVerticalNewTabButton();
       this.ensureHorizontalHomeButton();
+      this.ensureHorizontalNewTabButton();
+      this.ensureHorizontalNavControls();
       this.syncHomeButtonActiveState();
+      this.syncNewTabButtonActionState();
+    }
+
+    shouldShowHorizontalNavControls() {
+      return Boolean(
+        !this.isVerticalTabsEnabled?.() &&
+          this.getHorizontalTabbarPosition?.() === "top" &&
+          !this.isHorizontalTabbarAutoHide?.() &&
+          this.compactTopbar
+      );
+    }
+
+    ensureNavCommandObserver() {
+      const doc = this.doc;
+      if (!doc || this._navCmdObserver) return;
+      const MutationObs = this.win?.MutationObserver || globalThis.MutationObserver;
+      if (typeof MutationObs !== "function") return;
+      const targets = [
+        doc.getElementById?.("Browser:Back"),
+        doc.getElementById?.("Browser:Forward"),
+        doc.getElementById?.("back-button"),
+        doc.getElementById?.("forward-button"),
+      ].filter(Boolean);
+      if (targets.length === 0) return;
+      try {
+        this._navCmdObserver = new MutationObs(() => {
+          this.syncHorizontalNavControlStates?.();
+        });
+        for (const el of targets) {
+          this._navCmdObserver.observe(el, {
+            attributes: true,
+            attributeFilter: ["disabled"],
+          });
+        }
+      } catch (_) {}
+    }
+
+    syncHorizontalNavControlStates() {
+      const doc = this.doc;
+      if (!doc) return;
+      const backBtn = doc.getElementById?.("mozaika-horiz-back-btn");
+      const fwdBtn = doc.getElementById?.("mozaika-horiz-forward-btn");
+      if (!backBtn && !fwdBtn) return;
+
+      const gBrowser = this.win?.gBrowser;
+      const backCmd = doc.getElementById?.("Browser:Back");
+      const fwdCmd = doc.getElementById?.("Browser:Forward");
+      const navBackBtn = doc.getElementById?.("back-button");
+      const navFwdBtn = doc.getElementById?.("forward-button");
+
+      const canGoBack =
+        typeof gBrowser?.canGoBack === "boolean"
+          ? gBrowser.canGoBack
+          : Boolean(
+              !(
+                backCmd?.getAttribute?.("disabled") === "true" ||
+                backCmd?.hasAttribute?.("disabled") ||
+                navBackBtn?.disabled
+              )
+            );
+      const canGoForward =
+        typeof gBrowser?.canGoForward === "boolean"
+          ? gBrowser.canGoForward
+          : Boolean(
+              !(
+                fwdCmd?.getAttribute?.("disabled") === "true" ||
+                fwdCmd?.hasAttribute?.("disabled") ||
+                navFwdBtn?.disabled
+              )
+            );
+
+      const applyState = (btn, enabled) => {
+        if (!btn) return;
+        btn.disabled = !enabled;
+        if (enabled) {
+          btn.removeAttribute?.("disabled");
+          btn.removeAttribute?.("data-disabled");
+          btn.setAttribute?.("aria-disabled", "false");
+        } else {
+          btn.setAttribute?.("disabled", "true");
+          btn.setAttribute?.("data-disabled", "true");
+          btn.setAttribute?.("aria-disabled", "true");
+        }
+      };
+
+      applyState(backBtn, canGoBack);
+      applyState(fwdBtn, canGoForward);
+    }
+
+    ensureHorizontalNavControls() {
+      const doc = this.doc;
+      if (!doc) return null;
+      const shouldShow = this.shouldShowHorizontalNavControls();
+      let wrap = doc.getElementById?.("mozaika-horiz-nav-controls");
+      if (!shouldShow) {
+        if (wrap) {
+          wrap.hidden = true;
+          wrap.setAttribute?.("hidden", "true");
+        }
+        return wrap || null;
+      }
+
+      const horizTarget =
+        doc.getElementById?.("TabsToolbar-customization-target") ||
+        doc.getElementById?.("TabsToolbar");
+      if (!horizTarget) return null;
+
+      if (!wrap) {
+        wrap = this.createHTML("div");
+        wrap.id = "mozaika-horiz-nav-controls";
+        wrap.className = "mozaika-horiz-nav-controls";
+
+        const makeNavBtn = (id, className, title, direction) => {
+          const btn = this.createHTML("button");
+          btn.type = "button";
+          btn.id = id;
+          btn.className = `mozaika-horiz-nav-btn ${className}`;
+          btn.setAttribute?.("tabindex", "-1");
+          btn.setAttribute?.("title", title);
+          btn.setAttribute?.("aria-label", title);
+          const svgNS = "http://www.w3.org/2000/svg";
+          let iconEl = null;
+          if (typeof doc.createElementNS === "function") {
+            iconEl = doc.createElementNS(svgNS, "svg");
+            iconEl.setAttribute("class", "mozaika-horiz-nav-svg");
+            iconEl.setAttribute("viewBox", "0 0 24 24");
+            iconEl.setAttribute("width", "18");
+            iconEl.setAttribute("height", "18");
+            iconEl.setAttribute("fill", "none");
+            iconEl.setAttribute("stroke", "currentColor");
+            iconEl.setAttribute("stroke-width", "2.35");
+            iconEl.setAttribute("stroke-linecap", "round");
+            iconEl.setAttribute("stroke-linejoin", "round");
+            iconEl.setAttribute("aria-hidden", "true");
+            const path1 = doc.createElementNS(svgNS, "path");
+            const path2 = doc.createElementNS(svgNS, "path");
+            if (direction === "back") {
+              path1.setAttribute("d", "M19 12H5");
+              path2.setAttribute("d", "M12 19l-7-7 7-7");
+            } else {
+              path1.setAttribute("d", "M5 12h14");
+              path2.setAttribute("d", "M12 5l7 7-7 7");
+            }
+            iconEl.appendChild(path1);
+            iconEl.appendChild(path2);
+          } else {
+            iconEl = this.createHTML("span");
+            iconEl.className = "mozaika-horiz-nav-icon";
+            iconEl.setAttribute?.("aria-hidden", "true");
+          }
+          btn.appendChild(iconEl);
+
+          btn.addEventListener?.("mousedown", (e) => {
+            e.preventDefault?.();
+          });
+
+          const onInvoke = (e) => {
+            if (e.type === "click" && e.button !== 0 && e.button !== 1) return;
+            e.preventDefault?.();
+            e.stopPropagation?.();
+            if (btn.disabled || btn.getAttribute?.("data-disabled") === "true") return;
+            if (direction === "back") {
+              if (typeof this.win?.BrowserCommands?.back === "function") {
+                this.win.BrowserCommands.back(e);
+              } else if (typeof this.win?.BrowserBack === "function") {
+                this.win.BrowserBack(e);
+              } else {
+                this.win?.gBrowser?.goBack?.();
+              }
+            } else {
+              if (typeof this.win?.BrowserCommands?.forward === "function") {
+                this.win.BrowserCommands.forward(e);
+              } else if (typeof this.win?.BrowserForward === "function") {
+                this.win.BrowserForward(e);
+              } else {
+                this.win?.gBrowser?.goForward?.();
+              }
+            }
+            this.win?.setTimeout?.(() => {
+              this.syncHorizontalNavControlStates?.();
+            }, 0);
+          };
+
+          btn.addEventListener?.("click", onInvoke);
+          return btn;
+        };
+
+        wrap.appendChild(
+          makeNavBtn("mozaika-horiz-back-btn", "mozaika-horiz-back-btn", "Back", "back")
+        );
+        wrap.appendChild(
+          makeNavBtn("mozaika-horiz-forward-btn", "mozaika-horiz-forward-btn", "Forward", "forward")
+        );
+      }
+
+      wrap.hidden = false;
+      wrap.removeAttribute?.("hidden");
+      wrap.setAttribute?.("data-axis", "horizontal");
+
+      // Place strictly in front of #mozaika-essentials-dock on the left of the Top Rail bar
+      const essDock = doc.getElementById?.("mozaika-essentials-dock");
+      const horizHome = doc.getElementById?.("mozaika-horiz-home-btn");
+      const tabStrip = doc.getElementById?.("tabbrowser-tabs");
+      const refNode =
+        (essDock && (essDock.parentElement || essDock.parentNode) === horizTarget ? essDock : null) ||
+        (horizHome && (horizHome.parentElement || horizHome.parentNode) === horizTarget ? horizHome : null) ||
+        (tabStrip && (tabStrip.parentElement || tabStrip.parentNode) === horizTarget ? tabStrip : null) ||
+        horizTarget.firstChild;
+
+      const inExpectedSlot =
+        (wrap.parentElement || wrap.parentNode) === horizTarget &&
+        (refNode ? refNode === wrap || wrap.nextSibling === refNode : horizTarget.firstChild === wrap);
+      if (!inExpectedSlot) {
+        if (refNode && refNode !== wrap && (refNode.parentElement || refNode.parentNode) === horizTarget) {
+          horizTarget.insertBefore(wrap, refNode);
+        } else if (!wrap.parentElement) {
+          horizTarget.appendChild(wrap);
+        }
+      }
+
+      this.ensureNavCommandObserver();
+      this.syncHorizontalNavControlStates();
+      return wrap;
     }
 
     ensureHorizontalHomeButton() {
       const doc = this.doc;
       if (!doc) return null;
       const isHoriz = !this.isVerticalTabsEnabled?.();
+      const homeEnabled = this.isMozaikaHomeEnabled();
       let btn = doc.getElementById?.("mozaika-horiz-home-btn");
-      if (!isHoriz) {
+      if (!isHoriz || !homeEnabled) {
         if (btn) {
           btn.hidden = true;
           btn.setAttribute?.("hidden", "true");
@@ -17540,20 +21954,24 @@
       btn.removeAttribute?.("hidden");
       btn.setAttribute?.("data-axis", "horizontal");
 
-      // Place STATICALLY between #mozaika-essentials-dock and #tabbrowser-tabs (before folders!)
+      // Place STATICALLY between #mozaika-essentials-dock and #mozaika-horiz-newtab-btn / #tabbrowser-tabs
+      const horizNewTab = doc.getElementById?.("mozaika-horiz-newtab-btn");
       const tabStrip = doc.getElementById?.("tabbrowser-tabs");
       const essDock = doc.getElementById?.("mozaika-essentials-dock");
       const refNode =
-        tabStrip && (tabStrip.parentElement || tabStrip.parentNode) === horizTarget
+        (horizNewTab && (horizNewTab.parentElement || horizNewTab.parentNode) === horizTarget
+          ? horizNewTab
+          : null) ||
+        (tabStrip && (tabStrip.parentElement || tabStrip.parentNode) === horizTarget
           ? tabStrip
           : essDock && (essDock.parentElement || essDock.parentNode) === horizTarget
             ? essDock.nextSibling
-            : horizTarget.firstChild;
+            : horizTarget.firstChild);
       const inExpectedSlot =
         (btn.parentElement || btn.parentNode) === horizTarget &&
         (refNode ? btn.nextSibling === refNode : horizTarget.lastChild === btn);
       if (!inExpectedSlot) {
-        if (refNode && (refNode.parentElement || refNode.parentNode) === horizTarget) {
+        if (refNode && refNode !== btn && (refNode.parentElement || refNode.parentNode) === horizTarget) {
           horizTarget.insertBefore(btn, refNode);
         } else {
           horizTarget.appendChild(btn);
@@ -17562,8 +21980,328 @@
       return btn;
     }
 
+    ensureHorizontalNewTabButton() {
+      const doc = this.doc;
+      if (!doc) return null;
+      const isHoriz = !this.isVerticalTabsEnabled?.();
+      let btn = doc.getElementById?.("mozaika-horiz-newtab-btn");
+      if (!isHoriz) {
+        if (btn) {
+          btn.hidden = true;
+          btn.setAttribute?.("hidden", "true");
+        }
+        return btn || null;
+      }
+      const horizTarget =
+        doc.getElementById?.("TabsToolbar-customization-target") ||
+        doc.getElementById?.("TabsToolbar");
+      if (!horizTarget) return null;
+      if (!btn) {
+        btn = this.createHTML("button");
+        btn.type = "button";
+        btn.id = "mozaika-horiz-newtab-btn";
+        btn.className = "mozaika-horiz-home-btn mozaika-horiz-newtab-btn";
+        btn.setAttribute?.("mozaika-newtab-nav-button", "true");
+        const iconWrap = this.createHTML("span");
+        iconWrap.className = "mozaika-horiz-newtab-icon";
+        iconWrap.setAttribute?.("aria-hidden", "true");
+        iconWrap.appendChild(this.createBoldPlusSVG(18));
+        btn.appendChild(iconWrap);
+        this.wireNewTabActionButton(btn);
+      }
+      btn.hidden = false;
+      btn.removeAttribute?.("hidden");
+      btn.setAttribute?.("data-axis", "horizontal");
+
+      // Place strictly BEFORE #tabbrowser-tabs (after #mozaika-horiz-home-btn & Essentials)
+      const tabStrip = doc.getElementById?.("tabbrowser-tabs");
+      const horizHome = doc.getElementById?.("mozaika-horiz-home-btn");
+      const essDock = doc.getElementById?.("mozaika-essentials-dock");
+      const refNode =
+        tabStrip && (tabStrip.parentElement || tabStrip.parentNode) === horizTarget
+          ? tabStrip
+          : horizHome && (horizHome.parentElement || horizHome.parentNode) === horizTarget
+            ? horizHome.nextSibling
+            : essDock && (essDock.parentElement || essDock.parentNode) === horizTarget
+              ? essDock.nextSibling
+              : horizTarget.firstChild;
+      const inExpectedSlot =
+        (btn.parentElement || btn.parentNode) === horizTarget &&
+        (refNode ? btn.nextSibling === refNode : horizTarget.lastChild === btn);
+      if (!inExpectedSlot) {
+        if (refNode && refNode !== btn && (refNode.parentElement || refNode.parentNode) === horizTarget) {
+          horizTarget.insertBefore(btn, refNode);
+        } else {
+          horizTarget.appendChild(btn);
+        }
+      }
+      this.syncNewTabButtonActionState();
+      return btn;
+    }
+
+    ensureNewTabContextMenuDOM() {
+      let menu = this.doc?.getElementById?.("mozaika-newtab-context-menu");
+      if (menu) return menu;
+      const host = this.doc?.getElementById?.("main-window") || this.doc?.documentElement;
+      if (!host) return null;
+      menu = this.createHTML("div");
+      menu.id = "mozaika-newtab-context-menu";
+      menu.className =
+        "mozaika-essentials-floating-popover mozaika-essentials-ctx-menu mozaika-newtab-ctx-menu";
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("tabindex", "-1");
+      menu.hidden = true;
+      menu.setAttribute("hidden", "true");
+      host.appendChild(menu);
+
+      if (!this._boundNewTabCtxOutsideDown) {
+        this._boundNewTabCtxOutsideDown = (e) => {
+          const curMenu = this.doc?.getElementById?.("mozaika-newtab-context-menu");
+          if (!curMenu || curMenu.hidden || curMenu.getAttribute?.("open") !== "true") return;
+          const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+          if (curMenu.contains?.(e.target) || path.includes(curMenu)) return;
+          this.closeNewTabContextMenu();
+        };
+        this.doc?.addEventListener?.("mousedown", this._boundNewTabCtxOutsideDown, true);
+      }
+      this.ensureFolderMenuDismissListeners?.();
+      return menu;
+    }
+
+    closeNewTabContextMenu() {
+      const menu = this.doc?.getElementById?.("mozaika-newtab-context-menu");
+      this._newTabCtxOpen = false;
+      if (menu) {
+        menu.hidden = true;
+        menu.setAttribute("hidden", "true");
+        menu.removeAttribute?.("open");
+      }
+      this.syncCompactSidebarPopupLock?.();
+    }
+
+    openNewTabContextMenu(eventOrAnchor = null, anchorEl = null) {
+      this.closeFolderContextMenu?.();
+      this.closeFolderEditorPopover?.();
+      this.closeRailFolderPopover?.();
+      this.closeRailSpacesPopover?.();
+      this.closeWorkspaceEditorPopover?.();
+      this.win.gMozaikaEssentials?.closeDrawerPopover?.();
+      this.win.gMozaikaEssentials?.closeEditorPopover?.();
+      this.win.gMozaikaEssentials?.closeContextMenu?.();
+      this.win.gMozaikaMedia?.closeRailMediaPopover?.(this.win, { force: true });
+      this.hideRailAppPreview?.({ immediate: true });
+      try {
+        this.win.gBrowser?.tabContainer?.previewPanel?.deactivate?.(null, { force: true });
+      } catch (_) {}
+
+      const menu = this.ensureNewTabContextMenuDOM();
+      if (!menu) return null;
+
+      const resolvedAnchor =
+        anchorEl ||
+        (eventOrAnchor?.currentTarget && typeof eventOrAnchor.currentTarget === "object"
+          ? eventOrAnchor.currentTarget
+          : null) ||
+        this.doc?.getElementById?.("mozaika-vertical-newtab-btn") ||
+        this.doc?.getElementById?.("mozaika-horiz-newtab-btn") ||
+        null;
+
+      this._newTabCtxOpen = true;
+      menu.hidden = false;
+      menu.removeAttribute("hidden");
+      menu.setAttribute("open", "true");
+      this.syncCompactSidebarPopupLock?.();
+
+      const curAction = this.getNewTabButtonAction();
+      const wsEnabled = Boolean(this.isWorkspacesEnabled?.());
+
+      const ICON_NEW_TAB = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10"/><path d="M3 8h10"/></svg>`;
+      const ICON_SEARCH = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.5"/><path d="M13.3 13.3L10.6 10.6"/></svg>`;
+      const ICON_FOLDER = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.8l1.2 1.4h5a1.3 1.3 0 0 1 1.3 1.3v6A1.3 1.3 0 0 1 12.5 13h-9a1.3 1.3 0 0 1-1.3-1.3z"/><path d="M8 6.8v3.6"/><path d="M6.2 8.6h3.6"/></svg>`;
+      const ICON_SPACE = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1.1"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1.1"/><rect x="9" y="9" width="4.8" height="4.8" rx="1.1"/></svg>`;
+      const ICON_SPLIT = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M8 3v10"/></svg>`;
+      const ICON_GEAR = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.3M8 12.9v1.3M3.6 3.6l.9.9M11.5 11.5l.9.9M1.8 8h1.3M12.9 8h1.3M3.6 12.4l.9-.9M11.5 4.5l.9-.9"/></svg>`;
+      const ICON_CHECK = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4L6.5 11.7 12.8 4.8"/></svg>`;
+      const ICON_EMPTY_CHECK = `<span style="display:inline-block;width:14px;height:14px;"></span>`;
+
+      menu.replaceChildren?.();
+      this.setHTML(
+        menu,
+        `
+        <button type="button" id="mozaika-newtab-ctx-open-tab" class="mozaika-essentials-ctx-item" role="menuitem">
+          <span class="mozaika-essentials-ctx-icon">${ICON_NEW_TAB}</span>
+          <span class="mozaika-essentials-ctx-label">Open New Tab Page</span>
+        </button>
+        <button type="button" id="mozaika-newtab-ctx-floating-search" class="mozaika-essentials-ctx-item" role="menuitem">
+          <span class="mozaika-essentials-ctx-icon">${ICON_SEARCH}</span>
+          <span class="mozaika-essentials-ctx-label">Open Floating Search</span>
+        </button>
+        <div class="mozaika-essentials-ctx-sep" role="separator"></div>
+        <button type="button" id="mozaika-newtab-ctx-new-folder" class="mozaika-essentials-ctx-item" role="menuitem">
+          <span class="mozaika-essentials-ctx-icon">${ICON_FOLDER}</span>
+          <span class="mozaika-essentials-ctx-label">New Folder</span>
+        </button>
+        ${
+          wsEnabled
+            ? `<button type="button" id="mozaika-newtab-ctx-new-space" class="mozaika-essentials-ctx-item" role="menuitem">
+                <span class="mozaika-essentials-ctx-icon">${ICON_SPACE}</span>
+                <span class="mozaika-essentials-ctx-label">New Space</span>
+              </button>`
+            : ""
+        }
+        <button type="button" id="mozaika-newtab-ctx-new-split" class="mozaika-essentials-ctx-item" role="menuitem">
+          <span class="mozaika-essentials-ctx-icon">${ICON_SPLIT}</span>
+          <span class="mozaika-essentials-ctx-label">New Split View</span>
+        </button>
+        <div class="mozaika-essentials-ctx-sep" role="separator"></div>
+        <div class="mozaika-newtab-ctx-section-title">When &ldquo;+&rdquo; is clicked</div>
+        <button type="button" id="mozaika-newtab-ctx-mode-tab" class="mozaika-essentials-ctx-item" role="menuitemradio" aria-checked="${curAction === "new_tab" ? "true" : "false"}">
+          <span class="mozaika-essentials-ctx-icon">${curAction === "new_tab" ? ICON_CHECK : ICON_EMPTY_CHECK}</span>
+          <span class="mozaika-essentials-ctx-label">Open New Page</span>
+        </button>
+        <button type="button" id="mozaika-newtab-ctx-mode-search" class="mozaika-essentials-ctx-item" role="menuitemradio" aria-checked="${curAction === "floating_search" ? "true" : "false"}">
+          <span class="mozaika-essentials-ctx-icon">${curAction === "floating_search" ? ICON_CHECK : ICON_EMPTY_CHECK}</span>
+          <span class="mozaika-essentials-ctx-label">Floating Search Bar</span>
+        </button>
+        <div class="mozaika-essentials-ctx-sep" role="separator"></div>
+        <button type="button" id="mozaika-newtab-ctx-customize" class="mozaika-essentials-ctx-item" role="menuitem">
+          <span class="mozaika-essentials-ctx-icon">${ICON_GEAR}</span>
+          <span class="mozaika-essentials-ctx-label">Customize Tab Bar…</span>
+        </button>
+        `
+      );
+
+      if (menu.style) {
+        const winW = this.win.innerWidth || 1280;
+        const winH = this.win.innerHeight || 800;
+        const rect = menu.getBoundingClientRect?.() || { width: 218, height: 290 };
+        const menuW = Math.max(204, rect.width || 218);
+        const menuH = Math.max(150, rect.height || 290);
+        const dockPos = this.getDockPosition?.() || "left";
+        const isRight = Boolean(
+          this.isSidebarOnRight?.() ||
+          this.doc?.documentElement?.getAttribute?.("mozaika-sidebar-right") === "true"
+        );
+        let x = 16;
+        let y = 64;
+        if (typeof eventOrAnchor?.clientX === "number" && typeof eventOrAnchor?.clientY === "number") {
+          x = isRight && dockPos === "right"
+            ? Math.min(eventOrAnchor.clientX - menuW - 4, winW - menuW - 10)
+            : eventOrAnchor.clientX + 4;
+          if (x < 8) x = eventOrAnchor.clientX + 4;
+          y = dockPos === "bottom" ? eventOrAnchor.clientY - menuH - 4 : eventOrAnchor.clientY + 4;
+        } else if (resolvedAnchor?.getBoundingClientRect) {
+          const ar = resolvedAnchor.getBoundingClientRect();
+          if (dockPos === "top") {
+            x = ar.left || 16;
+            y = (ar.bottom || 52) + 6;
+          } else if (dockPos === "bottom") {
+            x = ar.left || 16;
+            y = (ar.top || winH - 52) - menuH - 6;
+          } else {
+            x = isRight ? (ar.left || winW - 220) - menuW - 6 : (ar.right || 220) + 6;
+            y = ar.top || 64;
+          }
+        }
+        x = Math.max(8, Math.min(Math.round(x), Math.max(8, winW - menuW - 10)));
+        y = Math.max(8, Math.min(Math.round(y), Math.max(8, winH - menuH - 10)));
+        menu.style.left = `${x}px`;
+        menu.style.top = `${y}px`;
+        this.applyPopoverOrigin(menu, eventOrAnchor?.clientX !== undefined ? eventOrAnchor : resolvedAnchor, {
+          fallbackWidth: menuW,
+          fallbackHeight: menuH,
+          isContextMenu: true,
+        });
+      }
+
+      menu.querySelector?.("#mozaika-newtab-ctx-open-tab")?.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        this.closeNewTabContextMenu();
+        this.openNewTabPage({ select: true });
+      });
+
+      menu.querySelector?.("#mozaika-newtab-ctx-floating-search")?.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        this.closeNewTabContextMenu();
+        this.openFloatingSearch();
+      });
+
+      menu.querySelector?.("#mozaika-newtab-ctx-new-folder")?.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        this.closeNewTabContextMenu();
+        this.createFolder({
+          name: "New Folder",
+          tabs: [],
+          workspaceId: this.getActiveWorkspaceId?.(),
+          edit: true,
+        });
+      });
+
+      menu.querySelector?.("#mozaika-newtab-ctx-new-space")?.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        this.closeNewTabContextMenu();
+        this.openWorkspaceEditorPopover?.(null, { anchorNode: resolvedAnchor });
+      });
+
+      menu.querySelector?.("#mozaika-newtab-ctx-new-split")?.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        this.closeNewTabContextMenu();
+        this.addTabToSplitOrCreate?.();
+      });
+
+      menu.querySelector?.("#mozaika-newtab-ctx-mode-tab")?.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        this.setNewTabButtonAction("new_tab");
+        this.closeNewTabContextMenu();
+      });
+
+      menu.querySelector?.("#mozaika-newtab-ctx-mode-search")?.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        this.setNewTabButtonAction("floating_search");
+        this.closeNewTabContextMenu();
+      });
+
+      menu.querySelector?.("#mozaika-newtab-ctx-customize")?.addEventListener?.("click", (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        this.closeNewTabContextMenu();
+        if (typeof this.win.gMozaikaPreferences?.openPreferencesPane === "function") {
+          this.win.gMozaikaPreferences.openPreferencesPane("mozaika-pref-compact-group");
+        } else if (typeof this.win.openPreferences === "function") {
+          this.win.openPreferences("paneMozaika");
+        }
+      });
+
+      return menu;
+    }
+
     onTabClose(event) {
       const closedTab = event?.target;
+      if (closedTab && (closedTab === this._horizRailFocalTab || this._horizRailProxTabs?.has(closedTab))) {
+        closedTab.removeAttribute?.("mozaika-rail-prox");
+        this._horizRailProxTabs?.delete(closedTab);
+        if (closedTab === this._horizRailFocalTab) {
+          this._horizRailFocalTab = null;
+          if (this._horizTabbarRailExpanded) {
+            const remaining = this.getVisibleHorizontalRailTabs().filter((t) => t !== closedTab);
+            if (remaining.length > 0) {
+              const nextHover = remaining.find((t) => t.matches?.(":hover")) || null;
+              if (nextHover) {
+                this.updateHorizontalRailProximity(null, { focusTab: nextHover, force: true });
+              }
+            } else {
+              this.setHorizontalTabbarRailExpanded(false, { immediate: true });
+            }
+          }
+        }
+      }
       if (this.customSession && closedTab) {
         const mirrorOf = closedTab._mozaikaPinnedTab;
         const mirrorTab = closedTab._mozaikaMirrorTab;
@@ -17593,18 +22331,28 @@
           !closedTab?._mozaikaDivertedToGlance
       );
 
-      if (isClosedNormalTab && gBrowser?.tabs) {
+      const activeWsId = this.getActiveWorkspaceId();
+      const closedWsId =
+        (closedTab && this.getTabWorkspaceId(closedTab)) || activeWsId;
+      const closedInActiveWs = !this.isWorkspacesEnabled() || closedWsId === activeWsId;
+
+      if (isClosedNormalTab && closedInActiveWs && gBrowser?.tabs) {
         const remainingTabs = Array.from(gBrowser.tabs).filter(
           (t) => t && !t.closing && t !== closedTab
         );
         const hasRemainingOpenNormal = remainingTabs.some((t) =>
-          this.isOpenNormalTabInActiveWorkspace(t)
+          this.isOpenNormalTabInActiveWorkspace(t, activeWsId)
         );
 
         // Pinned/Essentials (and unloaded folder tabs) do not count as open normal tabs:
-        // when closing the last open normal tab in the active workspace, send straight to Home.
+        // when closing the last open normal tab in the active workspace, send straight to Home
+        // and NEVER jump to another workspace's tabs.
         if (!hasRemainingOpenNormal && remainingTabs.length > 0) {
-          this.ensureNewTabWhenNoNormalTabs({ excludeTab: closedTab, select: true });
+          this.ensureNewTabWhenNoNormalTabs({
+            excludeTab: closedTab,
+            select: true,
+            targetWorkspaceId: activeWsId,
+          });
         }
       }
 
@@ -17621,9 +22369,11 @@
           !this._isDestroyed &&
           !this._isClosingWindow &&
           !this.win?.closed &&
-          isClosedNormalTab
+          isClosedNormalTab &&
+          closedInActiveWs
         ) {
           this.ensureNewTabWhenNoNormalTabs({ select: true });
+          this._enforceActiveWorkspaceSelection();
         }
         if (this.isWorkspacesEnabled()) {
           this.applyWorkspaceTabVisibility();
@@ -17631,6 +22381,10 @@
         }
         this.syncAllFolders?.();
         this.syncWithActiveBrowserState({ animate: true });
+        if (!this._isDestroyed && !this._isClosingWindow && !this.win?.closed) {
+          this.persistLastActiveTabSnapshot?.({ force: true });
+          this.scheduleSessionFlush?.();
+        }
       }, 30);
     }
 
@@ -17799,6 +22553,45 @@
       return overlay;
     }
 
+    prepareRailForTabDrag() {
+      const tc = this.win.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      if (this._railFolderPopoverOpen) {
+        this.closeRailFolderPopover?.();
+      }
+      if (this._folderCtxOpen) {
+        this.closeFolderContextMenu?.();
+      }
+      if (this._folderEditorTargetId) {
+        this.closeFolderEditorPopover?.();
+      }
+      this.hideRailAppPreview?.({ immediate: true });
+      if (!tc) return;
+
+      const isHorizRail =
+        !this.isVerticalTabsEnabled?.() && this.getHorizontalTabbarMode?.() === "rail";
+      const isVertRail = Boolean(
+        this.isVerticalTabsEnabled?.() && this.sidebarCollapsedRail && !this.compactSidebar
+      );
+
+      if (isHorizRail) {
+        tc.setAttribute?.("mozaika-drag-uniform", "true");
+        this.setHorizontalTabbarRailExpanded(false, { immediate: true, forceDuringDrag: true });
+        this.clearHorizontalRailProximity();
+        // Flush layout synchronously BEFORE Firefox's startTabDrag / _updateTabStylesOnDrag
+        // reads bounds so every rail tab is measured at its uniform compact tile width.
+        try {
+          void tc.offsetWidth;
+        } catch (_) {}
+      } else if (isVertRail) {
+        this._dragStartRailWasExpanded = Boolean(this._sidebarRailExpanded);
+        tc.setAttribute?.("mozaika-drag-uniform", "true");
+        try {
+          void tc.offsetHeight;
+        } catch (_) {}
+      }
+      this.invalidateDragElementsCache?.();
+    }
+
     onTabDragStart(event) {
       if (event?._mozaikaHandledDragStart) return;
       if (event) event._mozaikaHandledDragStart = true;
@@ -17812,6 +22605,21 @@
         event?.stopPropagation?.();
         return;
       }
+
+      // Dragging a native <tab-group> label still needs uniform rail lock & fresh drag elements
+      const isGroupLabelDrag = Boolean(
+        target?.classList?.contains?.("tab-group-label") ||
+          target?.closest?.(".tab-group-label, .tab-group-label-container")
+      );
+      if (isGroupLabelDrag) {
+        this._dropCompletedAt = 0;
+        this._isDroppingTab = false;
+        this._pendingFolderDropAction = null;
+        this._lastDragNearTabBarEdge = false;
+        this.prepareRailForTabDrag();
+        return;
+      }
+
       const tab =
         target?.closest?.("tab") ||
         event?.target?.closest?.("tab") ||
@@ -17821,6 +22629,31 @@
       // Only activate for actual <tab> elements; never hijack webpage link/text drags!
       if (!tab || !this.win.gBrowser?.tabs || !Array.from(this.win.gBrowser.tabs).includes(tab)) {
         return;
+      }
+
+      // Clear prior drop cooldown & folder action state when starting a fresh tab drag
+      this._dropCompletedAt = 0;
+      this._isDroppingTab = false;
+      this._pendingFolderDropAction = null;
+      this._lastDragNearTabBarEdge = false;
+      this.prepareRailForTabDrag();
+      if (this.isVerticalTabsEnabled?.()) {
+        if (this.compactSidebar) {
+          this._sidebarHoveredByMouse = true;
+          this.setSidebarHovered(true);
+        }
+        const scDrag = this.doc?.getElementById?.("sidebar-container");
+        const scDragRect = this.getRectWithoutFlushing(scDrag);
+        if (scDragRect && scDragRect.width > 0 && scDragRect.right > 0) {
+          this._dragStartSidebarRect = {
+            left: scDragRect.left,
+            right: scDragRect.right,
+            top: scDragRect.top,
+            bottom: scDragRect.bottom,
+            width: scDragRect.width,
+            height: scDragRect.height,
+          };
+        }
       }
 
       // If dragging an individual tab inside a <tab-split-view-wrapper> (2+ tabs in Split View),
@@ -17938,9 +22771,11 @@
         }
       }
 
-      try {
-        event.dataTransfer?.setData?.("text/x-mozaika-split-tab", tab.linkedPanel || "tab");
-      } catch (_) {}
+      // Do NOT call event.dataTransfer.setData("text/x-mozaika-split-tab", ...)
+      // here in capture phase before Firefox's TabDragAndDrop.startTabDrag runs:
+      // placing any custom MIME type at index 0 pushes Firefox's TAB_DROP_TYPE
+      // ("application/x-moz-tabbrowser-tab") out of dt.mozTypesAt(0)[0], causing
+      // getDropEffectForTabDrag() to return "none" and aborting native tab drags.
     }
 
     beginEssentialTileDrag(appId, event = null) {
@@ -18008,17 +22843,23 @@
       }
     }
 
-    findSplitWrapperDropCandidate(wrapper, clientY) {
+    findSplitWrapperDropCandidate(wrapper, clientPos, { isHorizontal = false } = {}) {
       const tc = this.win.gBrowser?.tabContainer || this.doc.getElementById("tabbrowser-tabs");
       const arrow = tc?.arrowScrollbox || this.doc.getElementById("tabbrowser-arrowscrollbox");
-      if (!arrow || typeof clientY !== "number") return null;
+      if (!arrow || typeof clientPos !== "number") return null;
 
       const items = Array.from(arrow.children || []).filter((el) => {
         if (!el || el === wrapper || el.id === "tabbrowser-arrowscrollbox-periphery") return false;
         if (el.localName !== "tab" && el.localName !== "tab-split-view-wrapper" && el.localName !== "tab-group") {
           return false;
         }
-        if (el.closing || el.hidden || el.getAttribute?.("mozaika-workspace-hidden") === "true") {
+        if (
+          el.closing ||
+          el.hidden ||
+          el.getAttribute?.("mozaika-workspace-hidden") === "true" ||
+          el.getAttribute?.("mozaika-home-hidden") === "true" ||
+          el.getAttribute?.("mozaika-folder-rail-hidden") === "true"
+        ) {
           return false;
         }
         return true;
@@ -18029,13 +22870,13 @@
       let bestBefore = false;
       for (const el of items) {
         const r = this.getRectWithoutFlushing(el);
-        if (!r || r.height <= 0) continue;
-        const mid = r.top + r.height / 2;
-        const dist = Math.abs(clientY - mid);
+        if (!r || (isHorizontal ? r.width <= 0 : r.height <= 0)) continue;
+        const mid = isHorizontal ? r.left + r.width / 2 : r.top + r.height / 2;
+        const dist = Math.abs(clientPos - mid);
         if (dist < bestDist) {
           bestDist = dist;
           best = el;
-          bestBefore = clientY < mid;
+          bestBefore = clientPos < mid;
         }
       }
       return best ? { dropEl: best, dropBefore: bestBefore } : null;
@@ -18062,27 +22903,58 @@
       } catch (_) {}
 
       const { tab: dragTab, wrapper, session } = dragState;
+      const isHorizontal = !this.isVerticalTabsEnabled?.();
       const targetEl = event.originalTarget || event.target;
       const wrapperRect = this.getRectWithoutFlushing(wrapper);
-      const hasWrapperRect = Boolean(wrapperRect && wrapperRect.height > 0);
-      const clientY = typeof event.clientY === "number" ? event.clientY : null;
-      const inWrapperBand = hasWrapperRect && clientY !== null
-        ? clientY >= wrapperRect.top - 14 && clientY <= wrapperRect.bottom + 14
-        : Boolean(
-            targetEl &&
-              (targetEl === wrapper || wrapper.contains?.(targetEl) || targetEl?.closest?.("tab-split-view-wrapper") === wrapper)
-          );
+      const hasWrapperRect = Boolean(
+        wrapperRect && (isHorizontal ? wrapperRect.width > 0 : wrapperRect.height > 0)
+      );
+      const clientPos = isHorizontal
+        ? typeof event.clientX === "number"
+          ? event.clientX
+          : null
+        : typeof event.clientY === "number"
+          ? event.clientY
+          : null;
+      const inWrapperBand =
+        hasWrapperRect && clientPos !== null
+          ? isHorizontal
+            ? clientPos >= wrapperRect.left - 14 && clientPos <= wrapperRect.right + 14
+            : clientPos >= wrapperRect.top - 14 && clientPos <= wrapperRect.bottom + 14
+          : Boolean(
+              targetEl &&
+                (targetEl === wrapper ||
+                  wrapper.contains?.(targetEl) ||
+                  targetEl?.closest?.("tab-split-view-wrapper") === wrapper)
+            );
 
-      // If we crossed into/out of a Mozaika Folder or native <tab-group> by hovering its header or unfoldered item
+      // If we crossed into/out of a Mozaika Folder or native <tab-group> by hovering its header or toggle
       if (!inWrapperBand) {
-        const hoverFolderEl = targetEl?.closest?.("mozaika-folder");
-        if (hoverFolderEl) {
-          this.clearSidebarDropHighlight();
-          this.hideTabSnapIndicator();
-          this._sidebarDropFolderId = this.getFolderById?.(hoverFolderEl)?.id || null;
-          hoverFolderEl.setAttribute?.("dragover-folder-target", "true");
-          dragState.pendingWrapperMove = { dropEl: hoverFolderEl, dropBefore: false };
-          return true;
+        const dragPath = typeof event.composedPath === "function" ? event.composedPath() : [];
+        const hoverFolderNode =
+          dragPath.find((n) => n?.localName === "mozaika-folder" || n?.localName === "mozaika-folder-toggle") ||
+          targetEl?.closest?.("mozaika-folder, mozaika-folder-toggle");
+        if (hoverFolderNode) {
+          const targetFid =
+            hoverFolderNode.getAttribute?.("data-folder-id") ||
+            this.getFolderById?.(hoverFolderNode)?.id ||
+            null;
+          const hoverFolderEl =
+            hoverFolderNode.localName === "mozaika-folder"
+              ? hoverFolderNode
+              : this.getFolderElementById?.(targetFid);
+          if (targetFid && hoverFolderEl) {
+            this.clearSidebarDropHighlight();
+            this.hideTabSnapIndicator();
+            this._sidebarDropFolderId = targetFid;
+            this._sidebarDropFolderEl = hoverFolderEl;
+            hoverFolderEl.setAttribute?.("dragover-folder-target", "true");
+            if (hoverFolderNode !== hoverFolderEl) {
+              hoverFolderNode.setAttribute?.("dragover-folder-target", "true");
+            }
+            dragState.pendingWrapperMove = { dropEl: hoverFolderEl, dropBefore: false };
+            return true;
+          }
         }
       }
 
@@ -18098,12 +22970,14 @@
 
         let targetIdx = curIdx;
         let hasValidSiblingRects = false;
-        if (clientY !== null) {
+        if (clientPos !== null) {
           for (let i = 0; i < curIdx; i++) {
             const r = this.getRectWithoutFlushing(wrapperTabs[i]);
-            if (r && r.height > 0) {
+            const extent = r ? (isHorizontal ? r.width : r.height) : 0;
+            const start = r ? (isHorizontal ? r.left : r.top) : 0;
+            if (r && extent > 0) {
               hasValidSiblingRects = true;
-              if (clientY <= r.top + r.height * 0.55) {
+              if (clientPos <= start + extent * 0.55) {
                 targetIdx = Math.min(targetIdx, i);
               }
             }
@@ -18111,9 +22985,11 @@
           if (targetIdx === curIdx) {
             for (let i = wrapperTabs.length - 1; i > curIdx; i--) {
               const r = this.getRectWithoutFlushing(wrapperTabs[i]);
-              if (r && r.height > 0) {
+              const extent = r ? (isHorizontal ? r.width : r.height) : 0;
+              const start = r ? (isHorizontal ? r.left : r.top) : 0;
+              if (r && extent > 0) {
                 hasValidSiblingRects = true;
-                if (clientY >= r.top + r.height * 0.45) {
+                if (clientPos >= start + extent * 0.45) {
                   targetIdx = Math.max(targetIdx, i);
                 }
               }
@@ -18132,22 +23008,25 @@
           if (
             swapSibling &&
             dragState.lastSwappedWith === swapSibling &&
-            clientY !== null &&
-            Math.abs(clientY - dragState.lastSwapClientY) < 6
+            clientPos !== null &&
+            Math.abs(clientPos - dragState.lastSwapClientY) < 6
           ) {
             return true;
           }
           if (this.reorderTabInSplitSession(session, dragTab, targetIdx, { animate: true })) {
             dragState.didReorder = true;
             dragState.lastSwappedWith = swapSibling;
-            dragState.lastSwapClientY = clientY ?? 0;
+            dragState.lastSwapClientY = clientPos ?? 0;
           }
         }
         return true;
       }
 
-      // Dragged outside wrapper bounds inside the sidebar -> allow moving whole <tab-split-view-wrapper>
-      const cand = clientY !== null ? this.findSplitWrapperDropCandidate(wrapper, clientY) : null;
+      // Dragged outside wrapper bounds inside the tab bar -> allow moving whole <tab-split-view-wrapper>
+      const cand =
+        clientPos !== null
+          ? this.findSplitWrapperDropCandidate(wrapper, clientPos, { isHorizontal })
+          : null;
       if (cand) {
         dragState.pendingWrapperMove = cand;
         const proxyItem = {
@@ -18160,6 +23039,357 @@
         this.hideTabSnapIndicator();
       }
       return true;
+    }
+
+    isEventInTabBarDragArea(event) {
+      if (!event || typeof event.clientX !== "number" || typeof event.clientY !== "number") {
+        return { strictInTabBar: false, nearTabBarEdge: false };
+      }
+      const isVertical = Boolean(this.isVerticalTabsEnabled?.());
+      if (isVertical) {
+        const sc = this.doc?.getElementById?.("sidebar-container");
+        let scRect = this.getRectWithoutFlushing(sc);
+        const onRight = Boolean(
+          this.isSidebarOnRight?.() ||
+            this.doc?.documentElement?.getAttribute?.("mozaika-sidebar-right") === "true"
+        );
+        const winW = this.win?.innerWidth || 1600;
+        const scVisibleOnScreen = Boolean(
+          scRect &&
+            scRect.width > 0 &&
+            (onRight ? scRect.left < winW - 4 : scRect.right > 4)
+        );
+        if (!scVisibleOnScreen && this._dragStartSidebarRect && !this._dropOverlayActive) {
+          scRect = this._dragStartSidebarRect;
+        }
+        if (!scRect || scRect.width <= 0) {
+          return { strictInTabBar: false, nearTabBarEdge: false };
+        }
+        const inY = event.clientY >= scRect.top - 8 && event.clientY <= scRect.bottom + 8;
+        const strictInTabBar = Boolean(
+          inY && event.clientX >= scRect.left - 8 && event.clientX <= scRect.right + 8
+        );
+        const edgeMargin = 36;
+        const nearTabBarEdge = Boolean(
+          !strictInTabBar &&
+            !this._dropOverlayActive &&
+            inY &&
+            (onRight
+              ? event.clientX < scRect.left - 8 && event.clientX >= scRect.left - edgeMargin
+              : event.clientX > scRect.right + 8 && event.clientX <= scRect.right + edgeMargin)
+        );
+        return { strictInTabBar, nearTabBarEdge };
+      }
+
+      const isBottom = this.getHorizontalTabbarPosition?.() === "bottom";
+      const barEl = isBottom
+        ? this.doc?.getElementById?.("mozaika-bottom-dock") ||
+          this.doc?.getElementById?.("TabsToolbar")
+        : this.doc?.getElementById?.("TabsToolbar");
+      const barRect = this.getRectWithoutFlushing(barEl);
+      if (!barRect || barRect.width <= 0 || barRect.height <= 0 || barRect.height > 220) {
+        return { strictInTabBar: false, nearTabBarEdge: false };
+      }
+      const inX = event.clientX >= barRect.left - 8 && event.clientX <= barRect.right + 8;
+      const strictInTabBar = Boolean(
+        inX && event.clientY >= barRect.top - 8 && event.clientY <= barRect.bottom + 8
+      );
+      const horizEdge = 28;
+      const nearTabBarEdge = Boolean(
+        !strictInTabBar &&
+          !this._dropOverlayActive &&
+          inX &&
+          (isBottom
+            ? event.clientY < barRect.top - 8 && event.clientY >= barRect.top - horizEdge
+            : event.clientY > barRect.bottom + 8 && event.clientY <= barRect.bottom + horizEdge)
+      );
+      return { strictInTabBar, nearTabBarEdge };
+    }
+
+    getVerticalHomeWrap() {
+      const tc = this.win?.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      const asb = tc?.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      return (
+        asb?.shadowRoot?.getElementById?.("mozaika-vertical-home-wrap") ||
+        this.doc?.getElementById?.("mozaika-vertical-home-wrap") ||
+        null
+      );
+    }
+
+    updateFolderDragIntent(event, targetEl, dragPath, draggedTab) {
+      const fidCurrent = draggedTab ? this.getTabFolderId?.(draggedTab) || "" : "";
+      const tc = this.win.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      const asb = tc?.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      const isHorizontal = !this.isVerticalTabsEnabled?.();
+
+      // 1. Direct <mozaika-folder> header OR <mozaika-folder-toggle> chevron hover (collapsed OR expanded)
+      const hoverFolderNode =
+        dragPath.find(
+          (n) => n?.localName === "mozaika-folder" || n?.localName === "mozaika-folder-toggle"
+        ) ||
+        targetEl?.closest?.("mozaika-folder, mozaika-folder-toggle") ||
+        null;
+      if (hoverFolderNode && (draggedTab || this._draggedEssentialAppId)) {
+        const targetFid =
+          hoverFolderNode.getAttribute?.("data-folder-id") ||
+          this.getFolderById?.(hoverFolderNode)?.id ||
+          null;
+        const hoverFolderEl =
+          hoverFolderNode.localName === "mozaika-folder"
+            ? hoverFolderNode
+            : this.getFolderElementById?.(targetFid) || hoverFolderNode;
+        if (targetFid && hoverFolderEl) {
+          this.clearSidebarDropHighlight();
+          this.hideTabSnapIndicator();
+          this._sidebarDropFolderId = targetFid;
+          this._sidebarDropFolderEl = hoverFolderEl;
+          this._pendingFolderDropAction =
+            fidCurrent && fidCurrent === targetFid
+              ? null
+              : { mode: "add", folderId: targetFid, viaHeader: true };
+          hoverFolderEl.setAttribute?.("dragover-folder-target", "true");
+          if (hoverFolderNode !== hoverFolderEl) {
+            hoverFolderNode.setAttribute?.("dragover-folder-target", "true");
+          }
+          return { interceptHeader: true };
+        }
+      }
+      this.clearFolderDropTargetHighlight();
+
+      // 2. Dragging over member tabs, Home divider, unfoldered tabs, <tab-group>, empty past-folder space, or periphery
+      const homeWrap = this.getVerticalHomeWrap?.();
+      const homeRect =
+        !isHorizontal && homeWrap && asb?.getAttribute?.("mozaika-folders-above-home") === "true"
+          ? this.getRectWithoutFlushing(homeWrap)
+          : null;
+      const onHomeOrBelow = Boolean(
+        !isHorizontal &&
+          (dragPath.some(
+            (n) =>
+              n?.id === "mozaika-vertical-home-wrap" ||
+              n?.id === "mozaika-vertical-home-inline" ||
+              n?.id === "mozaika-vertical-newtab-inline"
+          ) ||
+            (homeRect &&
+              homeRect.height > 0 &&
+              typeof event.clientY === "number" &&
+              event.clientY >= homeRect.top - 2))
+      );
+
+      // Compute visible boundary of the folder zone so dragging a folder tab past all visible
+      // folder headers/tabs/toggles into empty horizontal or vertical tab-bar space cleanly removes it.
+      let pastFoldersZone = false;
+      if (fidCurrent && typeof (isHorizontal ? event.clientX : event.clientY) === "number") {
+        let maxFolderEdge = -Infinity;
+        const considerEdge = (el) => {
+          if (!el || el === draggedTab || el.hasAttribute?.("dragtarget")) return;
+          if (
+            el.hidden ||
+            el.getAttribute?.("mozaika-workspace-hidden") === "true" ||
+            el.getAttribute?.("mozaika-folder-rail-hidden") === "true"
+          ) {
+            return;
+          }
+          const r = this.getRectWithoutFlushing(el);
+          if (!r || (isHorizontal ? r.width <= 0 : r.height <= 0)) return;
+          const edge = isHorizontal ? r.right : r.bottom;
+          if (edge > maxFolderEdge) maxFolderEdge = edge;
+        };
+        for (const fEl of this.getFolderElements?.({ activeWorkspaceOnly: true }) || []) {
+          considerEdge(fEl);
+        }
+        for (const tEl of this.getFolderToggleElements?.({ activeWorkspaceOnly: true }) || []) {
+          if (tEl.getAttribute?.("data-visible") === "true") considerEdge(tEl);
+        }
+        for (const f of this.getFolders?.({ activeOnly: true }) || []) {
+          for (const item of this.getFolderTopItems?.(f.id) || []) {
+            considerEdge(item);
+          }
+        }
+        if (maxFolderEdge > 0) {
+          const pointerPos = isHorizontal ? event.clientX : event.clientY;
+          if (pointerPos > maxFolderEdge + 4) {
+            pastFoldersZone = true;
+          }
+        }
+      }
+
+      const hoverGroupEl =
+        dragPath.find((n) => n?.localName === "tab-group") ||
+        targetEl?.closest?.("tab-group") ||
+        null;
+      const hoverTabOrWrapper =
+        dragPath.find(
+          (n) =>
+            (n?.localName === "tab" || n?.localName === "tab-split-view-wrapper") &&
+            n !== draggedTab
+        ) ||
+        targetEl?.closest?.("tab, tab-split-view-wrapper") ||
+        null;
+      const hoverTabFid =
+        hoverTabOrWrapper && hoverTabOrWrapper !== draggedTab
+          ? this.getTabFolderId?.(hoverTabOrWrapper) || ""
+          : "";
+      const overPeriphery = Boolean(
+        dragPath.some((n) => n?.id === "tabbrowser-arrowscrollbox-periphery") ||
+          targetEl?.closest?.("#tabbrowser-arrowscrollbox-periphery")
+      );
+
+      if (
+        hoverGroupEl ||
+        onHomeOrBelow ||
+        pastFoldersZone ||
+        overPeriphery ||
+        (hoverTabOrWrapper && hoverTabOrWrapper !== draggedTab && !hoverTabFid)
+      ) {
+        this._pendingFolderDropAction = fidCurrent
+          ? { mode: "remove", folderId: fidCurrent, onHomeOrBelow, overPeriphery, pastFoldersZone }
+          : null;
+        return { interceptHeader: false };
+      }
+
+      if (hoverTabFid && draggedTab && !onHomeOrBelow) {
+        if (hoverTabFid !== fidCurrent) {
+          const targetFolderEl = this.getFolderElementById?.(hoverTabFid);
+          if (targetFolderEl) {
+            targetFolderEl.setAttribute?.("dragover-folder-target", "true");
+            this._sidebarDropFolderEl = targetFolderEl;
+          }
+          const anchorRect = this.getRectWithoutFlushing(hoverTabOrWrapper);
+          const dropBefore = anchorRect
+            ? isHorizontal
+              ? typeof event.clientX === "number" && event.clientX < anchorRect.left + anchorRect.width / 2
+              : typeof event.clientY === "number" && event.clientY < anchorRect.top + anchorRect.height / 2
+            : false;
+          this._pendingFolderDropAction = {
+            mode: "add",
+            folderId: hoverTabFid,
+            anchorTab: hoverTabOrWrapper,
+            dropBefore,
+            viaHeader: false,
+          };
+        } else {
+          // Intra-folder reorder inside the tab's own folder
+          this._pendingFolderDropAction = null;
+        }
+        return { interceptHeader: false };
+      }
+
+      // Neutral hover outside any folder header/toggle/member tab: clear any stale pending action
+      // so merely brushing past a folder never pulls the tab into it on drop.
+      this._pendingFolderDropAction = null;
+      return { interceptHeader: false };
+    }
+
+    commitPendingFolderDrop(tab, { explicitAction = null } = {}) {
+      const action = explicitAction || this._pendingFolderDropAction || null;
+      this._pendingFolderDropAction = null;
+      this.clearFolderDropTargetHighlight();
+      if (!tab || tab.closing || this._isDestroyed) return false;
+
+      const curFid = this.getTabFolderId?.(tab) || "";
+      const inTabGroup = Boolean(
+        tab.group || tab.parentElement?.localName === "tab-group"
+      );
+
+      if (inTabGroup) {
+        if (curFid) {
+          this.removeTabFromFolder(tab, { skipMove: true });
+          return true;
+        }
+        return false;
+      }
+
+      if (action?.mode === "add" && action.folderId) {
+        if (curFid !== action.folderId) {
+          if (
+            action.anchorTab &&
+            action.anchorTab.parentElement &&
+            this.getTabFolderId?.(action.anchorTab) === action.folderId
+          ) {
+            const gBrowser = this.win.gBrowser;
+            const moveEl = tab.splitview || tab;
+            const anchorEl = action.anchorTab.splitview || action.anchorTab;
+            if (moveEl && anchorEl && moveEl !== anchorEl) {
+              try {
+                const refTarget = action.dropBefore ? anchorEl : anchorEl.nextElementSibling || null;
+                gBrowser?.moveTabBefore?.(moveEl, refTarget);
+              } catch (_) {}
+            }
+          }
+          this.addTabToFolder(tab, action.folderId, {
+            skipMove: action.viaHeader === false,
+            revealInRail: true,
+          });
+          return true;
+        }
+        return false;
+      }
+
+      if (action?.mode === "remove" && curFid) {
+        this.removeTabFromFolder(tab, { skipMove: true });
+        const tc = this.win.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+        const asb = tc?.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+        const moveEl = tab.splitview || tab;
+        if (asb && moveEl) {
+          const prev = moveEl.previousElementSibling;
+          const next = moveEl.nextElementSibling;
+          // If Firefox left the tab between folder members (e.g. dropped directly over Home divider),
+          // place it cleanly at the start of the unfoldered area below folders/Home.
+          const stuckInsideFolderBlock = Boolean(
+            (prev && this.getTabFolderId?.(prev)) &&
+              (next && this.getTabFolderId?.(next))
+          );
+          const beforeAnotherFolderTab = Boolean(next && this.getTabFolderId?.(next));
+          if (stuckInsideFolderBlock || beforeAnotherFolderTab) {
+            const firstNonFolder = Array.from(asb.children || []).find(
+              (c) =>
+                c &&
+                c !== moveEl &&
+                (c.localName === "tab" || c.localName === "tab-split-view-wrapper" || c.localName === "tab-group") &&
+                !this.getTabFolderId?.(c)
+            );
+            const ref =
+              firstNonFolder ||
+              asb.querySelector?.("#tabbrowser-arrowscrollbox-periphery") ||
+              null;
+            if (ref && typeof this.win.gBrowser?.moveTabBefore === "function") {
+              try {
+                this.win.gBrowser.moveTabBefore(moveEl, ref);
+              } catch (_) {
+                asb.insertBefore?.(moveEl, ref);
+              }
+            }
+          }
+        }
+        this.syncAllFolders?.();
+        return true;
+      }
+
+      // Safety check: if Firefox native drop placed a folder tab directly alongside unfoldered tabs or <tab-group>
+      if (curFid) {
+        const moveEl = tab.splitview || tab;
+        const prev = moveEl?.previousElementSibling;
+        const next = moveEl?.nextElementSibling;
+        const prevIsUnfoldered = Boolean(
+          prev &&
+            (prev.localName === "tab" || prev.localName === "tab-split-view-wrapper" || prev.localName === "tab-group") &&
+            !this.getTabFolderId?.(prev)
+        );
+        const nextIsGroupOrPeriphery = Boolean(
+          !next ||
+            next.id === "tabbrowser-arrowscrollbox-periphery" ||
+            next.localName === "tab-group" ||
+            ((next.localName === "tab" || next.localName === "tab-split-view-wrapper") &&
+              !this.getTabFolderId?.(next))
+        );
+        if (prevIsUnfoldered && nextIsGroupOrPeriphery) {
+          this.removeTabFromFolder(tab, { skipMove: true });
+          this.syncAllFolders?.();
+          return true;
+        }
+      }
+      return false;
     }
 
     onDragOver(event) {
@@ -18195,61 +23425,54 @@
         this.win.gBrowser?.tabContainer?.dragAndDropElements?.find?.((el) => el?._dragData) ||
         this._draggedTab;
 
-      // Check if dragging inside the Vertical Tabs sidebar
-      const sc = this.doc.getElementById("sidebar-container");
-      const scRect = this.getRectWithoutFlushing(sc);
-      const inSidebar = Boolean(
-        scRect &&
-          scRect.width > 0 &&
-          event.clientX >= scRect.left &&
-          event.clientX <= scRect.right &&
-          event.clientY >= scRect.top &&
-          event.clientY <= scRect.bottom
-      );
+      const { strictInTabBar, nearTabBarEdge } = this.isEventInTabBarDragArea(event);
+      const inSidebar = strictInTabBar;
 
       if (this._splitReorderDrag) {
-        if (inSidebar) {
+        if (inSidebar || nearTabBarEdge) {
           this.hideSplitDropOverlay();
         }
-        if (this.handleSplitReorderDragOver(event, inSidebar)) {
+        if (this.handleSplitReorderDragOver(event, inSidebar || nearTabBarEdge)) {
           return;
         }
       }
 
       if ((this._draggedTab || hasEssentialMime || activeDragItem) && inSidebar) {
+        this._lastDragNearTabBarEdge = false;
         this.hideSplitDropOverlay();
+        if (this.compactSidebar && this.isVerticalTabsEnabled?.()) {
+          this._sidebarHoveredByMouse = true;
+          this.setSidebarHovered(true);
+        }
+        // Keep Vertical Side Rail locked at its drag-start width while dragging inside the sidebar
+        // so Firefox's frozen scrollbox width and tab coordinates are never invalidated mid-drag.
 
         // When dragging an Essential tile inside the Bento Dock itself, let PinnedTabLock handle tile reordering!
         const targetEl = event.originalTarget || event.target;
         if (hasEssentialMime && targetEl?.closest?.("#mozaika-essentials-dock")) {
           this.clearSidebarDropHighlight();
+          this.clearFolderDropTargetHighlight();
           this.hideTabSnapIndicator();
           return;
         }
 
-        const hoverFolderEl = targetEl?.closest?.("mozaika-folder");
-        if (hoverFolderEl && (this._draggedTab || hasEssentialMime)) {
-          const fid = this.getFolderById?.(hoverFolderEl)?.id || null;
-          if (fid) {
-            this.clearSidebarDropHighlight();
-            this.hideTabSnapIndicator();
-            this._sidebarDropFolderId = fid;
-            this._sidebarDropFolderEl = hoverFolderEl;
-            hoverFolderEl.setAttribute?.("dragover-folder-target", "true");
-            try {
-              event.preventDefault();
-              if (dt) dt.dropEffect = "move";
-            } catch (_) {}
-            return;
-          }
-        }
-        if (this._sidebarDropFolderEl) {
-          this._sidebarDropFolderEl.removeAttribute?.("dragover-folder-target");
-          this._sidebarDropFolderEl = null;
-          this._sidebarDropFolderId = null;
+        const dragPath = typeof event.composedPath === "function" ? event.composedPath() : [];
+        const folderHover = this.updateFolderDragIntent(
+          event,
+          targetEl,
+          dragPath,
+          this._draggedTab
+        );
+        if (folderHover?.interceptHeader) {
+          try {
+            event.preventDefault();
+            event.stopPropagation?.();
+            if (dt) dt.dropEffect = "move";
+          } catch (_) {}
+          return;
         }
 
-        // Support dropping a tab (or dragged Essential tile) directly onto an existing split group in the vertical sidebar!
+        // Support dropping a tab (or dragged Essential tile) directly onto an existing split group in the tab bar!
         const hoverWrapper = targetEl?.closest?.("tab-split-view-wrapper");
         const hoverTab =
           targetEl?.closest?.("tab") ||
@@ -18278,11 +23501,18 @@
         if (draggingRef && hoverSession && hoverSession.tabs.length >= 2 && !alreadyInHover) {
           const highlightEl = hoverWrapper || hoverTab;
           if (highlightEl) {
+            const isHoriz = !this.isVerticalTabsEnabled?.();
             const r = this.getRectWithoutFlushing(highlightEl);
-            const relY = r && r.height > 0 ? (event.clientY - r.top) / r.height : 0.5;
+            const relPos = isHoriz
+              ? r && r.width > 0
+                ? (event.clientX - r.left) / r.width
+                : 0.5
+              : r && r.height > 0
+                ? (event.clientY - r.top) / r.height
+                : 0.5;
             // Dropping on the middle 66% of the split group adds the tab to the split group;
-            // top/bottom 17% edges let Firefox reorder around the wrapper normally.
-            if (relY >= 0.17 && relY <= 0.83) {
+            // outer 17% edges let Firefox reorder around the wrapper normally.
+            if (relPos >= 0.17 && relPos <= 0.83) {
               this.hideTabSnapIndicator();
               if (this._sidebarDropTarget && this._sidebarDropTarget !== highlightEl) {
                 this.clearSidebarDropHighlight();
@@ -18291,7 +23521,7 @@
               this._sidebarDropSession = hoverSession;
               const isRows = hoverSession.topology === "2-rows" || hoverSession.topology === "rows";
               this._sidebarDropZone =
-                relY < 0.42
+                relPos < 0.42
                   ? isRows
                     ? "rows-top"
                     : "cols-left"
@@ -18313,9 +23543,11 @@
         if (typeof this.win.requestAnimationFrame === "function") {
           this.win.requestAnimationFrame(() => {
             this.updateTabSnapIndicator(activeDragItem);
+            this.syncTabGroupDragVisualBounds();
           });
         } else {
           this.updateTabSnapIndicator(activeDragItem);
+          this.syncTabGroupDragVisualBounds();
         }
         return;
       }
@@ -18325,6 +23557,26 @@
         return;
       }
 
+      // Near the tab-strip canvas boundary (e.g. pulling sideways/down out of a <tab-group> or folder):
+      // keep the tab bar open and suppress Split View overlay so dragging out of groups/folders never snaps into Split View.
+      if (nearTabBarEdge) {
+        this.hideSplitDropOverlay();
+        this.clearSidebarDropHighlight();
+        const dtTab = this._draggedTab;
+        const isGroupedOrFoldered = Boolean(
+          dtTab && (dtTab.group || dtTab.parentElement?.localName === "tab-group" || this.getTabFolderId?.(dtTab))
+        );
+        this._lastDragNearTabBarEdge = isGroupedOrFoldered;
+        if (isGroupedOrFoldered) {
+          try {
+            event.preventDefault();
+            if (dt) dt.dropEffect = "move";
+          } catch (_) {}
+        }
+        return;
+      }
+
+      this._lastDragNearTabBarEdge = false;
       this.hideTabSnapIndicator();
       this.clearSidebarDropHighlight();
 
@@ -18360,7 +23612,16 @@
       ) {
         if (this.sidebarCollapsedRail && this._sidebarRailExpanded) {
           this._sidebarHoveredByMouse = false;
-          this.setSidebarRailExpanded(false, { immediate: true });
+          this.setSidebarRailExpanded(false, { immediate: true, allowDuringDrag: true });
+        }
+        if (this.compactSidebar && this._sidebarHovered) {
+          this._sidebarHoveredByMouse = false;
+          this._sidebarHovered = false;
+          if (this._sidebarHideTimer) {
+            this.win.clearTimeout(this._sidebarHideTimer);
+            this._sidebarHideTimer = null;
+          }
+          this.doc?.documentElement?.removeAttribute?.("mozaika-sidebar-hovered");
         }
         event.preventDefault();
         try {
@@ -18370,6 +23631,81 @@
       } else {
         this.hideSplitDropOverlay();
       }
+    }
+
+    detachGroupedOrFolderedTabAtPointer(tab, clientYOrOpts = null, maybeClientY = null) {
+      if (!tab || tab.closing || this._isDestroyed) return false;
+      let clientX = null;
+      let clientY = null;
+      if (clientYOrOpts && typeof clientYOrOpts === "object") {
+        clientX = typeof clientYOrOpts.clientX === "number" ? clientYOrOpts.clientX : null;
+        clientY = typeof clientYOrOpts.clientY === "number" ? clientYOrOpts.clientY : null;
+      } else if (typeof clientYOrOpts === "number" && typeof maybeClientY === "number") {
+        clientX = clientYOrOpts;
+        clientY = maybeClientY;
+      } else if (typeof clientYOrOpts === "number") {
+        clientY = clientYOrOpts;
+      }
+
+      const gBrowser = this.win.gBrowser;
+      const tc = gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      const asb = tc?.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      const isHorizontal = !this.isVerticalTabsEnabled?.();
+      const oldGroup = tab.group || (tab.parentElement?.localName === "tab-group" ? tab.parentElement : null);
+      const oldGroupRect = oldGroup ? this.getRectWithoutFlushing(oldGroup) : null;
+      const oldFid = this.getTabFolderId?.(tab) || "";
+
+      this.cleanupNativeTabDragState?.(tab);
+
+      if (oldFid) {
+        this.removeTabFromFolder(tab, { skipMove: true });
+      }
+      if (oldGroup) {
+        try {
+          if (tab.splitview && typeof gBrowser?.ungroupSplitView === "function") {
+            gBrowser.ungroupSplitView(tab.splitview);
+          } else if (typeof gBrowser?.ungroupTab === "function") {
+            gBrowser.ungroupTab(tab);
+          }
+        } catch (_) {}
+      }
+
+      const moveEl = tab.splitview || tab;
+      const pointerPos = isHorizontal ? clientX : clientY;
+      if (asb && moveEl && typeof pointerPos === "number") {
+        let refNode = null;
+        if (
+          oldGroup &&
+          oldGroupRect &&
+          (isHorizontal ? oldGroupRect.width > 0 : oldGroupRect.height > 0)
+        ) {
+          const mid = isHorizontal
+            ? oldGroupRect.left + oldGroupRect.width / 2
+            : oldGroupRect.top + oldGroupRect.height / 2;
+          refNode = pointerPos < mid ? oldGroup : oldGroup.nextElementSibling || null;
+        } else {
+          const nonFolderSibling = Array.from(asb.children || []).find(
+            (c) =>
+              c &&
+              c !== moveEl &&
+              (c.localName === "tab" || c.localName === "tab-split-view-wrapper" || c.localName === "tab-group") &&
+              !this.getTabFolderId?.(c)
+          );
+          refNode = nonFolderSibling || asb.querySelector?.("#tabbrowser-arrowscrollbox-periphery") || null;
+        }
+        if (refNode && refNode !== moveEl) {
+          try {
+            if (typeof gBrowser?.moveTabBefore === "function") {
+              gBrowser.moveTabBefore(moveEl, refNode);
+            } else {
+              asb.insertBefore?.(moveEl, refNode);
+            }
+          } catch (_) {}
+        }
+      }
+      this.syncAllFolders?.();
+      this.syncAllTabCloseButtons?.();
+      return Boolean(oldGroup || oldFid);
     }
 
     onDrop(event) {
@@ -18405,12 +23741,35 @@
             );
           }
         }
+        this.cleanupNativeTabDragState?.(dragState.wrapper || dragState.tab);
         this.resetTabDragState();
         this.repairVerticalTabStripOrder();
         return;
       }
 
-      // 0b. Dropping a dragged tab directly onto a Mozaika Folder header
+      // 0a. Releasing a grouped or foldered tab in the narrow edge gutter right next to the tab bar detaches it cleanly
+      if (!this._dropOverlayActive && this._lastDragNearTabBarEdge && this._draggedTab) {
+        if (event) event._mozaikaHandledDrop = true;
+        this._isDroppingTab = true;
+        this._dropCompletedAt = Date.now();
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
+        if (typeof event?.stopImmediatePropagation === "function") {
+          event.stopImmediatePropagation();
+        }
+        const draggedTab = this._draggedTab;
+        const dropCoords = {
+          clientX: typeof event?.clientX === "number" ? event.clientX : null,
+          clientY: typeof event?.clientY === "number" ? event.clientY : null,
+        };
+        this.cleanupNativeTabDragState?.(draggedTab);
+        this.resetTabDragState();
+        this.detachGroupedOrFolderedTabAtPointer(draggedTab, dropCoords);
+        this.repairVerticalTabStripOrder();
+        return;
+      }
+
+      // 0b. Dropping a dragged tab directly onto a Mozaika Folder header or toggle chevron
       if (!this._dropOverlayActive && this._sidebarDropFolderId && (this._draggedTab || this._draggedEssentialAppId)) {
         if (event) event._mozaikaHandledDrop = true;
         this._isDroppingTab = true;
@@ -18423,19 +23782,18 @@
         const draggedTab =
           this._draggedTab || this.resolveDraggedEssentialTab(this._draggedEssentialAppId);
         const targetFolderId = this._sidebarDropFolderId;
-        this._sidebarDropFolderEl?.removeAttribute?.("dragover-folder-target");
-        this._sidebarDropFolderEl = null;
-        this._sidebarDropFolderId = null;
+        this.cleanupNativeTabDragState?.(draggedTab);
+        this.clearFolderDropTargetHighlight();
         this._draggedEssentialAppId = null;
-        if (draggedTab && targetFolderId) {
-          this.addTabToFolder?.(draggedTab, targetFolderId);
+        if (draggedTab && targetFolderId && this.getTabFolderId?.(draggedTab) !== targetFolderId) {
+          this.addTabToFolder?.(draggedTab, targetFolderId, { revealInRail: true });
         }
         this.resetTabDragState();
         this.repairVerticalTabStripOrder();
         return;
       }
 
-      // 1. Handle dropping a tab or Essential tile directly onto a Split View group in the vertical sidebar
+      // 1. Handle dropping a tab or Essential tile directly onto a Split View group in the tab bar
       if (!this._dropOverlayActive && this._sidebarDropSession && (this._draggedTab || this._draggedEssentialAppId)) {
         if (event) event._mozaikaHandledDrop = true;
         this._isDroppingTab = true;
@@ -18449,6 +23807,7 @@
           this._draggedTab || this.resolveDraggedEssentialTab(this._draggedEssentialAppId);
         const zone = this._sidebarDropZone || "cols-right";
         this._preDragSession = this._sidebarDropSession;
+        this.cleanupNativeTabDragState?.(draggedTab);
         this.clearSidebarDropHighlight();
         this._draggedEssentialAppId = null;
         if (draggedTab) {
@@ -18483,6 +23842,7 @@
       const draggedTab = this._draggedTab || this.resolveDraggedEssentialTab(essentialAppId);
       this._draggedEssentialAppId = null;
 
+      this.cleanupNativeTabDragState?.(draggedTab);
       this.clearLivePreview({ skipReapply: true });
 
       const overlay = this.doc.getElementById("mozaika-split-drop-overlay");
@@ -18510,15 +23870,22 @@
       ) {
         this._isDroppingTab = false;
         this.hideSplitDropOverlay(true);
+        this.cleanupNativeTabDragState?.(this._draggedTab);
         this.resetTabDragState();
         this.repairVerticalTabStripOrder();
         return;
       }
       const draggedTab = this._draggedTab;
+      const pendingFolderAction = this._pendingFolderDropAction;
       const neverEnteredCanvas = !this._everEnteredDropCanvas;
       this.clearLivePreview();
       this.hideSplitDropOverlay(true);
+      this.cleanupNativeTabDragState?.(draggedTab);
       this.resetTabDragState();
+
+      if (draggedTab && !draggedTab.closing && (neverEnteredCanvas || pendingFolderAction)) {
+        this.commitPendingFolderDrop(draggedTab, { explicitAction: pendingFolderAction });
+      }
 
       const groupEditorPanel = this.doc?.querySelector?.(".tab-group-editor-panel");
       const groupPanelOpen =
@@ -19559,34 +24926,70 @@
       return this.getPrefBool("mozaika.workspaces.scrollWheel", true);
     }
 
+    _ensurePermanentDefaultWorkspace(list) {
+      const seen = new Set();
+      const cleaned = [];
+      for (const w of Array.isArray(list) ? list : []) {
+        if (!w || typeof w !== "object" || !w.id) continue;
+        const id = String(w.id).trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        cleaned.push({
+          id,
+          name: String(w.name || (id === "ws-default" ? "Personal" : "Space")).slice(0, 28),
+          icon: this.resolveWorkspaceIconId(w.icon || (id === "ws-default" ? "globe" : "rocket")),
+          color: this.resolveWorkspaceColorId(
+            w.color || (id === "ws-work" ? "primary" : "theme")
+          ),
+          userContextId: Math.max(0, Number(w.userContextId) || 0),
+          ...(w.explicitShared ? { explicitShared: true } : {}),
+          ...(w.customContainer ? { customContainer: true } : {}),
+        });
+      }
+      if (!seen.has("ws-default")) {
+        cleaned.unshift({
+          id: "ws-default",
+          name: "Personal",
+          icon: "globe",
+          color: "theme",
+          userContextId: 0,
+        });
+      }
+      return cleaned;
+    }
+
     getWorkspaces() {
       this.ensureWorkspaceIconsMigrated();
       const raw = this.getPrefString("mozaika.workspaces.list", "");
+      if (raw === this._wsCacheRaw && Array.isArray(this._wsCacheList)) {
+        return this._wsCacheList;
+      }
       if (raw) {
         try {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed
-              .filter((w) => w && typeof w === "object" && w.id)
-              .map((w) => ({
-                id: String(w.id),
-                name: String(w.name || "Space").slice(0, 28),
-                icon: this.resolveWorkspaceIconId(w.icon),
-                color: this.resolveWorkspaceColorId(w.color || (w.id === "ws-work" ? "primary" : "theme")),
-                userContextId: Math.max(0, Number(w.userContextId) || 0),
-                ...(w.explicitShared ? { explicitShared: true } : {}),
-                ...(w.customContainer ? { customContainer: true } : {}),
-              }));
+            const safe = this._ensurePermanentDefaultWorkspace(parsed);
+            this._wsCacheRaw = raw;
+            this._wsCacheList = safe;
+            return safe;
           }
         } catch (_) {}
       }
-      return this.getDefaultWorkspaces();
+      const fallback = this._ensurePermanentDefaultWorkspace(this.getDefaultWorkspaces());
+      this._wsCacheRaw = raw;
+      this._wsCacheList = fallback;
+      return fallback;
     }
 
     saveWorkspaces(list) {
-      const safe = Array.isArray(list) && list.length > 0 ? list : this.getDefaultWorkspaces();
+      const base =
+        Array.isArray(list) && list.length > 0 ? list : this.getDefaultWorkspaces();
+      const safe = this._ensurePermanentDefaultWorkspace(base);
+      const serialized = JSON.stringify(safe);
+      this._wsCacheRaw = serialized;
+      this._wsCacheList = safe;
       try {
-        this.getServices()?.prefs?.setStringPref?.("mozaika.workspaces.list", JSON.stringify(safe));
+        this.getServices()?.prefs?.setStringPref?.("mozaika.workspaces.list", serialized);
       } catch (_) {}
       return safe;
     }
@@ -19650,6 +25053,27 @@
       return saver;
     }
 
+    getSessionRunState() {
+      if (this.win?.RunState) return this.win.RunState;
+      if (this._sessionRunStateMod) return this._sessionRunStateMod;
+      let rs = null;
+      const cu =
+        this.win?.ChromeUtils ||
+        (typeof ChromeUtils !== "undefined" ? ChromeUtils : null);
+      if (typeof cu?.importESModule === "function") {
+        try {
+          rs =
+            cu.importESModule(
+              "moz-src:///browser/components/sessionstore/RunState.sys.mjs"
+            )?.RunState || null;
+        } catch (_) {}
+      }
+      if (rs) {
+        this._sessionRunStateMod = rs;
+      }
+      return rs;
+    }
+
     scheduleSessionFlush() {
       if (this._isDestroyed || this._isClosingWindow || this.win?.closed) return;
       if (this._sessionFlushTimer) {
@@ -19660,6 +25084,8 @@
       this._sessionFlushTimer = this.win.setTimeout?.(() => {
         this._sessionFlushTimer = null;
         if (this._isDestroyed || this._isClosingWindow || this.win?.closed) return;
+        const runState = this.getSessionRunState?.();
+        if (runState && (runState.isQuitting || runState.isClosing)) return;
         try {
           const saver = this.getSessionSaver();
           if (typeof saver?.run === "function") {
@@ -19668,7 +25094,7 @@
             this.getSessionStore()?.saveStateDelayed?.(this.win);
           }
         } catch (_) {}
-      }, 300);
+      }, 250);
     }
 
     getTabWorkspaceId(tab, { preferSessionStore = false } = {}) {
@@ -19698,9 +25124,88 @@
 
     setTabWorkspaceId(tab, wsId) {
       if (!tab || !wsId) return;
+      if (
+        tab.pinned ||
+        tab.getAttribute?.("pinned") === "true" ||
+        tab.getAttribute?.("mozaika-essential") === "true" ||
+        tab.hasAttribute?.("mozaika-essential-id") ||
+        tab.getAttribute?.("mozaika-split-mirror") === "true"
+      ) {
+        this._clearTabWorkspaceId(tab);
+        return;
+      }
       tab._mozaikaWorkspaceId = wsId;
       tab.setAttribute?.("mozaika-ws", wsId);
       this._setCustomTabValue(tab, "mozaika-ws", wsId);
+    }
+
+    _clearTabWorkspaceId(tab) {
+      if (!tab) return;
+      try {
+        delete tab._mozaikaWorkspaceId;
+      } catch (_) {}
+      tab.removeAttribute?.("mozaika-ws");
+      this._deleteCustomTabValue?.(tab, "mozaika-ws");
+    }
+
+    _pruneOrphanedWorkspacePersistence(workspacesList = null) {
+      const list = Array.isArray(workspacesList) ? workspacesList : this.getWorkspaces();
+      const validIds = new Set(list.map((w) => w.id));
+
+      // 1. Prune orphaned mozaika.workspaces.wallpaper.<deletedId> & mozaika.workspaces.theme.<deletedId> prefs
+      try {
+        const prefs = this.getServices()?.prefs;
+        if (prefs?.getChildList) {
+          for (const prefix of ["mozaika.workspaces.wallpaper.", "mozaika.workspaces.theme."]) {
+            const wsPrefs = prefs.getChildList(prefix);
+            for (const prefName of wsPrefs || []) {
+              const wsId = String(prefName).slice(prefix.length);
+              if (wsId && !validIds.has(wsId)) {
+                try {
+                  prefs.clearUserPref(prefName);
+                } catch (_) {}
+                try {
+                  this.theme?.clearStoredCustomWallpaperFiles?.({ spaceId: wsId });
+                } catch (_) {}
+              }
+            }
+          }
+        }
+      } catch (_) {}
+
+      // 2. Migrate any folders pointing to a deleted workspace back to ws-default
+      try {
+        const catalog = this.getFolderCatalog?.() || [];
+        let foldersChanged = false;
+        const nextCatalog = catalog.map((f) => {
+          if (f && f.workspaceId && !validIds.has(f.workspaceId)) {
+            foldersChanged = true;
+            return { ...f, workspaceId: "ws-default" };
+          }
+          return f;
+        });
+        if (foldersChanged) {
+          this.saveFolderCatalog?.(nextCatalog);
+        }
+      } catch (_) {}
+
+      // 3. Prune deleted workspace layouts from mozaika-home-state.json
+      try {
+        const ntp = this.win?.MozaikaNewTabParent;
+        if (typeof ntp?.pruneWorkspaces === "function") {
+          ntp.pruneWorkspaces(Array.from(validIds));
+        } else {
+          const cu =
+            this.win?.ChromeUtils ||
+            (typeof ChromeUtils !== "undefined" ? ChromeUtils : null);
+          if (typeof cu?.importESModule === "function") {
+            const mod = cu.importESModule(
+              "resource://mozaika/src/browser/components/newtab/MozaikaNewTabParent.sys.mjs"
+            );
+            mod?.MozaikaNewTabParent?.pruneWorkspaces?.(Array.from(validIds));
+          }
+        }
+      } catch (_) {}
     }
 
     isSessionRestoreCall(params = null) {
@@ -19852,6 +25357,15 @@
           tab.hasAttribute?.("mozaika-essential-id") ||
           tab.getAttribute?.("mozaika-split-mirror") === "true"
         ) {
+          // Strip stale workspace tags from pinned/essential/mirror tabs to keep SessionStore lean
+          if (
+            tab._mozaikaWorkspaceId ||
+            tab.hasAttribute?.("mozaika-ws") ||
+            this._getCustomTabValue?.(tab, "mozaika-ws")
+          ) {
+            this._clearTabWorkspaceId(tab);
+            backfilledAny = true;
+          }
           continue;
         }
 
@@ -19874,13 +25388,18 @@
           } catch (_) {}
         }
         const inferred = this.inferWorkspaceIdFromTab(tab, list);
-        const resolvedWs = inferred || existingValid || activeWsId;
+        const resolvedWs = inferred || existingValid || "ws-default";
         this.setTabWorkspaceId(tab, resolvedWs);
         backfilledAny = true;
       }
 
+      if (!singleTab && !this._orphanedWorkspacePersistencePruned) {
+        this._orphanedWorkspacePersistencePruned = true;
+        this._pruneOrphanedWorkspacePersistence(list);
+      }
+
       // Pass 3: Keep selectedTab aligned with activeWsId if SessionStore restored selection on another space's tab
-      if (!singleTab && !this._isSwitchingWorkspace) {
+      if (!singleTab && !this._isSwitchingWorkspace && !this._isRestoringSession) {
         const sel = gBrowser.selectedTab;
         if (sel && !sel.closing && this.isRealNormalTab(sel)) {
           const selWs = this.getTabWorkspaceId(sel);
@@ -19892,19 +25411,34 @@
                   this.isRealNormalTab(t) &&
                   this.getTabWorkspaceId(t) === activeWsId &&
                   !this.isHomeTab(t) &&
+                  !this.isTabInFolder(t) &&
                   !this.isTabUnloaded(t)
               ) ||
               allTabs.find(
                 (t) =>
                   this.isRealNormalTab(t) &&
                   this.getTabWorkspaceId(t) === activeWsId &&
-                  !this.isHomeTab(t)
+                  !this.isHomeTab(t) &&
+                  !this.isTabInFolder(t)
+              ) ||
+              allTabs.find(
+                (t) =>
+                  this.isRealNormalTab(t) &&
+                  this.getTabWorkspaceId(t) === activeWsId &&
+                  !this.isHomeTab(t) &&
+                  !this.isTabUnloaded(t)
               ) ||
               allTabs.find(
                 (t) =>
                   this.isRealNormalTab(t) &&
                   this.getTabWorkspaceId(t) === activeWsId &&
                   this.isHomeTab(t)
+              ) ||
+              allTabs.find(
+                (t) =>
+                  this.isRealNormalTab(t) &&
+                  this.getTabWorkspaceId(t) === activeWsId &&
+                  !this.isHomeTab(t)
               ) ||
               null;
             if (activeTarget && gBrowser.selectedTab !== activeTarget) {
@@ -20178,8 +25712,11 @@
         }
       }
 
-      // Hide Mozaika Folder headers belonging to other workspaces
-      const folderEls = this.getFolderElements?.({ activeWorkspaceOnly: false }) || [];
+      // Hide Mozaika Folder headers & rail toggles belonging to other workspaces
+      const folderEls = [
+        ...(this.getFolderElements?.({ activeWorkspaceOnly: false }) || []),
+        ...(this.getFolderToggleElements?.({ activeWorkspaceOnly: false }) || []),
+      ];
       for (const fEl of folderEls) {
         const fid = fEl.getAttribute?.("data-folder-id") || fEl.dataset?.folderId || "";
         const folderObj = fid ? this.getFolderById?.(fid) : null;
@@ -20194,11 +25731,13 @@
 
       // Hide native <tab-group> & <tab-split-view-wrapper> containers when all of their tabs
       // belong to other workspaces so empty group labels never leak across spaces.
-      const arrowScrollbox =
-        gBrowser.tabContainer?.arrowScrollbox ||
-        this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
-      if (arrowScrollbox?.querySelectorAll) {
-        const containers = arrowScrollbox.querySelectorAll("tab-group, tab-split-view-wrapper");
+      const containerScope =
+        gBrowser.tabContainer?.querySelectorAll
+          ? gBrowser.tabContainer
+          : gBrowser.tabContainer?.arrowScrollbox ||
+            this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      if (containerScope?.querySelectorAll) {
+        const containers = containerScope.querySelectorAll("tab-group, tab-split-view-wrapper");
         for (const container of containers) {
           if (!enabled) {
             container.removeAttribute?.("mozaika-workspace-hidden");
@@ -20208,15 +25747,34 @@
             (t) => !t.closing
           );
           if (childTabs.length === 0) {
-            container.removeAttribute?.("mozaika-workspace-hidden");
+            const ownerWs =
+              container._mozaikaWorkspaceId ||
+              container.getAttribute?.("mozaika-ws") ||
+              null;
+            if (ownerWs && validIds.has(ownerWs) && ownerWs !== wsId) {
+              container.setAttribute?.("mozaika-workspace-hidden", "true");
+            } else {
+              container.removeAttribute?.("mozaika-workspace-hidden");
+            }
             continue;
           }
           const hasVisibleChild = childTabs.some((t) =>
             this.isTabVisibleInActiveWorkspace(t, wsId)
           );
           if (hasVisibleChild) {
+            container._mozaikaWorkspaceId = wsId;
+            container.setAttribute?.("mozaika-ws", wsId);
             container.removeAttribute?.("mozaika-workspace-hidden");
           } else {
+            const childOwnerWs =
+              childTabs.map((t) => this.getTabWorkspaceId(t)).find((id) => id && validIds.has(id)) ||
+              container._mozaikaWorkspaceId ||
+              container.getAttribute?.("mozaika-ws") ||
+              null;
+            if (childOwnerWs) {
+              container._mozaikaWorkspaceId = childOwnerWs;
+              container.setAttribute?.("mozaika-ws", childOwnerWs);
+            }
             container.setAttribute?.("mozaika-workspace-hidden", "true");
           }
         }
@@ -20544,6 +26102,8 @@
         this.getFolderTabs?.(targetFolder.id, { includeHidden: true })?.forEach(addUnique);
         this.updateFolderWorkspace?.(targetFolder.id, targetWs.id);
       } else if (target.localName === "tab-group") {
+        target._mozaikaWorkspaceId = targetWs.id;
+        target.setAttribute?.("mozaika-ws", targetWs.id);
         const groupTabs =
           Array.isArray(target.tabs) && target.tabs.length > 0
             ? target.tabs
@@ -20833,6 +26393,7 @@
         if (svc?.prefs?.addObserver) {
           this._workspacesPrefObserver = {
             observe: () => {
+              if (this._isSwitchingWorkspace) return;
               this._activeWorkspaceId = null;
               this.applyWorkspaceTabVisibility();
               this.renderWorkspacesBar();
@@ -21002,6 +26563,11 @@
         pop.style.setProperty("right", "auto", "important");
         pop.style.setProperty("left", `${leftPx}px`, "important");
       }
+      this.applyPopoverOrigin(pop, anchor, {
+        dockPos: isRight ? "right" : "left",
+        fallbackWidth: popWidth,
+        fallbackHeight: 320,
+      });
     }
 
     getWorkspacesBarElement() {
@@ -21705,8 +27271,14 @@
       this.renderVerticalToolsTray();
       this.syncVerticalToolsTrayStateDOM();
       this.syncCompactSidebarPopupLock();
-      if (this.compactSidebar || this.sidebarCollapsedRail) {
+      if (this.compactSidebar) {
+        this._sidebarHoveredByMouse = true;
+        this.setSidebarHovered(true);
+      }
+      if (pinned && (this.compactSidebar || this.sidebarCollapsedRail)) {
         this.lockCompactSidebarPopup(400);
+      } else if (this.sidebarCollapsedRail) {
+        this.setSidebarRailExpanded(true, { immediate: true });
       }
     }
 
@@ -21821,6 +27393,8 @@
       if (!capsule._mozaikaToolsCapsuleBound) {
         capsule._mozaikaToolsCapsuleBound = true;
         capsule.addEventListener?.("mouseenter", () => {
+          this._sidebarHoveredByMouse = true;
+          if (this.compactSidebar) this.setSidebarHovered(true);
           if (this._toolsTrayOpen) {
             this.cancelVerticalToolsTrayTimers();
           } else {
@@ -21945,7 +27519,13 @@
       if (!tray._mozaikaToolsTrayBound) {
         tray._mozaikaToolsTrayBound = true;
         tray.addEventListener?.("mouseenter", () => {
+          this._sidebarHoveredByMouse = true;
+          if (this.compactSidebar) this.setSidebarHovered(true);
           this.cancelVerticalToolsTrayTimers();
+        });
+        tray.addEventListener?.("mousemove", () => {
+          this._sidebarHoveredByMouse = true;
+          if (this.compactSidebar) this.setSidebarHovered(true);
         });
       }
 
@@ -22407,7 +27987,11 @@
         });
       }
 
-      if (!isHoriz && this.sidebarCollapsedRail && !this.compactSidebar && !this._sidebarRailExpanded) {
+      const isRailVisual = Boolean(!isHoriz && this.sidebarCollapsedRail && !this.compactSidebar);
+      const isRailExpandedOrClosing = Boolean(
+        this._sidebarRailExpanded || this._sidebarRailClosing || this.isSidebarRailLockedOpen?.()
+      );
+      if (isRailVisual && !isRailExpandedOrClosing) {
         bar.setAttribute?.("mozaika-rail-collapsed", "true");
       } else {
         bar.removeAttribute?.("mozaika-rail-collapsed");
@@ -22657,6 +28241,9 @@
       this._isSwitchingWorkspace = true;
       try {
         if (prevWsId !== wsId) {
+          this.closeRailFolderPopover?.();
+          this.closeFolderContextMenu?.();
+          this.closeFolderEditorPopover?.();
           this.animateWorkspaceTransition(
             nextIdx >= prevIdx ? "slide-from-right" : "slide-from-left",
             { scope: _skipFallbackAnim ? "carousel" : "all" }
@@ -22721,12 +28308,18 @@
           } else {
             const remembered = this._lastTabByWorkspace.get(wsId);
             const loadedWsNormalTabs = wsNormalTabs.filter((t) => !this.isTabUnloaded(t));
+            const nonFolderLoadedTabs = loadedWsNormalTabs.filter((t) => !this.isTabInFolder(t));
+            const nonFolderTabs = wsNormalTabs.filter((t) => !this.isTabInFolder(t));
             if (
               remembered &&
               !remembered.closing &&
               (wsNormalTabs.includes(remembered) || wsHomeTabs.includes(remembered))
             ) {
               nextTab = remembered;
+            } else if (nonFolderLoadedTabs.length > 0) {
+              nextTab = nonFolderLoadedTabs[0];
+            } else if (nonFolderTabs.length > 0) {
+              nextTab = nonFolderTabs[0];
             } else if (loadedWsNormalTabs.length > 0) {
               nextTab = loadedWsNormalTabs[0];
             } else if (wsNormalTabs.length > 0) {
@@ -22734,7 +28327,10 @@
             } else if (wsHomeTabs.length > 0) {
               nextTab = wsHomeTabs[0];
             } else {
-              nextTab = this.ensureNewTabWhenNoNormalTabs({ select: false });
+              nextTab = this.ensureNewTabWhenNoNormalTabs({
+                select: false,
+                targetWorkspaceId: wsId,
+              });
             }
           }
 
@@ -22770,8 +28366,14 @@
           }
         }
 
+        this.syncAllFolderVisibilityStates?.();
+        this.applyWorkspaceTabVisibility(wsId);
+        this.invalidateDragElementsCache?.();
         this.renderWorkspacesBar({ navDir });
         this.syncHomeButtonActiveState?.();
+        try {
+          this.theme?.onWorkspaceSwitched?.(wsId);
+        } catch (_) {}
         try {
           const pinPeek = this.win.gMozaikaPinPeek || this.win.gMozaikaEssentials;
           pinPeek?.onWorkspaceSwitched?.(wsId);
@@ -22783,6 +28385,7 @@
         return true;
       } finally {
         this._isSwitchingWorkspace = false;
+        this.persistLastActiveTabSnapshot?.();
       }
     }
 
@@ -23110,15 +28713,16 @@
     }
 
     deleteWorkspace(wsId) {
+      if (!wsId || wsId === "ws-default") return false;
       const list = this.getWorkspaces();
       if (list.length <= 1) return false;
       const idx = list.findIndex((w) => w.id === wsId);
       if (idx === -1) return false;
       const removedWs = list[idx];
       const remaining = list.filter((w) => w.id !== wsId);
-      const fallback = remaining[0];
+      const fallback = remaining.find((w) => w.id === "ws-default") || remaining[0];
 
-      // Migrate all normal tabs belonging to the deleted workspace to the fallback workspace
+      // Migrate all normal tabs belonging to the deleted workspace to the default fallback workspace
       for (const tab of Array.from(this.win.gBrowser?.tabs || [])) {
         if (!tab || tab.closing) continue;
         if (tab.pinned) {
@@ -23142,6 +28746,32 @@
       this._lastTabByWorkspace.delete(wsId);
       this._savedSessionsByWorkspace.delete(wsId);
 
+      // Migrate any folders owned by the deleted workspace to the fallback workspace
+      try {
+        const catalog = this.getFolderCatalog?.() || [];
+        let changed = false;
+        const nextCatalog = catalog.map((f) => {
+          if (f && f.workspaceId === wsId) {
+            changed = true;
+            return { ...f, workspaceId: fallback.id };
+          }
+          return f;
+        });
+        if (changed) {
+          this.saveFolderCatalog?.(nextCatalog);
+        }
+      } catch (_) {}
+
+      // Clear per-workspace theme & legacy wallpaper override prefs and custom wallpaper files
+      try {
+        const prefs = this.getServices()?.prefs;
+        prefs?.clearUserPref?.(`mozaika.workspaces.wallpaper.${wsId}`);
+        prefs?.clearUserPref?.(`mozaika.workspaces.theme.${wsId}`);
+      } catch (_) {}
+      try {
+        this.theme?.clearStoredCustomWallpaperFiles?.({ spaceId: wsId });
+      } catch (_) {}
+
       // Remove custom workspace-provisioned container (> 4) from ContextualIdentityService if no other workspace uses it
       if (
         removedWs.userContextId > 4 &&
@@ -23153,7 +28783,8 @@
         } catch (_) {}
       }
 
-      this.saveWorkspaces(remaining);
+      const saved = this.saveWorkspaces(remaining);
+      this._pruneOrphanedWorkspacePersistence(saved);
       if (this.getActiveWorkspaceId() === wsId) {
         this._activeWorkspaceId = fallback.id;
         this.switchWorkspace(fallback.id);
@@ -23195,6 +28826,7 @@
       if (!doc?.documentElement) return;
       this.closeFolderContextMenu?.();
       this.closeFolderEditorPopover?.();
+      this.closeNewTabContextMenu?.();
       this._workspaceEditorTargetId = wsId;
 
       const list = this.getWorkspaces();
@@ -23221,6 +28853,33 @@
       const activePreviewColor = this.getWorkspaceIconColorCSS(initialColor, {
         isActive: false,
       });
+
+      const supportsSpaceTheme = isCreate || existing?.id !== "ws-default";
+      const themeMgr = this.theme || this.win.gMozaikaTheme || null;
+      const existingThemeOverride =
+        !isCreate && existing?.id && existing.id !== "ws-default"
+          ? themeMgr?.getWorkspaceThemeOverride?.(existing.id) || null
+          : null;
+      const effectiveSpaceTheme =
+        !isCreate && existing?.id
+          ? themeMgr?.getEffectiveThemeState?.(existing.id) || null
+          : themeMgr?.getGlobalThemeState?.() || null;
+      const initialSpaceThemeEnabled = Boolean(existingThemeOverride);
+      const initialSpaceThemeSeed = String(
+        existingThemeOverride?.seedHex || effectiveSpaceTheme?.seedHex || "#818cf8"
+      ).toLowerCase();
+      const initialSpaceThemeAppearance =
+        existingThemeOverride?.appearanceMode || effectiveSpaceTheme?.appearanceMode || "system";
+      const quickThemeSwatches = [
+        { id: "indigo", label: "Indigo", hex: "#818cf8" },
+        { id: "blue", label: "Sky", hex: "#3b82f6" },
+        { id: "emerald", label: "Emerald", hex: "#10b981" },
+        { id: "teal", label: "Teal", hex: "#14b8a6" },
+        { id: "amber", label: "Amber", hex: "#f59e0b" },
+        { id: "rose", label: "Rose", hex: "#f43f5e" },
+        { id: "purple", label: "Violet", hex: "#a855f7" },
+        { id: "mono", label: "Monochrome", hex: "#000000" },
+      ];
 
       const html = `
         <div class="mozaika-ws-pop-header">
@@ -23251,7 +28910,7 @@
           <input type="hidden" id="mozaika-ws-icon-input" value="${this.escapeHTML(initialIcon)}" />
         </div>
         <div class="mozaika-ws-field">
-          <label>Theme Color</label>
+          <label>Badge Color</label>
           <div class="mozaika-ws-color-grid" id="mozaika-ws-color-grid">
             ${MOZAIKA_WORKSPACE_COLOR_ROLES.map(
               (role) =>
@@ -23260,6 +28919,32 @@
           </div>
           <input type="hidden" id="mozaika-ws-color-input" value="${this.escapeHTML(initialColor)}" />
         </div>
+        ${
+          supportsSpaceTheme
+            ? `<div class="mozaika-ws-field" id="mozaika-ws-theme-field">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <label for="mozaika-ws-custom-theme-toggle" style="margin:0;cursor:pointer;">Custom Mozaika Theme</label>
+                  <input type="checkbox" id="mozaika-ws-custom-theme-toggle"${initialSpaceThemeEnabled ? " checked" : ""} style="cursor:pointer;accent-color:var(--md-sys-color-primary, #818cf8);" />
+                </div>
+                <div id="mozaika-ws-theme-controls" style="display:${initialSpaceThemeEnabled ? "flex" : "none"};flex-direction:column;gap:8px;margin-top:8px;">
+                  <div class="mozaika-ws-color-grid" id="mozaika-ws-theme-seed-grid">
+                    ${quickThemeSwatches
+                      .map(
+                        (sw) =>
+                          `<button type="button" class="mozaika-ws-color-chip mozaika-ws-theme-seed-chip${sw.hex === initialSpaceThemeSeed ? " selected" : ""}" data-theme-seed="${sw.hex}" title="${this.escapeHTML(sw.label)}" aria-label="${this.escapeHTML(sw.label)}" style="--chip-color: ${sw.hex};"></button>`
+                      )
+                      .join("")}
+                  </div>
+                  <input type="hidden" id="mozaika-ws-theme-seed-input" value="${this.escapeHTML(initialSpaceThemeSeed)}" />
+                  <select id="mozaika-ws-theme-appearance-select" class="mozaika-ws-select" aria-label="Space Appearance">
+                    <option value="system"${initialSpaceThemeAppearance === "system" ? " selected" : ""}>Appearance: Follow System</option>
+                    <option value="dark"${initialSpaceThemeAppearance === "dark" ? " selected" : ""}>Appearance: Dark</option>
+                    <option value="light"${initialSpaceThemeAppearance === "light" ? " selected" : ""}>Appearance: Light</option>
+                  </select>
+                </div>
+              </div>`
+            : ""
+        }
         <div class="mozaika-ws-field">
           <label for="mozaika-ws-container-select">Account & Cookie Isolation (Container)</label>
           <select id="mozaika-ws-container-select" class="mozaika-ws-select">
@@ -23283,7 +28968,7 @@
             !isCreate
               ? `<div style="display:flex;gap:6px;">
                   ${
-                    list.length > 1
+                    list.length > 1 && existing?.id !== "ws-default"
                       ? `<button type="button" class="mozaika-ws-btn danger" id="mozaika-ws-delete-btn">Delete</button>`
                       : ""
                   }
@@ -23329,7 +29014,9 @@
         });
       }
 
-      const colorChips = pop.querySelectorAll?.(".mozaika-ws-color-chip") || [];
+      const colorChips = Array.from(pop.querySelectorAll?.(".mozaika-ws-color-chip") || []).filter(
+        (el) => Boolean(el?.getAttribute?.("data-ws-color"))
+      );
       const colorInput = doc.getElementById("mozaika-ws-color-input");
       const iconGrid = doc.getElementById("mozaika-ws-icon-grid");
       for (const cChip of colorChips) {
@@ -23345,6 +29032,36 @@
         });
       }
 
+      const customThemeToggle = doc.getElementById("mozaika-ws-custom-theme-toggle");
+      const themeControlsEl = doc.getElementById("mozaika-ws-theme-controls");
+      const themeSeedInput = doc.getElementById("mozaika-ws-theme-seed-input");
+      const themeAppearanceSelect = doc.getElementById("mozaika-ws-theme-appearance-select");
+      const themeSeedChips = pop.querySelectorAll?.(".mozaika-ws-theme-seed-chip") || [];
+      let spaceThemeSeedChanged = false;
+      let spaceThemeAppearanceChanged = false;
+
+      customThemeToggle?.addEventListener?.("change", () => {
+        if (themeControlsEl) {
+          themeControlsEl.style.display = customThemeToggle.checked ? "flex" : "none";
+        }
+      });
+      for (const sChip of themeSeedChips) {
+        sChip.addEventListener?.("click", () => {
+          const hex = sChip.getAttribute("data-theme-seed") || "#818cf8";
+          if (themeSeedInput) themeSeedInput.value = hex;
+          spaceThemeSeedChanged = true;
+          for (const sc of themeSeedChips) sc.classList?.remove?.("selected");
+          sChip.classList?.add?.("selected");
+          if (customThemeToggle && !customThemeToggle.checked) {
+            customThemeToggle.checked = true;
+            if (themeControlsEl) themeControlsEl.style.display = "flex";
+          }
+        });
+      }
+      themeAppearanceSelect?.addEventListener?.("change", () => {
+        spaceThemeAppearanceChanged = true;
+      });
+
       const saveAction = () => {
         const nameVal = doc.getElementById("mozaika-ws-name-input")?.value || initialName;
         const iconVal = iconInput?.value || initialIcon;
@@ -23352,14 +29069,16 @@
         const rawCtxVal = doc.getElementById("mozaika-ws-container-select")?.value ?? "auto";
         const isAuto = rawCtxVal === "auto";
         const ctxVal = isAuto ? "auto" : Number(rawCtxVal || 0);
+        let savedWsId = existing?.id || null;
         if (isCreate) {
-          this.createWorkspace({
+          const created = this.createWorkspace({
             name: nameVal,
             icon: iconVal,
             color: colorVal,
             userContextId: ctxVal,
             explicitSharedContainer: !isAuto && ctxVal === 0,
           });
+          savedWsId = created?.id || null;
         } else {
           this.updateWorkspace(existing.id, {
             name: nameVal,
@@ -23368,6 +29087,27 @@
             userContextId: ctxVal,
             explicitSharedContainer: !isAuto && ctxVal === 0,
           });
+        }
+        if (supportsSpaceTheme && savedWsId && savedWsId !== "ws-default" && themeMgr) {
+          const wantCustom = Boolean(customThemeToggle?.checked);
+          if (wantCustom) {
+            const patch = {};
+            if (spaceThemeSeedChanged || !initialSpaceThemeEnabled) {
+              patch.mode = "materialYou";
+              patch.source = "accent";
+              patch.seedHex = themeSeedInput?.value || initialSpaceThemeSeed || "#818cf8";
+            }
+            if (spaceThemeAppearanceChanged || !initialSpaceThemeEnabled) {
+              patch.appearanceMode = themeAppearanceSelect?.value || initialSpaceThemeAppearance || "system";
+            }
+            if (!initialSpaceThemeEnabled) {
+              themeMgr.enableWorkspaceCustomTheme?.(savedWsId, patch);
+            } else if (Object.keys(patch).length > 0) {
+              themeMgr.setWorkspaceThemeOverride?.(savedWsId, patch);
+            }
+          } else if (initialSpaceThemeEnabled) {
+            themeMgr.clearWorkspaceThemeOverride?.(savedWsId);
+          }
         }
         this.closeWorkspaceEditorPopover();
       };
@@ -23500,7 +29240,8 @@
           name: String(item.name || "Folder").trim() || "Folder",
           color: this._normalizeFolderColor(item.color),
           collapsed: Boolean(item.collapsed),
-          workspaceId: String(item.workspaceId || activeWsId).trim() || "ws-default",
+          railHidden: Boolean(item.railHidden),
+          workspaceId: String(item.workspaceId || "ws-default").trim() || "ws-default",
           order: Number.isFinite(item.order) ? Number(item.order) : sanitized.length,
           createdAt: Number.isFinite(item.createdAt) ? Number(item.createdAt) : Date.now(),
         });
@@ -23517,6 +29258,7 @@
         name: String(f.name || "Folder").trim() || "Folder",
         color: this._normalizeFolderColor(f.color),
         collapsed: Boolean(f.collapsed),
+        railHidden: Boolean(f.railHidden),
         workspaceId: String(f.workspaceId || "ws-default"),
         order: Number.isFinite(f.order) ? Number(f.order) : idx,
         createdAt: Number.isFinite(f.createdAt) ? Number(f.createdAt) : Date.now(),
@@ -23524,6 +29266,7 @@
       this._folderCatalog = normalized;
       try {
         this.setPrefString("mozaika.folders.catalog", JSON.stringify(normalized));
+        this.getServices()?.prefs?.savePrefFile?.(null);
       } catch (_) {}
       return normalized;
     }
@@ -23712,27 +29455,66 @@
       );
     }
 
+    getFolderToggleElements({ activeWorkspaceOnly = false } = {}) {
+      const host = this.getFolderHeaderHost();
+      const els = [];
+      if (host) {
+        for (const ch of Array.from(host.children || [])) {
+          if (ch?.localName === "mozaika-folder-toggle") {
+            els.push(ch);
+          }
+        }
+      }
+      if (!activeWorkspaceOnly || !this.isWorkspacesEnabled?.()) {
+        return els;
+      }
+      return els.filter((el) => el.getAttribute?.("mozaika-workspace-hidden") !== "true");
+    }
+
+    getFolderToggleElementById(folderId) {
+      if (!folderId) return null;
+      return (
+        this.getFolderToggleElements({ activeWorkspaceOnly: false }).find(
+          (el) => (el.getAttribute?.("data-folder-id") || el.dataset?.folderId) === folderId
+        ) || null
+      );
+    }
+
     ensureFolderShadowStyles() {
       const asb =
         this.win.gBrowser?.tabContainer?.arrowScrollbox ||
         this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
       const shadow = asb?.shadowRoot;
       if (!shadow) return;
-      let styleEl = shadow.getElementById?.("mozaika-folders-shadow-style");
-      if (!styleEl) {
-        styleEl = this.doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
-        styleEl.id = "mozaika-folders-shadow-style";
-        styleEl.textContent = `
+      const cssText = `
           :host([orient="vertical"][mozaika-folders-above-home="true"]) slot[part="items-wrapper"],
           :host([orient="vertical"][mozaika-folders-above-home="true"]) [part="items-wrapper"],
           :host([mozaika-folders-above-home="true"]) slot[part="items-wrapper"],
-          :host([mozaika-folders-above-home="true"]) [part="items-wrapper"] {
+          :host([mozaika-folders-above-home="true"]) [part="items-wrapper"],
+          :host([mozaika-has-folders="true"]) slot[part="items-wrapper"],
+          :host([mozaika-has-folders="true"]) [part="items-wrapper"] {
             display: contents !important;
           }
-          mozaika-folder {
+          mozaika-folder,
+          mozaika-folder-toggle {
             --mozaika-folder-accent: var(--md-sys-color-primary, #82b8ff);
-            --mozaika-folder-surface-header: color-mix(in srgb, var(--mozaika-folder-accent) 24%, var(--mozaika-recessed-surface, rgba(255,255,255,0.06)));
-            --mozaika-folder-surface-header-hover: color-mix(in srgb, var(--mozaika-folder-accent) 32%, var(--mozaika-recessed-surface-hover, rgba(255,255,255,0.1)));
+            --mozaika-folder-outer-bg: color-mix(in srgb, var(--mozaika-folder-accent) 14%, var(--mozaika-recessed-surface, rgba(255,255,255,0.06)));
+            --mozaika-folder-border: color-mix(in srgb, var(--mozaika-folder-accent) 20%, transparent);
+            --mozaika-folder-surface-header: color-mix(in srgb, var(--mozaika-folder-accent) 22%, var(--mozaika-recessed-surface, rgba(255,255,255,0.06)));
+            --mozaika-folder-surface-header-hover: color-mix(in srgb, var(--mozaika-folder-accent) 30%, var(--mozaika-recessed-surface-hover, rgba(255,255,255,0.1)));
+            --mozaika-folder-surface-opened: color-mix(in srgb, var(--mozaika-folder-accent) 11%, var(--mozaika-recessed-surface, rgba(255,255,255,0.06)));
+            --mozaika-folder-surface-tab-hover: color-mix(in srgb, var(--mozaika-folder-accent) 20%, var(--mozaika-recessed-surface-hover, rgba(255,255,255,0.1)));
+          }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-folder-color="blue"] { --mozaika-folder-accent: var(--tab-group-blue, #96bdf8); }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-folder-color="purple"] { --mozaika-folder-accent: var(--tab-group-purple, #cbb6f8); }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-folder-color="cyan"] { --mozaika-folder-accent: var(--tab-group-cyan, #94d9de); }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-folder-color="green"] { --mozaika-folder-accent: var(--tab-group-green, #9fd8b5); }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-folder-color="yellow"] { --mozaika-folder-accent: var(--tab-group-yellow, #e9d38e); }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-folder-color="orange"] { --mozaika-folder-accent: var(--tab-group-orange, #ebb28d); }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-folder-color="pink"] { --mozaika-folder-accent: var(--tab-group-pink, #e9b0cd); }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-folder-color="red"] { --mozaika-folder-accent: var(--tab-group-red, #eba4a0); }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-folder-color="gray"] { --mozaika-folder-accent: var(--tab-group-gray, var(--md-sys-color-primary, #a8b7ff)); }
+          mozaika-folder {
             position: relative !important;
             display: flex !important;
             flex-direction: row !important;
@@ -23757,16 +29539,10 @@
               border-radius 180ms cubic-bezier(0.2, 0, 0, 1),
               transform 120ms cubic-bezier(0.2, 0, 0, 1) !important;
           }
-          mozaika-folder[mozaika-folder-color="blue"] { --mozaika-folder-accent: var(--tab-group-blue, #82b8ff); }
-          mozaika-folder[mozaika-folder-color="purple"] { --mozaika-folder-accent: var(--tab-group-purple, #d4afff); }
-          mozaika-folder[mozaika-folder-color="cyan"] { --mozaika-folder-accent: var(--tab-group-cyan, #5af0f5); }
-          mozaika-folder[mozaika-folder-color="green"] { --mozaika-folder-accent: var(--tab-group-green, #6df7a9); }
-          mozaika-folder[mozaika-folder-color="yellow"] { --mozaika-folder-accent: var(--tab-group-yellow, #ffe066); }
-          mozaika-folder[mozaika-folder-color="orange"] { --mozaika-folder-accent: var(--tab-group-orange, #ffac66); }
-          mozaika-folder[mozaika-folder-color="pink"] { --mozaika-folder-accent: var(--tab-group-pink, #ff94d2); }
-          mozaika-folder[mozaika-folder-color="red"] { --mozaika-folder-accent: var(--tab-group-red, #ff827a); }
-          mozaika-folder[mozaika-folder-color="gray"] { --mozaika-folder-accent: var(--tab-group-gray, var(--md-sys-color-primary, #a8b7ff)); }
-          mozaika-folder[mozaika-workspace-hidden="true"] {
+          mozaika-folder-toggle {
+            display: none !important;
+          }
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-workspace-hidden="true"] {
             display: none !important;
           }
           mozaika-folder[mozaika-folder-has-visible-tabs="false"],
@@ -23780,10 +29556,22 @@
           mozaika-folder:is(:hover, [dragover-folder-target="true"]) {
             background-color: var(--mozaika-folder-surface-header-hover) !important;
           }
+          mozaika-folder[dragover-folder-target="true"],
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder[dragover-folder-target="true"],
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder[dragover-folder-target="true"],
+          :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) mozaika-folder[dragover-folder-target="true"] {
+            box-shadow: inset 0 0 0 2px var(--mozaika-folder-accent, var(--md-sys-color-primary, #82b8ff)) !important;
+            transform: scale(1.04) !important;
+          }
+          mozaika-folder-toggle[dragover-folder-target="true"] {
+            background-color: var(--mozaika-folder-surface-header-hover) !important;
+            box-shadow: inset 0 0 0 2px var(--mozaika-folder-accent, var(--md-sys-color-primary, #82b8ff)) !important;
+          }
           mozaika-folder:active:not([dragover-folder-target="true"]) {
             transform: scale(0.985) !important;
           }
-          mozaika-folder:focus-visible {
+          mozaika-folder:focus-visible,
+          mozaika-folder-toggle:focus-visible {
             outline: 2px solid var(--mozaika-folder-accent, var(--md-sys-color-primary, #82b8ff)) !important;
             outline-offset: -2px !important;
           }
@@ -23802,9 +29590,12 @@
             text-overflow: ellipsis !important;
             white-space: nowrap !important;
             pointer-events: none !important;
+            position: relative !important;
+            z-index: 1 !important;
           }
           .mozaika-folder-icon-wrap {
             position: relative !important;
+            z-index: 1 !important;
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
@@ -23813,6 +29604,7 @@
             flex: 0 0 20px !important;
             color: var(--mozaika-folder-accent, var(--md-sys-color-primary, #82b8ff)) !important;
             pointer-events: none !important;
+            transition: transform 120ms cubic-bezier(0.2, 0, 0, 1) !important;
           }
           .mozaika-folder-svg {
             width: 19px !important;
@@ -23841,91 +29633,249 @@
             transform: perspective(70px) rotateX(-25deg) skewX(-6deg) scaleY(0.84) !important;
             transition: transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1), fill 200ms ease !important;
           }
-          mozaika-folder[collapsed] .mozaika-folder-sheet {
+          mozaika-folder[collapsed] .mozaika-folder-sheet,
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="false"] .mozaika-folder-sheet,
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="false"] .mozaika-folder-sheet {
             transform: translateY(1.8px) scale(0.84) !important;
             opacity: 0 !important;
           }
-          mozaika-folder[collapsed] .mozaika-folder-flap {
+          mozaika-folder[collapsed] .mozaika-folder-flap,
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="false"] .mozaika-folder-flap,
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="false"] .mozaika-folder-flap {
             transform: perspective(70px) rotateX(0deg) skewX(0deg) scaleY(1) !important;
           }
-          mozaika-folder[collapsed]:hover .mozaika-folder-flap {
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="true"] .mozaika-folder-sheet,
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="true"] .mozaika-folder-sheet {
+            transform: translateY(-2.4px) scale(1) !important;
+            opacity: 0.92 !important;
+          }
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="true"] .mozaika-folder-flap,
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="true"] .mozaika-folder-flap {
+            transform: perspective(70px) rotateX(-25deg) skewX(-6deg) scaleY(0.84) !important;
+          }
+          mozaika-folder[collapsed]:hover .mozaika-folder-flap,
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="false"]:hover .mozaika-folder-flap,
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="false"]:hover .mozaika-folder-flap {
             transform: perspective(70px) rotateX(-13deg) skewX(-3deg) scaleY(0.92) !important;
           }
-          mozaika-folder[collapsed]:hover .mozaika-folder-sheet {
+          mozaika-folder[collapsed]:hover .mozaika-folder-sheet,
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="false"]:hover .mozaika-folder-sheet,
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="false"]:hover .mozaika-folder-sheet {
             transform: translateY(-0.6px) scale(0.92) !important;
             opacity: 0.68 !important;
           }
+
+          /* ================================================================
+             VERTICAL SIDE RAIL: Connected Bento Pills (distinct from <tab-group> tray)
+             ================================================================ */
           :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) mozaika-folder,
           :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder {
-            width: 40px !important;
-            min-width: 40px !important;
-            max-width: 40px !important;
-            margin: 5px 8px 2px 8px !important;
-            padding: 5px 2px !important;
-            min-height: 30px !important;
+            width: var(--mozaika-rail-tile, 40px) !important;
+            min-width: var(--mozaika-rail-tile, 40px) !important;
+            max-width: var(--mozaika-rail-tile, 40px) !important;
+            margin: 5px var(--mozaika-rail-pad, 8px) 2px var(--mozaika-rail-pad, 8px) !important;
+            padding: 0 !important;
+            min-height: var(--mozaika-rail-tab-h, 36px) !important;
+            height: var(--mozaika-rail-tab-h, 36px) !important;
             justify-content: center !important;
             gap: 0 !important;
-            border-radius: 10px 10px 4px 4px !important;
+            background-color: var(--mozaika-folder-surface-header) !important;
+            border: none !important;
+            box-shadow: none !important;
+            border-radius: var(--mozaika-rail-radius, 12px) var(--mozaika-rail-radius, 12px) 4px 4px !important;
           }
-          :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) mozaika-folder:is([mozaika-folder-has-visible-tabs="false"], [mozaika-folder-next-is-split="true"]),
-          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder:is([mozaika-folder-has-visible-tabs="false"], [mozaika-folder-next-is-split="true"]) {
-            border-radius: 12px !important;
+          :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) mozaika-folder[mozaika-folder-has-visible-tabs="false"]:not([mozaika-folder-has-toggle="true"]),
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder[mozaika-folder-has-visible-tabs="false"]:not([mozaika-folder-has-toggle="true"]) {
+            margin: 5px var(--mozaika-rail-pad, 8px) !important;
+            border-radius: var(--mozaika-rail-radius, 12px) !important;
           }
-          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder[mozaika-folder-has-selected="true"] {
-            box-shadow: inset 0 0 0 1.5px var(--mozaika-folder-accent, var(--md-sys-color-primary, #82b8ff)) !important;
+          :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) mozaika-folder:is(:hover, [dragover-folder-target="true"]),
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder:is(:hover, [dragover-folder-target="true"]) {
+            background-color: var(--mozaika-folder-surface-header-hover) !important;
+          }
+          :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) mozaika-folder .mozaika-folder-icon-wrap,
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder .mozaika-folder-icon-wrap {
+            width: var(--mozaika-rail-icon, 16px) !important;
+            height: var(--mozaika-rail-icon, 16px) !important;
+            flex: 0 0 var(--mozaika-rail-icon, 16px) !important;
+          }
+          :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) mozaika-folder .mozaika-folder-svg,
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder .mozaika-folder-svg {
+            width: var(--mozaika-rail-icon, 16px) !important;
+            height: var(--mozaika-rail-icon, 16px) !important;
           }
           :host([orient="vertical"]:not([mozaika-sidebar-expanded="true"])) mozaika-folder > .mozaika-folder-label,
           :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder > .mozaika-folder-label {
             display: none !important;
           }
-          /* Horizontal Top / Bottom inline folders & Horizontal Icon Rail chips */
-          :host([orient="horizontal"]) mozaika-folder {
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder-toggle[data-visible="true"]:not([mozaika-workspace-hidden="true"]) {
+            position: relative !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: var(--mozaika-rail-tile, 40px) !important;
+            min-width: var(--mozaika-rail-tile, 40px) !important;
+            max-width: var(--mozaika-rail-tile, 40px) !important;
+            height: var(--mozaika-rail-group-over-h, 20px) !important;
+            min-height: var(--mozaika-rail-group-over-h, 20px) !important;
+            margin: 0 var(--mozaika-rail-pad, 8px) 5px var(--mozaika-rail-pad, 8px) !important;
+            padding: 0 !important;
+            background-color: var(--mozaika-folder-surface-opened) !important;
+            border: none !important;
+            border-radius: 4px 4px var(--mozaika-rail-radius, 12px) var(--mozaika-rail-radius, 12px) !important;
+            box-sizing: border-box !important;
+            cursor: pointer !important;
+            user-select: none !important;
+            flex-shrink: 0 !important;
+            order: var(--mozaika-folder-order, 12) !important;
+            transition: background-color 140ms ease, transform 120ms cubic-bezier(0.2, 0, 0, 1) !important;
+          }
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder-toggle[data-visible="true"]:hover {
+            background-color: var(--mozaika-folder-surface-header-hover) !important;
+          }
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder-toggle .mozaika-folder-toggle-svg {
+            transform: rotate(90deg) !important;
+          }
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) mozaika-folder-toggle[data-rail-hidden="true"] .mozaika-folder-toggle-svg {
+            transform: rotate(-90deg) !important;
+          }
+
+          /* ================================================================
+             HORIZONTAL EXPANDED & HORIZONTAL RAIL: Connected Bento Pills
+             ================================================================ */
+          :host([orient="horizontal"]) mozaika-folder:not([mozaika-workspace-hidden="true"]) {
             display: flex !important;
             flex-direction: row !important;
             align-items: center !important;
             justify-content: center !important;
             gap: 7px !important;
-            height: 38px !important;
-            min-height: 38px !important;
-            max-height: 38px !important;
+            height: var(--mozaika-hbar-item, 38px) !important;
+            min-height: var(--mozaika-hbar-item, 38px) !important;
+            max-height: var(--mozaika-hbar-item, 38px) !important;
             width: auto !important;
             max-width: 164px !important;
             margin: 0 4px 0 0 !important;
             padding: 0 12px !important;
-            border-radius: 12px !important;
-            font-size: 13px !important;
+            border-radius: var(--mozaika-hbar-radius, 12px) !important;
+            font-size: var(--mozaika-hbar-label-size, 13px) !important;
             align-self: center !important;
             flex-shrink: 0 !important;
             app-region: no-drag !important;
             -webkit-app-region: no-drag !important;
             -moz-window-dragging: no-drag !important;
+            order: var(--mozaika-folder-order, 10) !important;
+          }
+          :host([orient="horizontal"]:not([mozaika-has-folders="true"])) mozaika-folder {
             order: calc(var(--mozaika-folder-order, 10) - 1000) !important;
           }
-          :host([orient="horizontal"]) mozaika-folder * {
+          :host([orient="horizontal"]) mozaika-folder > .mozaika-folder-label {
+            font-size: var(--mozaika-hbar-label-size, 13px) !important;
+          }
+          :host([orient="horizontal"]) mozaika-folder *,
+          :host([orient="horizontal"]) mozaika-folder-toggle,
+          :host([orient="horizontal"]) mozaika-folder-toggle * {
             app-region: no-drag !important;
             -webkit-app-region: no-drag !important;
             -moz-window-dragging: no-drag !important;
           }
+          :host([orient="horizontal"]) mozaika-folder .mozaika-folder-icon-wrap {
+            width: var(--mozaika-hbar-icon, 18px) !important;
+            height: var(--mozaika-hbar-icon, 18px) !important;
+            flex: 0 0 var(--mozaika-hbar-icon, 18px) !important;
+          }
           :host([orient="horizontal"]) mozaika-folder .mozaika-folder-icon-wrap svg {
-            width: 18px !important;
-            height: 18px !important;
+            width: var(--mozaika-hbar-icon, 18px) !important;
+            height: var(--mozaika-hbar-icon, 18px) !important;
           }
           :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder {
-            width: 40px !important;
-            min-width: 40px !important;
-            max-width: 40px !important;
+            width: var(--mozaika-hrail-tab-w, 40px) !important;
+            min-width: var(--mozaika-hrail-tab-w, 40px) !important;
+            max-width: var(--mozaika-hrail-tab-w, 40px) !important;
+            height: var(--mozaika-hbar-item, 38px) !important;
+            min-height: var(--mozaika-hbar-item, 38px) !important;
+            max-height: var(--mozaika-hbar-item, 38px) !important;
+            margin: 0 2px !important;
             padding: 0 !important;
             gap: 0 !important;
-            border-radius: 12px !important;
+            background-color: var(--mozaika-folder-surface-header) !important;
+            border: none !important;
+            border-radius: var(--mozaika-hbar-radius, 12px) !important;
+            box-shadow: none !important;
           }
-          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder > .mozaika-folder-label {
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder:is([mozaika-folder-has-visible-tabs="true"], [mozaika-folder-has-toggle="true"]) {
+            margin: 0 2px 0 2px !important;
+            border-radius: var(--mozaika-hbar-radius, 12px) 4px 4px var(--mozaika-hbar-radius, 12px) !important;
+          }
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder:is(:hover, [dragover-folder-target="true"]) {
+            background-color: var(--mozaika-folder-surface-header-hover) !important;
+          }
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder > :is(.mozaika-folder-label, .mozaika-folder-actions) {
             display: none !important;
           }
-          :host([orient="horizontal"]) mozaika-folder[mozaika-folder-has-selected="true"] {
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder-toggle[data-visible="true"]:not([mozaika-workspace-hidden="true"]) {
+            position: relative !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: var(--mozaika-hrail-folder-toggle-w, 26px) !important;
+            min-width: var(--mozaika-hrail-folder-toggle-w, 26px) !important;
+            max-width: var(--mozaika-hrail-folder-toggle-w, 26px) !important;
+            height: var(--mozaika-hbar-item, 38px) !important;
+            min-height: var(--mozaika-hbar-item, 38px) !important;
+            max-height: var(--mozaika-hbar-item, 38px) !important;
+            margin: 0 4px 0 0 !important;
+            padding: 0 !important;
+            background-color: var(--mozaika-folder-surface-opened) !important;
+            border: none !important;
+            border-radius: 4px var(--mozaika-hbar-radius, 12px) var(--mozaika-hbar-radius, 12px) 4px !important;
+            box-sizing: border-box !important;
+            align-self: center !important;
+            cursor: pointer !important;
+            user-select: none !important;
+            flex-shrink: 0 !important;
+            order: var(--mozaika-folder-order, 12) !important;
+            transition: background-color 140ms ease, transform 120ms cubic-bezier(0.2, 0, 0, 1) !important;
+          }
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) mozaika-folder-toggle[data-visible="true"]:hover {
+            background-color: var(--mozaika-folder-surface-header-hover) !important;
+          }
+          .mozaika-folder-toggle-svg {
+            position: relative !important;
+            z-index: 1 !important;
+            width: 13px !important;
+            height: 13px !important;
+            color: var(--md-sys-color-on-surface-variant, #d8d5e0) !important;
+            pointer-events: none !important;
+            transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms ease !important;
+          }
+          mozaika-folder-toggle:hover .mozaika-folder-toggle-svg {
+            color: var(--md-sys-color-on-surface, #ffffff) !important;
+          }
+          mozaika-folder-toggle[data-rail-hidden="true"] .mozaika-folder-toggle-svg {
+            transform: rotate(180deg) !important;
+          }
+          :host([orient="horizontal"]:not([mozaika-tabbar-rail="true"])) mozaika-folder[mozaika-folder-has-selected="true"] {
             box-shadow: inset 0 0 0 1.5px var(--mozaika-folder-accent, var(--md-sys-color-primary, #82b8ff)) !important;
           }
+          /* Authoritative final workspace-hiding rule inside shadow DOM */
+          :is(mozaika-folder, mozaika-folder-toggle)[mozaika-workspace-hidden="true"],
+          :host([orient="vertical"]) :is(mozaika-folder, mozaika-folder-toggle)[mozaika-workspace-hidden="true"],
+          :host([orient="vertical"][mozaika-rail-collapsed="true"]) :is(mozaika-folder, mozaika-folder-toggle)[mozaika-workspace-hidden="true"],
+          :host([orient="horizontal"]) :is(mozaika-folder, mozaika-folder-toggle)[mozaika-workspace-hidden="true"],
+          :host([orient="horizontal"][mozaika-tabbar-rail="true"]) :is(mozaika-folder, mozaika-folder-toggle)[mozaika-workspace-hidden="true"] {
+            display: none !important;
+            visibility: hidden !important;
+            pointer-events: none !important;
+          }
         `;
+      let styleEl = shadow.getElementById?.("mozaika-folders-shadow-style");
+      if (!styleEl) {
+        styleEl = this.doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
+        styleEl.id = "mozaika-folders-shadow-style";
+        styleEl.textContent = cssText;
         shadow.appendChild(styleEl);
+      } else if (styleEl.textContent !== cssText) {
+        styleEl.textContent = cssText;
       }
     }
 
@@ -23952,10 +29902,10 @@
         el.appendChild(labelEl);
       }
 
-      const targetOrderVal = 10 + orderIdx * 2;
+      const targetOrderVal = 10 + orderIdx * 4;
       const anchor = Array.from(host.children || []).find((ch) => {
         if (!ch || ch === el) return false;
-        if (ch.localName === "mozaika-folder") {
+        if (ch.localName === "mozaika-folder" || ch.localName === "mozaika-folder-toggle") {
           const ord = Number.parseInt(
             ch.style?.getPropertyValue?.("--mozaika-folder-order") || ch.style?.order || "10",
             10
@@ -23988,17 +29938,22 @@
       el.label = folder.name || "Folder";
       el.color = colorCode;
       el.collapsed = Boolean(folder.collapsed);
+      if (this.isWorkspacesEnabled?.() && folder.workspaceId && folder.workspaceId !== this.getActiveWorkspaceId?.()) {
+        el.setAttribute("mozaika-workspace-hidden", "true");
+      } else {
+        el.removeAttribute?.("mozaika-workspace-hidden");
+      }
       if (folder.collapsed) {
         el.setAttribute("collapsed", "true");
       } else {
         el.removeAttribute?.("collapsed");
       }
       el.style?.setProperty?.("--tab-group-color", `var(--tab-group-${colorCode})`);
-      el.style?.setProperty?.("--mozaika-folder-order", String(10 + orderIdx * 2));
+      el.style?.setProperty?.("--mozaika-folder-order", String(targetOrderVal));
       if (host.shadowRoot === undefined && this.win.gBrowser?.tabContainer?.arrowScrollbox?.shadowRoot) {
-        el.style.order = String(10 + orderIdx * 2);
+        el.style.order = String(targetOrderVal);
       } else if (el.style) {
-        el.style.order = String(10 + orderIdx * 2);
+        el.style.order = String(targetOrderVal);
       }
 
       const labelSpan = el.querySelector?.(".mozaika-folder-label");
@@ -24012,15 +29967,23 @@
           if (e.button !== 0) return;
           e.preventDefault?.();
           e.stopPropagation?.();
+          if (this.win.gBrowser?.tabContainer) {
+            this.win.gBrowser.tabContainer._blockDblClick = true;
+          }
           const curFolder = this.getFolderById(folder.id);
           if (!curFolder) return;
-          if (
-            this.isRailCollapsedMode() ||
-            (!this.isVerticalTabsEnabled() && this.getHorizontalTabbarMode() === "rail")
-          ) {
+          if (this.isAnyRailFolderMode?.()) {
             this.toggleRailFolderPopover(el, el);
           } else {
             this.toggleFolderCollapsed(curFolder.id);
+          }
+        });
+        el.addEventListener?.("dblclick", (e) => {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          e.stopImmediatePropagation?.();
+          if (this.win.gBrowser?.tabContainer) {
+            this.win.gBrowser.tabContainer._blockDblClick = true;
           }
         });
         el.addEventListener?.("auxclick", (e) => {
@@ -24071,9 +30034,14 @@
         el.addEventListener?.("drop", (e) => {
           e.preventDefault?.();
           e.stopPropagation?.();
+          if (typeof e.stopImmediatePropagation === "function") {
+            e.stopImmediatePropagation();
+          }
           el.removeAttribute?.("dragover-folder-target");
           this._sidebarDropFolderEl = null;
           this._sidebarDropFolderId = null;
+          this._isDroppingTab = true;
+          this._dropCompletedAt = Date.now();
           const dragged =
             this._splitReorderDrag?.wrapper ||
             this._draggedTab ||
@@ -24081,8 +30049,197 @@
               ? this.resolveDraggedEssentialTab?.(this._draggedEssentialAppId)
               : null);
           this._draggedEssentialAppId = null;
+          this.cleanupNativeTabDragState?.(dragged);
           if (dragged) {
-            this.addTabToFolder(dragged, folder.id);
+            this.addTabToFolder(dragged, folder.id, { revealInRail: true });
+          }
+          this.resetTabDragState?.();
+          this.repairVerticalTabStripOrder?.();
+        });
+      }
+
+      return el;
+    }
+
+    createFolderToggleChevronSVG() {
+      const doc = this.doc;
+      const SVG_NS = "http://www.w3.org/2000/svg";
+      const makeSvg = (tag, attrs = {}) => {
+        const node =
+          typeof doc.createElementNS === "function"
+            ? doc.createElementNS(SVG_NS, tag)
+            : doc.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          node.setAttribute?.(k, String(v));
+        }
+        return node;
+      };
+      const svg = makeSvg("svg", {
+        class: "mozaika-folder-toggle-svg",
+        viewBox: "0 0 16 16",
+        width: "13",
+        height: "13",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.9",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": "true",
+      });
+      const path = makeSvg("path", { d: "M9.8 4.2L6 8l3.8 3.8" });
+      svg.appendChild(path);
+      return svg;
+    }
+
+    ensureFolderToggleElement(folder, orderIdx = 0, { visible = false, hiddenCount = 0, railHidden = false } = {}) {
+      if (!folder || !folder.id) return null;
+      const host = this.getFolderHeaderHost();
+      if (!host) return null;
+      this.ensureFolderShadowStyles();
+
+      let el = this.getFolderToggleElementById(folder.id);
+      if (!el) {
+        if (!visible) return null;
+        el = this.createHTML("mozaika-folder-toggle");
+        el.id = `mozaika-folder-toggle-${folder.id}`;
+        el.className = "mozaika-folder-toggle";
+        el.setAttribute("role", "button");
+        el.setAttribute("tabindex", "0");
+        el.setAttribute("data-folder-id", folder.id);
+        el.appendChild(this.createFolderToggleChevronSVG());
+      }
+
+      const targetOrderVal = 10 + orderIdx * 4 + 2;
+      const anchor = Array.from(host.children || []).find((ch) => {
+        if (!ch || ch === el) return false;
+        if (ch.localName === "mozaika-folder" || ch.localName === "mozaika-folder-toggle") {
+          const ord = Number.parseInt(
+            ch.style?.getPropertyValue?.("--mozaika-folder-order") || ch.style?.order || "10",
+            10
+          );
+          return Number.isFinite(ord) && ord > targetOrderVal;
+        }
+        return (
+          ch.id === "mozaika-vertical-home-wrap" ||
+          ch.getAttribute?.("part") === "items-wrapper" ||
+          ch.localName === "slot" ||
+          ch.localName === "tab" ||
+          ch.localName === "tab-split-view-wrapper" ||
+          ch.localName === "tab-group" ||
+          ch.id === "tabbrowser-arrowscrollbox-periphery"
+        );
+      });
+      if (anchor && typeof host.insertBefore === "function") {
+        if (el.parentElement !== host || el.nextElementSibling !== anchor) {
+          host.insertBefore(el, anchor);
+        }
+      } else if (el.parentElement !== host) {
+        host.appendChild(el);
+      }
+
+      const colorCode = this._normalizeFolderColor(folder.color);
+      const count = Math.max(0, Number(hiddenCount) || 0);
+      const isHidden = Boolean(railHidden);
+      const tipText = isHidden
+        ? `Show ${count} hidden ${count === 1 ? "tab" : "tabs"}`
+        : `Hide ${count} open ${count === 1 ? "tab" : "tabs"}`;
+      el.setAttribute("data-folder-id", folder.id);
+      el.setAttribute("mozaika-folder-color", colorCode);
+      el.setAttribute("data-visible", visible ? "true" : "false");
+      el.setAttribute("data-rail-hidden", isHidden ? "true" : "false");
+      el.setAttribute("data-hidden-count", String(count));
+      el.setAttribute("aria-expanded", isHidden ? "false" : "true");
+      el.setAttribute("aria-label", tipText);
+      el.setAttribute("title", tipText);
+      if (this.isWorkspacesEnabled?.() && folder.workspaceId && folder.workspaceId !== this.getActiveWorkspaceId?.()) {
+        el.setAttribute("mozaika-workspace-hidden", "true");
+      } else {
+        el.removeAttribute?.("mozaika-workspace-hidden");
+      }
+      el.style?.setProperty?.("--tab-group-color", `var(--tab-group-${colorCode})`);
+      el.style?.setProperty?.("--mozaika-folder-order", String(targetOrderVal));
+      if (el.style) {
+        el.style.order = String(targetOrderVal);
+      }
+
+      if (!el._mozaikaFolderToggleBound) {
+        el._mozaikaFolderToggleBound = true;
+        el.addEventListener?.("click", (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          if (this.win.gBrowser?.tabContainer) {
+            this.win.gBrowser.tabContainer._blockDblClick = true;
+          }
+          this.closeRailFolderPopover?.();
+          this.toggleFolderRailHidden(folder.id);
+        });
+        el.addEventListener?.("dblclick", (e) => {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          e.stopImmediatePropagation?.();
+        });
+        el.addEventListener?.("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault?.();
+            e.stopPropagation?.();
+            this.closeRailFolderPopover?.();
+            this.toggleFolderRailHidden(folder.id);
+          }
+        });
+        el.addEventListener?.("dragover", (e) => {
+          const dt = e.dataTransfer;
+          const types = dt?.types ? Array.from(dt.types) : [];
+          const hasTabDrag =
+            Boolean(this._draggedTab) ||
+            Boolean(this._draggedEssentialAppId) ||
+            Boolean(this._splitReorderDrag) ||
+            types.includes("text/x-moz-tab") ||
+            types.includes("application/x-moz-tabbrowser-tab") ||
+            types.includes("text/x-mozaika-essential-app");
+          if (!hasTabDrag) return;
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          if (dt) dt.dropEffect = "move";
+          const headerEl = this.getFolderElementById?.(folder.id) || el;
+          this._sidebarDropFolderId = folder.id;
+          this._sidebarDropFolderEl = headerEl;
+          headerEl.setAttribute?.("dragover-folder-target", "true");
+          el.setAttribute?.("dragover-folder-target", "true");
+        });
+        el.addEventListener?.("dragleave", (e) => {
+          const rel = e.relatedTarget;
+          if (!rel || !el.contains?.(rel)) {
+            el.removeAttribute?.("dragover-folder-target");
+            const headerEl = this.getFolderElementById?.(folder.id);
+            if (headerEl && (!rel || !headerEl.contains?.(rel))) {
+              headerEl.removeAttribute?.("dragover-folder-target");
+              if (this._sidebarDropFolderEl === headerEl) {
+                this._sidebarDropFolderEl = null;
+                this._sidebarDropFolderId = null;
+              }
+            }
+          }
+        });
+        el.addEventListener?.("drop", (e) => {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          if (typeof e.stopImmediatePropagation === "function") {
+            e.stopImmediatePropagation();
+          }
+          this.clearFolderDropTargetHighlight?.();
+          this._isDroppingTab = true;
+          this._dropCompletedAt = Date.now();
+          const dragged =
+            this._splitReorderDrag?.wrapper ||
+            this._draggedTab ||
+            (this._draggedEssentialAppId
+              ? this.resolveDraggedEssentialTab?.(this._draggedEssentialAppId)
+              : null);
+          this._draggedEssentialAppId = null;
+          this.cleanupNativeTabDragState?.(dragged);
+          if (dragged) {
+            this.addTabToFolder(dragged, folder.id, { revealInRail: true });
           }
           this.resetTabDragState?.();
           this.repairVerticalTabStripOrder?.();
@@ -24121,6 +30278,7 @@
         name: String(name || "New Folder").trim() || "New Folder",
         color: this._normalizeFolderColor(color || this._pickNextFolderColor()),
         collapsed: Boolean(collapsed),
+        railHidden: false,
         workspaceId: String(resolvedWs),
         order: maxOrder + 1,
         createdAt: Date.now(),
@@ -24189,6 +30347,80 @@
       return this.setFolderCollapsed(folder.id, !folder.collapsed, { animate: true });
     }
 
+    _isTabSelectedOrActive(tab) {
+      return Boolean(
+        tab &&
+          (tab.selected ||
+            tab.visuallySelected ||
+            tab.multiselected ||
+            tab.hasAttribute?.("selected") ||
+            tab.hasAttribute?.("visuallyselected") ||
+            tab.hasAttribute?.("multiselected"))
+      );
+    }
+
+    _getFolderHideableOpenTopItems(folderOrId) {
+      const fid = typeof folderOrId === "string" ? folderOrId : this.getFolderById(folderOrId)?.id || "";
+      if (!fid) return [];
+      const topItems = this.getFolderTopItems(fid);
+      return topItems.filter((el) => {
+        if (!el || el.closing || el.getAttribute?.("mozaika-workspace-hidden") === "true") {
+          return false;
+        }
+        if (el.localName === "tab-split-view-wrapper") {
+          const splitTabs = Array.from(el.children || []).filter((c) => c?.localName === "tab" && !c.closing);
+          if (!splitTabs.length) return false;
+          if (splitTabs.some((t) => this._isTabSelectedOrActive(t))) return false;
+          return splitTabs.some((t) => !this.isTabUnloaded(t));
+        }
+        if (el.localName === "tab") {
+          if (this._isTabSelectedOrActive(el)) return false;
+          return !this.isTabUnloaded(el);
+        }
+        return false;
+      });
+    }
+
+    setFolderRailHidden(folderOrId, hidden, { animate = true } = {}) {
+      const folder = this.getFolderById(folderOrId);
+      if (!folder) return false;
+      const next = Boolean(hidden);
+      const hideableMembers = this._getFolderHideableOpenTopItems(folder.id);
+      if (next && hideableMembers.length === 0) {
+        if (folder.railHidden) {
+          folder.railHidden = false;
+          this.saveFolderCatalog();
+          this.syncFolderVisibilityState(folder.id);
+        }
+        return false;
+      }
+      if (folder.railHidden === next) return true;
+      folder.railHidden = next;
+      this.saveFolderCatalog();
+      if (next) {
+        for (const item of hideableMembers) {
+          item?.removeAttribute?.("mozaika-rail-prox");
+          if (item?.localName === "tab-split-view-wrapper") {
+            for (const c of Array.from(item.children || [])) {
+              c?.removeAttribute?.("mozaika-rail-prox");
+            }
+          }
+        }
+      }
+      this.syncFolderVisibilityState(folder.id);
+      if (animate && hideableMembers.length > 0) {
+        this.animateFolderRailHideTransition(folder.id, hideableMembers, next ? "collapse" : "expand");
+      }
+      this.scheduleSessionFlush();
+      return true;
+    }
+
+    toggleFolderRailHidden(folderOrId) {
+      const folder = this.getFolderById(folderOrId);
+      if (!folder) return false;
+      return this.setFolderRailHidden(folder.id, !folder.railHidden, { animate: true });
+    }
+
     updateFolderWorkspace(folderOrId, workspaceId) {
       const folder = this.getFolderById(folderOrId);
       if (!folder || !workspaceId) return false;
@@ -24236,6 +30468,8 @@
         tab.removeAttribute?.("mozaika-folder-id");
         tab.removeAttribute?.("mozaika-folder-color");
         tab.removeAttribute?.("mozaika-folder-collapsed");
+        tab.removeAttribute?.("mozaika-folder-rail-hidden");
+        tab.removeAttribute?.("mozaika-folder-tray-end");
         tab.removeAttribute?.("mozaika-folder-first");
         tab.removeAttribute?.("mozaika-folder-last");
         tab.removeAttribute?.("mozaika-folder-after-split");
@@ -24262,7 +30496,7 @@
       );
     }
 
-    addTabsToFolder(tabsOrWrappers, folderOrId, { skipMove = false, skipSync = false } = {}) {
+    addTabsToFolder(tabsOrWrappers, folderOrId, { skipMove = false, skipSync = false, revealInRail = false } = {}) {
       const folder = this.getFolderById(folderOrId);
       if (!folder) return false;
       const items = Array.isArray(tabsOrWrappers) ? tabsOrWrappers : [tabsOrWrappers];
@@ -24293,6 +30527,11 @@
           !t._mozaikaPinnedTab
       );
       if (uniqueTabs.length === 0) return false;
+
+      if (folder.railHidden && (revealInRail || this.isAnyRailFolderMode?.())) {
+        folder.railHidden = false;
+        this.saveFolderCatalog();
+      }
 
       const gBrowser = this.win.gBrowser;
       for (const t of uniqueTabs) {
@@ -24342,6 +30581,8 @@
         tabOrWrapper.removeAttribute?.("mozaika-folder-id");
         tabOrWrapper.removeAttribute?.("mozaika-folder-color");
         tabOrWrapper.removeAttribute?.("mozaika-folder-collapsed");
+        tabOrWrapper.removeAttribute?.("mozaika-folder-rail-hidden");
+        tabOrWrapper.removeAttribute?.("mozaika-folder-tray-end");
         tabOrWrapper.removeAttribute?.("mozaika-folder-first");
         tabOrWrapper.removeAttribute?.("mozaika-folder-last");
         tabOrWrapper.style?.removeProperty?.("--mozaika-folder-order");
@@ -24352,6 +30593,8 @@
           sv.removeAttribute?.("mozaika-folder-id");
           sv.removeAttribute?.("mozaika-folder-color");
           sv.removeAttribute?.("mozaika-folder-collapsed");
+          sv.removeAttribute?.("mozaika-folder-rail-hidden");
+          sv.removeAttribute?.("mozaika-folder-tray-end");
           sv.removeAttribute?.("mozaika-folder-first");
           sv.removeAttribute?.("mozaika-folder-last");
           sv.style?.removeProperty?.("--mozaika-folder-order");
@@ -24419,6 +30662,8 @@
 
       const headerEl = this.getFolderElementById(fid);
       headerEl?.remove?.();
+      const toggleEl = this.getFolderToggleElementById(fid);
+      toggleEl?.remove?.();
 
       const editorPop = this.doc?.getElementById?.("mozaika-folder-editor-popover");
       if (editorPop && this._folderEditorTargetId === fid) {
@@ -24471,6 +30716,10 @@
         newTab = gBrowser.addTab("about:newtab", opts);
       }
       if (newTab) {
+        if (folder.railHidden) {
+          folder.railHidden = false;
+          this.saveFolderCatalog();
+        }
         this.setTabWorkspaceId?.(newTab, folder.workspaceId);
         this.addTabToFolder(newTab, folder.id);
         gBrowser.selectedTab = newTab;
@@ -24533,6 +30782,7 @@
       if (!folder) return;
 
       this.closeFolderEditorPopover();
+      this.closeNewTabContextMenu?.();
       this.closeRailFolderPopover?.();
       this.closeRailSpacesPopover?.();
       this.closeWorkspaceEditorPopover?.();
@@ -24564,7 +30814,7 @@
 
       const tabs = this.getFolderTabs(folder.id, { includeHidden: true });
       const loadedCount = tabs.filter((t) => t && !t.closing && !this.isTabUnloaded(t)).length;
-      const isRail = Boolean(this.isRailCollapsedMode?.());
+      const isRail = Boolean(this.isAnyRailFolderMode?.());
       const isCollapsed = Boolean(folder.collapsed);
       const workspaces = this.isWorkspacesEnabled?.() ? this.getWorkspaces?.() || [] : [];
       const folderColor = this._normalizeFolderColor(folder.color);
@@ -24705,6 +30955,11 @@
         y = Math.max(8, Math.min(y, Math.max(8, winH - menuH - 10)));
         menu.style.left = `${Math.round(x)}px`;
         menu.style.top = `${Math.round(y)}px`;
+        this.applyPopoverOrigin(
+          menu,
+          typeof eventOrAnchor?.clientX === "number" ? eventOrAnchor : resolvedAnchor,
+          { fallbackWidth: menuW, fallbackHeight: menuH, isContextMenu: true }
+        );
         return { x, y };
       };
       const placedPos = positionMenu();
@@ -24818,6 +31073,7 @@
       const pop = this.ensureFolderEditorPopoverDOM();
       if (!pop) return;
       this.closeFolderContextMenu();
+      this.closeNewTabContextMenu?.();
       this.closeRailFolderPopover?.();
       this.closeRailSpacesPopover?.();
       this.closeWorkspaceEditorPopover?.();
@@ -24851,6 +31107,7 @@
         const topPos = rect ? Math.max(48, Math.min(Math.round(rect.top), Math.max(48, winH - 320))) : 80;
         pop.style.left = `${leftPos}px`;
         pop.style.top = `${topPos}px`;
+        this.applyPopoverOrigin(pop, anchor, { fallbackWidth: 248, fallbackHeight: 240 });
       }
 
       const tabs = this.getFolderTabs(folder.id, { includeHidden: true });
@@ -24871,8 +31128,8 @@
           <div class="mozaika-folder-editor-actions">
             <button type="button" class="mozaika-folder-editor-action" id="mozaika-folder-act-newtab">New Tab in Folder</button>
             <button type="button" class="mozaika-folder-editor-action" id="mozaika-folder-act-unload"${loadedCount === 0 ? " disabled" : ""}>Unload Inactive Tabs</button>
-            <button type="button" class="mozaika-folder-editor-action" id="mozaika-folder-act-ungroup">Ungroup Folder</button>
-            <button type="button" class="mozaika-folder-editor-action danger" id="mozaika-folder-act-delete">Delete Folder &amp; Tabs</button>
+            ${tabs.length > 0 ? `<button type="button" class="mozaika-folder-editor-action" id="mozaika-folder-act-ungroup">Ungroup Folder</button>` : ""}
+            <button type="button" class="mozaika-folder-editor-action danger" id="mozaika-folder-act-delete">${tabs.length > 0 ? "Delete Folder &amp; Tabs" : "Delete Folder"}</button>
           </div>
         `
       );
@@ -25290,6 +31547,18 @@
           }
           const movedTab = e?.target;
           if (movedTab?.localName === "tab" && !this._isRestoringFolderSplits) {
+            // If a tab drag just finished via native drop (which fires TabMove BEFORE dragend),
+            // commit any pending folder add/remove BEFORE syncFolderPlacementAboveHome reorders tabs!
+            const isDraggedMatch = Boolean(
+              this._pendingFolderDropAction &&
+                this._draggedTab &&
+                (movedTab === this._draggedTab ||
+                  movedTab.splitview === this._draggedTab ||
+                  movedTab === this._draggedTab.splitview)
+            );
+            if (isDraggedMatch) {
+              this.commitPendingFolderDrop(movedTab);
+            }
             const fid = this.getTabFolderId(movedTab);
             if (fid) {
               // If user dragged a folder tab directly after an unfoldered tab, leave the folder cleanly
@@ -25302,11 +31571,23 @@
             }
           }
           this.syncFolderPlacementAboveHome();
+          this.invalidateDragElementsCache?.();
         };
         this._boundFolderGroupChange = (e) => {
           const isRestoring = Boolean(
             this._isRestoringSession || (this._sessionRestoreAddTabDepth || 0) > 0
           );
+          if (e?.type === "TabGroupCreate" && !isRestoring && this.isWorkspacesEnabled()) {
+            const createdGrp =
+              e?.target?.localName === "tab-group"
+                ? e.target
+                : e?.target?.closest?.("tab-group") || null;
+            if (createdGrp) {
+              const activeWsId = this.getActiveWorkspaceId();
+              createdGrp._mozaikaWorkspaceId = activeWsId;
+              createdGrp.setAttribute?.("mozaika-ws", activeWsId);
+            }
+          }
           if (e?.type === "TabGrouped" && !isRestoring) {
             const groupedTarget = e?.target;
             if (groupedTarget?.localName === "tab" && this.getTabFolderId?.(groupedTarget)) {
@@ -25318,6 +31599,23 @@
             ) {
               this.removeTabFromFolder?.(groupedTarget, { skipMove: true, skipSync: true });
               this.syncAllFolders?.();
+            }
+          }
+          if (e?.type === "TabGroupUpdate") {
+            const updatedGrp =
+              e?.target?.localName === "tab-group"
+                ? e.target
+                : e?.target?.closest?.("tab-group") || null;
+            if (
+              updatedGrp &&
+              (updatedGrp._mozaikaWorkspaceId || updatedGrp.hasAttribute?.("mozaika-ws")) &&
+              (updatedGrp.hasAttribute?.("mozaika-tg-anim") ||
+                updatedGrp.hasAttribute?.("collapsed") ||
+                !isRestoring)
+            ) {
+              // Collapse/expand/label/color updates on an already-assigned group never change workspace
+              // membership or folder close buttons; skip synchronous full-tabbar scans on the animation frame!
+              return;
             }
           }
           if (!isRestoring && this.isWorkspacesEnabled()) {
@@ -25342,6 +31640,7 @@
           this.syncAllFolderVisibilityStates();
           if (e?.type === "TabClose") {
             this.syncFolderPlacementAboveHome();
+            this.syncAllTabGroupPeekStates();
           }
         };
         this._boundSSWindowRestoring = () => {
@@ -25383,6 +31682,9 @@
             this.clearStartupRestoreGuard?.({ clearBootSnapshot: false });
           }
           this.reconcileHomeTabs?.({ fromStartup: true });
+          if (event?.type !== "SSTabRestored") {
+            this.restoreStartupSelectedTabFromSnapshot?.();
+          }
           if (this.isWorkspacesEnabled()) {
             this.applyWorkspaceTabVisibility();
             this.renderWorkspacesBar();
@@ -25404,6 +31706,7 @@
               }
               this.restoreFolderSplitViewsFromPersistence();
               this.recoverExistingSplitPanelsOnInit();
+              this.reunloadAccidentalStartupFolderTabs?.();
               this.syncAllFolders();
               this.syncAllTabCloseButtons();
               this.syncWithActiveBrowserState?.({ animate: false });
@@ -25411,9 +31714,41 @@
           }
         };
 
+        this._boundTabGroupExpandAnim = (e) => {
+          const grp = e?.target?.localName === "tab-group" ? e.target : e?.target?.closest?.("tab-group");
+          if (grp) {
+            this.clearTabGroupPeek(grp);
+            this.animateTabGroupTransition(grp, "expand");
+          }
+        };
+        this._boundTabGroupCollapseAnim = (e) => {
+          const grp = e?.target?.localName === "tab-group" ? e.target : e?.target?.closest?.("tab-group");
+          if (grp) {
+            if (grp.collapsedByDrag || grp._mozaikaSuppressNextPeek) {
+              grp._mozaikaSuppressNextPeek = false;
+              this.clearTabGroupPeek(grp);
+            } else if (grp.getAttribute?.("mozaika-tg-peek") !== "true") {
+              const items = this.getTabGroupDirectItems(grp);
+              const gBrowser = this.win?.gBrowser;
+              const hasActive = Boolean(
+                grp.hasAttribute?.("hasactivetab") ||
+                  Array.from(grp.tabs || []).some((t) => t === gBrowser?.selectedTab)
+              );
+              if (items.length >= 2 || hasActive) {
+                const peekTab = this.resolveTabGroupLastUsedTab(grp);
+                if (peekTab) {
+                  this.applyTabGroupPeekItem(grp, peekTab);
+                }
+              }
+            }
+            this.animateTabGroupTransition(grp, "collapse");
+          }
+        };
         tc.addEventListener?.("TabGroupCreate", this._boundFolderGroupChange);
         tc.addEventListener?.("TabGroupUpdate", this._boundFolderGroupChange);
         tc.addEventListener?.("TabGroupRemoved", this._boundFolderSync);
+        tc.addEventListener?.("TabGroupExpand", this._boundTabGroupExpandAnim);
+        tc.addEventListener?.("TabGroupCollapse", this._boundTabGroupCollapseAnim);
         tc.addEventListener?.("TabGrouped", this._boundFolderGroupChange);
         tc.addEventListener?.("TabUngrouped", this._boundFolderGroupChange);
         tc.addEventListener?.("TabMove", this._boundFolderTabMove);
@@ -25501,6 +31836,16 @@
         tc.removeEventListener?.("TabGroupCreate", this._boundFolderGroupChange);
         tc.removeEventListener?.("TabGroupUpdate", this._boundFolderGroupChange);
         tc.removeEventListener?.("TabGroupRemoved", this._boundFolderSync);
+        tc.removeEventListener?.("TabGroupExpand", this._boundTabGroupExpandAnim);
+        tc.removeEventListener?.("TabGroupCollapse", this._boundTabGroupCollapseAnim);
+        if (this._tabGroupAnimTimers) {
+          for (const tid of this._tabGroupAnimTimers.values()) {
+            try {
+              this.win.clearTimeout?.(tid);
+            } catch (_) {}
+          }
+          this._tabGroupAnimTimers.clear();
+        }
         tc.removeEventListener?.("TabGrouped", this._boundFolderGroupChange);
         tc.removeEventListener?.("TabUngrouped", this._boundFolderGroupChange);
         tc.removeEventListener?.("TabMove", this._boundFolderTabMove);
@@ -25509,8 +31854,10 @@
         tc.removeEventListener?.("TabSelect", this._boundFolderVisibilitySync);
         tc.removeEventListener?.("TabBrowserDiscarded", this._boundFolderVisibilitySync);
         tc.removeAttribute?.("mozaika-folders-above-home");
+        tc.removeAttribute?.("mozaika-has-folders");
         const asb = tc.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
         asb?.removeAttribute?.("mozaika-folders-above-home");
+        asb?.removeAttribute?.("mozaika-has-folders");
         asb?.removeAttribute?.("mozaika-sidebar-expanded");
         asb?.shadowRoot?.getElementById?.("mozaika-vertical-home-wrap")?.remove?.();
         asb?.shadowRoot?.getElementById?.("mozaika-vertical-home-shadow-style")?.remove?.();
@@ -25537,6 +31884,9 @@
         this._folderAnimTimers.clear();
       }
       for (const el of this.getFolderElements({ activeWorkspaceOnly: false })) {
+        el.remove?.();
+      }
+      for (const el of this.getFolderToggleElements({ activeWorkspaceOnly: false })) {
         el.remove?.();
       }
       this._folderCtxOpen = false;
@@ -25590,14 +31940,241 @@
       return svg;
     }
 
+    _runInterruptibleCollapseMotion(nodes, mode, durationMs = 210) {
+      if (!Array.isArray(nodes) || !nodes.length) return;
+      const reducedMotion = Boolean(
+        this.win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+      );
+      if (reducedMotion) return;
+      const isExpand = mode === "expand";
+      const isHorizontal = !this.isVerticalTabsEnabled?.();
+      const isHorizRail = isHorizontal && this.getHorizontalTabbarMode?.() === "rail";
+      const rScale = this.getRailScaleFactor?.() || 1;
+      const hScale = this.getHorizontalTabbarScaleFactor?.() || 1;
+      const railTabW = Math.round(40 * rScale);
+      const getHorizontalTargetWidthPx = (el) => {
+        if (isHorizRail) {
+          if (el?.localName === "tab-split-view-wrapper") {
+            const count = Math.max(
+              1,
+              Array.from(el.children || []).filter((c) => c?.localName === "tab" && !c.hidden).length
+            );
+            return count * railTabW + Math.max(0, count - 1) * 2;
+          }
+          return railTabW;
+        }
+        if (el?.localName === "tab-split-view-wrapper") {
+          const count = Math.max(
+            1,
+            Array.from(el.children || []).filter((c) => c?.localName === "tab" && !c.hidden).length
+          );
+          return count * Math.round(148 * hScale) + Math.max(0, count - 1) * 2;
+        }
+        return Math.round(172 * hScale);
+      };
+      const easing = isExpand
+        ? "cubic-bezier(0.22, 1, 0.36, 1)"
+        : "cubic-bezier(0.2, 0.9, 0.25, 1)";
+
+      // Pass 1 (READ-ONLY): Batch all animation/style/geometry reads before any DOM mutations
+      // so Gecko never suffers N-fold interleaved synchronous layout reflows before frame 1.
+      const specs = [];
+      for (const el of nodes) {
+        if (!el || typeof el.animate !== "function") continue;
+        try {
+          const allAnims = typeof el.getAnimations === "function" ? el.getAnimations() : [];
+          const activeAnims = [];
+          const staleAnims = [];
+          for (const a of allAnims) {
+            if (!a) continue;
+            if (a.playState === "running") activeAnims.push(a);
+            else staleAnims.push(a);
+          }
+          const wasInterrupted = activeAnims.length > 0;
+          const targetWidthPx = isHorizontal ? getHorizontalTargetWidthPx(el) : 0;
+          const inTabGroup = Boolean(el.parentElement?.localName === "tab-group");
+          let startOpacity = isExpand ? 0 : 1;
+          let startMaxHeight = isExpand ? "0px" : "96px";
+          let startMaxWidth = isExpand ? "0px" : `${targetWidthPx}px`;
+          let startGapMargin = inTabGroup ? (isExpand ? "-3px" : "0px") : null;
+          let startTransform = isHorizontal
+            ? isExpand
+              ? "translate3d(-6px, 0, 0) scale(0.92)"
+              : "translate3d(0, 0, 0) scale(1)"
+            : isExpand
+              ? "translate3d(0, -5px, 0) scale(0.97)"
+              : "translate3d(0, 0, 0) scale(1)";
+
+          if (wasInterrupted && typeof this.win?.getComputedStyle === "function") {
+            const cs = this.win.getComputedStyle(el);
+            const curOp = Number(cs?.opacity);
+            if (Number.isFinite(curOp)) startOpacity = Math.max(0, Math.min(1, curOp));
+            if (isHorizontal) {
+              const curW = this.getRectWithoutFlushing?.(el)?.width ?? el.getBoundingClientRect?.()?.width;
+              if (Number.isFinite(curW) && curW >= 0) {
+                const clampedW = isHorizRail ? Math.min(targetWidthPx, Math.round(curW)) : Math.round(curW);
+                startMaxWidth = `${clampedW}px`;
+                if (inTabGroup && targetWidthPx > 0) {
+                  const frac = Math.max(0, Math.min(1, clampedW / targetWidthPx));
+                  startGapMargin = `${Math.round((frac - 1) * 3 * 10) / 10}px`;
+                }
+              } else if (cs?.maxWidth && cs.maxWidth !== "none") {
+                startMaxWidth = cs.maxWidth;
+              }
+            } else if (cs?.maxHeight && cs.maxHeight !== "none") {
+              startMaxHeight = cs.maxHeight;
+            } else {
+              const curH = this.getRectWithoutFlushing?.(el)?.height ?? el.getBoundingClientRect?.()?.height;
+              if (Number.isFinite(curH) && curH >= 0) {
+                startMaxHeight = `${Math.round(curH)}px`;
+              }
+            }
+            if (cs?.transform && cs.transform !== "none") {
+              startTransform = cs.transform;
+            }
+          } else if (!isExpand) {
+            if (isHorizontal) {
+              const curW = this.getRectWithoutFlushing?.(el)?.width ?? el.getBoundingClientRect?.()?.width;
+              if (Number.isFinite(curW) && curW > 0) {
+                const maxCap = isHorizRail ? targetWidthPx : Math.round(225 * hScale);
+                startMaxWidth = `${Math.min(maxCap, Math.ceil(curW))}px`;
+              }
+            } else {
+              const curH = this.getRectWithoutFlushing?.(el)?.height ?? el.getBoundingClientRect?.()?.height;
+              if (Number.isFinite(curH) && curH > 0) {
+                startMaxHeight = `${Math.min(120, Math.ceil(curH))}px`;
+              }
+            }
+          }
+
+          specs.push({
+            el,
+            activeAnims,
+            staleAnims,
+            wasInterrupted,
+            targetWidthPx,
+            inTabGroup,
+            startOpacity,
+            startMaxHeight,
+            startMaxWidth,
+            startGapMargin,
+            startTransform,
+          });
+        } catch (_) {}
+      }
+
+      // Pass 2 (WRITE-ONLY): Apply attributes and launch all WAAPI animations in one clean batch.
+      for (const spec of specs) {
+        const {
+          el,
+          activeAnims,
+          staleAnims,
+          wasInterrupted,
+          targetWidthPx,
+          inTabGroup,
+          startOpacity,
+          startMaxHeight,
+          startMaxWidth,
+          startGapMargin,
+          startTransform,
+        } = spec;
+        try {
+          for (const stale of staleAnims) {
+            try {
+              stale.cancel();
+            } catch (_) {}
+          }
+          for (const anim of activeAnims) {
+            try {
+              anim.cancel();
+            } catch (_) {}
+          }
+
+          const endOpacity = isExpand ? 1 : 0;
+          const endTransform = isHorizontal
+            ? isExpand
+              ? "translate3d(0, 0, 0) scale(1)"
+              : "translate3d(-6px, 0, 0) scale(0.92)"
+            : isExpand
+              ? "translate3d(0, 0, 0) scale(1)"
+              : "translate3d(0, -5px, 0) scale(0.96)";
+
+          const remFraction = wasInterrupted
+            ? Math.max(0.45, Math.min(1, Math.abs(endOpacity - startOpacity)))
+            : 1;
+          const adjDuration = Math.round(Math.max(95, durationMs * remFraction));
+
+          el.setAttribute?.("mozaika-waapi-anim", "true");
+          const fromFrame = isHorizontal
+            ? {
+                opacity: startOpacity,
+                maxWidth: startMaxWidth,
+                width: startMaxWidth,
+                transform: startTransform,
+              }
+            : {
+                opacity: startOpacity,
+                maxHeight: startMaxHeight,
+                transform: startTransform,
+              };
+          const toFrame = isHorizontal
+            ? {
+                opacity: endOpacity,
+                maxWidth: isExpand ? `${targetWidthPx}px` : "0px",
+                width: isExpand ? `${targetWidthPx}px` : "0px",
+                transform: endTransform,
+              }
+            : {
+                opacity: endOpacity,
+                maxHeight: isExpand ? "96px" : "0px",
+                transform: endTransform,
+              };
+          if (inTabGroup) {
+            if (isHorizontal) {
+              fromFrame.marginInlineEnd = startGapMargin ?? (isExpand ? "-3px" : "0px");
+              toFrame.marginInlineEnd = isExpand ? "0px" : "-3px";
+            } else {
+              fromFrame.marginBlockEnd = startGapMargin ?? (isExpand ? "-3px" : "0px");
+              toFrame.marginBlockEnd = isExpand ? "0px" : "-3px";
+            }
+          }
+          const keyframes = [fromFrame, toFrame];
+          const anim = el.animate(keyframes, {
+            duration: adjDuration,
+            easing,
+            fill: "both",
+          });
+          const cleanup = () => {
+            try {
+              const stillRunning =
+                typeof el.getAnimations === "function" &&
+                el.getAnimations().some((a) => a && a !== anim && a.playState === "running");
+              if (!stillRunning) {
+                const insideManagedGroupAnim = Boolean(
+                  el.closest?.("tab-group[mozaika-tg-anim]") ||
+                    el.hasAttribute?.("mozaika-folder-anim")
+                );
+                if (!insideManagedGroupAnim) {
+                  el.removeAttribute?.("mozaika-waapi-anim");
+                  anim.cancel();
+                }
+              }
+            } catch (_) {
+              el.removeAttribute?.("mozaika-waapi-anim");
+            }
+          };
+          anim?.finished?.then?.(cleanup, cleanup);
+        } catch (_) {}
+      }
+    }
+
     animateFolderTransition(folderOrId, mode) {
       const folder = this.getFolderById(folderOrId);
       const fid = folder?.id || "";
       if (!fid || !mode) return;
-      const items = [
-        this.getFolderElementById(fid),
-        ...this.getFolderTopItems(fid),
-      ].filter(Boolean);
+      const headerEl = this.getFolderElementById(fid);
+      const memberItems = this.getFolderTopItems(fid).filter(Boolean);
+      const items = [headerEl, ...memberItems].filter(Boolean);
       const prevTimer = this._folderAnimTimers.get(fid);
       if (prevTimer) {
         try {
@@ -25608,17 +32185,411 @@
       for (const item of items) {
         item.setAttribute?.("mozaika-folder-anim", mode);
       }
-      const duration = mode === "collapse" ? 220 : 260;
-      const tid = this.win.setTimeout?.(() => {
+
+      // Blur-masked icon morph on folder header open <-> closed
+      const folderSvg = headerEl?.querySelector?.(".mozaika-folder-icon-wrap svg");
+      if (typeof folderSvg?.animate === "function") {
+        try {
+          for (const a of folderSvg.getAnimations?.() || []) a.cancel();
+          folderSvg.animate(
+            [
+              { opacity: 0.55, filter: "blur(1.5px)", transform: "scale(0.86)" },
+              { opacity: 1, filter: "blur(0px)", transform: "scale(1)" },
+            ],
+            { duration: 160, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+          );
+        } catch (_) {}
+      }
+
+      const animatedMembers = memberItems.filter((item) => {
+        if (item.localName === "tab-split-view-wrapper") {
+          const tabs = Array.from(item.children || []).filter((c) => c?.localName === "tab");
+          return tabs.every((t) => this.isTabUnloaded(t) && !t.selected && !t.visuallySelected && !t.multiselected);
+        }
+        return this.isTabUnloaded(item) && !item.selected && !item.visuallySelected && !item.multiselected;
+      });
+      const duration = mode === "collapse" ? 195 : 225;
+      this._runInterruptibleCollapseMotion(animatedMembers, mode, duration);
+
+      const finalize = () => {
         this._folderAnimTimers.delete(fid);
         for (const item of [this.getFolderElementById(fid), ...this.getFolderTopItems(fid)]) {
           if (item?.getAttribute?.("mozaika-folder-anim") === mode) {
             item.removeAttribute?.("mozaika-folder-anim");
+            item.removeAttribute?.("mozaika-waapi-anim");
+            if (typeof item.getAnimations === "function") {
+              for (const a of item.getAnimations()) {
+                try {
+                  if (a) a.cancel();
+                } catch (_) {}
+              }
+            }
           }
         }
-      }, duration);
-      if (tid) {
-        this._folderAnimTimers.set(fid, tid);
+      };
+      const reducedMotion = Boolean(
+        this.win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+      );
+      if (reducedMotion || typeof this.win?.setTimeout !== "function") {
+        finalize();
+      } else {
+        const tid = this.win.setTimeout(finalize, duration + 20);
+        if (tid) {
+          this._folderAnimTimers.set(fid, tid);
+        }
+      }
+    }
+
+    animateFolderRailHideTransition(folderOrId, hideableMembers, mode) {
+      const folder = this.getFolderById(folderOrId);
+      const fid = folder?.id || "";
+      if (!fid || !mode) return;
+      const members = Array.isArray(hideableMembers) ? hideableMembers.filter(Boolean) : [];
+      if (!members.length) return;
+      const headerEl = this.getFolderElementById(fid);
+      const toggleEl = this.getFolderToggleElementById(fid);
+      const items = [headerEl, toggleEl, ...members].filter(Boolean);
+      const prevTimer = this._folderAnimTimers.get(fid);
+      if (prevTimer) {
+        try {
+          this.win.clearTimeout?.(prevTimer);
+        } catch (_) {}
+        this._folderAnimTimers.delete(fid);
+      }
+      for (const item of items) {
+        item.setAttribute?.("mozaika-folder-anim", mode);
+      }
+      const duration = mode === "collapse" ? 165 : 190;
+      this._runInterruptibleCollapseMotion(members, mode, duration);
+
+      const finalize = () => {
+        this._folderAnimTimers.delete(fid);
+        for (const item of [
+          this.getFolderElementById(fid),
+          this.getFolderToggleElementById(fid),
+          ...this.getFolderTopItems(fid),
+        ]) {
+          if (item?.getAttribute?.("mozaika-folder-anim") === mode) {
+            item.removeAttribute?.("mozaika-folder-anim");
+            item.removeAttribute?.("mozaika-waapi-anim");
+          }
+          if (item && typeof item.getAnimations === "function") {
+            for (const a of item.getAnimations()) {
+              try {
+                if (a) a.cancel();
+              } catch (_) {}
+            }
+          }
+        }
+      };
+      const reducedMotion = Boolean(
+        this.win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+      );
+      if (reducedMotion || typeof this.win?.setTimeout !== "function") {
+        finalize();
+      } else {
+        const tid = this.win.setTimeout(finalize, duration + 20);
+        if (tid) {
+          this._folderAnimTimers.set(fid, tid);
+        }
+      }
+    }
+
+    recordTabGroupLastUsed(tab) {
+      if (!tab || tab.closing || tab.localName !== "tab") return;
+      const grp = tab.group || tab.closest?.("tab-group");
+      if (!grp) return;
+      if (!this._tabGroupLastUsedTab) {
+        this._tabGroupLastUsedTab = new WeakMap();
+      }
+      this._tabGroupLastUsedTab.set(grp, tab);
+      if (
+        (grp.collapsed || grp.hasAttribute?.("collapsed")) &&
+        grp.getAttribute?.("mozaika-tg-peek") === "true"
+      ) {
+        this.applyTabGroupPeekItem(grp, tab);
+      }
+    }
+
+    getTabGroupDirectItems(grp) {
+      if (!grp) return [];
+      return Array.from(grp.children || []).filter((c) => {
+        if (!c || c.closing || c.hidden) return false;
+        if (c.localName !== "tab" && c.localName !== "tab-split-view-wrapper") return false;
+        if (c.getAttribute?.("mozaika-workspace-hidden") === "true") return false;
+        return true;
+      });
+    }
+
+    resolveTabGroupLastUsedTab(grp) {
+      if (!grp) return null;
+      const gBrowser = this.win?.gBrowser;
+      const directTabs = Array.from(grp.tabs || grp.querySelectorAll?.("tab") || []).filter(
+        (t) =>
+          t &&
+          t.localName === "tab" &&
+          !t.closing &&
+          !t.hidden &&
+          t.getAttribute?.("mozaika-workspace-hidden") !== "true"
+      );
+      if (!directTabs.length) return null;
+      const active = directTabs.find(
+        (t) =>
+          t === gBrowser?.selectedTab ||
+          t.selected ||
+          t.hasAttribute?.("selected") ||
+          t.hasAttribute?.("visuallyselected")
+      );
+      if (active) return active;
+      const tracked = this._tabGroupLastUsedTab?.get?.(grp);
+      if (tracked && directTabs.includes(tracked)) return tracked;
+      if (Array.isArray(this._ctrlTabMru)) {
+        for (let i = 0; i < this._ctrlTabMru.length; i++) {
+          if (directTabs.includes(this._ctrlTabMru[i])) return this._ctrlTabMru[i];
+        }
+      }
+      return directTabs[0];
+    }
+
+    clearTabGroupPeek(grp) {
+      if (!grp) return;
+      grp.removeAttribute?.("mozaika-tg-peek");
+      for (const el of grp.querySelectorAll?.("[mozaika-tg-peek-tab]") || []) {
+        el.removeAttribute?.("mozaika-tg-peek-tab");
+      }
+      for (const child of Array.from(grp.children || [])) {
+        child?.removeAttribute?.("mozaika-tg-peek-tab");
+      }
+    }
+
+    applyTabGroupPeekItem(grp, peekTab) {
+      if (!grp) return null;
+      this.clearTabGroupPeek(grp);
+      if (!peekTab || peekTab.closing) return null;
+      grp.setAttribute?.("mozaika-tg-peek", "true");
+      const sv = peekTab.splitview;
+      if (sv && (sv.parentElement === grp || grp.contains?.(sv))) {
+        sv.setAttribute?.("mozaika-tg-peek-tab", "true");
+        for (const st of Array.from(sv.children || [])) {
+          if (st?.localName === "tab" && !st.closing) {
+            st.setAttribute?.("mozaika-tg-peek-tab", "true");
+          }
+        }
+        return sv;
+      }
+      peekTab.setAttribute?.("mozaika-tg-peek-tab", "true");
+      return peekTab;
+    }
+
+    syncTabGroupPeekState(grp) {
+      if (!grp) return;
+      if (grp.getAttribute?.("mozaika-tg-peek") !== "true") return;
+      if (!grp.collapsed && !grp.hasAttribute?.("collapsed")) {
+        this.clearTabGroupPeek(grp);
+        return;
+      }
+      const curPeekTab = Array.from(grp.tabs || grp.querySelectorAll?.("tab") || []).find(
+        (t) => t && !t.closing && !t.hidden && t.hasAttribute?.("mozaika-tg-peek-tab")
+      );
+      if (curPeekTab) return;
+      const nextTab = this.resolveTabGroupLastUsedTab(grp);
+      if (nextTab) {
+        this.applyTabGroupPeekItem(grp, nextTab);
+      } else {
+        this.clearTabGroupPeek(grp);
+      }
+    }
+
+    syncAllTabGroupPeekStates() {
+      const asb = this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      for (const grp of asb?.querySelectorAll?.('tab-group[mozaika-tg-peek="true"]') || []) {
+        this.syncTabGroupPeekState(grp);
+      }
+    }
+
+    fullyCloseTabGroupPeek(grp) {
+      if (!grp) return false;
+      const peekItems = Array.from(grp.children || []).filter(
+        (c) =>
+          c &&
+          (c.localName === "tab" || c.localName === "tab-split-view-wrapper") &&
+          c.hasAttribute?.("mozaika-tg-peek-tab")
+      );
+      grp.removeAttribute?.("mozaika-tg-peek");
+      this.animateTabGroupTransition(grp, "collapse", {
+        forceMembers: peekItems,
+        onFinalize: () => {
+          this.clearTabGroupPeek(grp);
+          this.invalidateDragElementsCache?.();
+        },
+      });
+      this.invalidateDragElementsCache?.();
+      return true;
+    }
+
+    onTabGroupLabelClick(event) {
+      if (!event || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      if (this.isActiveDragInProgress?.()) return;
+      const rawTarget = event.originalTarget || event.target;
+      const label =
+        rawTarget?.classList?.contains?.("tab-group-label")
+          ? rawTarget
+          : rawTarget?.closest?.(".tab-group-label");
+      if (!label) return;
+      const grp = label.group || label.closest?.("tab-group");
+      if (!grp || grp.getAttribute?.("mozaika-workspace-hidden") === "true") return;
+
+      const isCollapsed = Boolean(grp.collapsed || grp.hasAttribute?.("collapsed"));
+      const isPeeking = isCollapsed && grp.getAttribute?.("mozaika-tg-peek") === "true";
+      const gBrowser = this.win?.gBrowser;
+      const hasActive = Boolean(
+        grp.hasAttribute?.("hasactivetab") ||
+          Array.from(grp.tabs || []).some((t) => t === gBrowser?.selectedTab)
+      );
+
+      if (!isCollapsed) {
+        // Click #1 (Expanded -> Collapsed-Peek): keep the last-used tab visible for quick jump!
+        const items = this.getTabGroupDirectItems(grp);
+        const peekTab = this.resolveTabGroupLastUsedTab(grp);
+        if (peekTab && (items.length >= 2 || hasActive)) {
+          grp._mozaikaSuppressNextPeek = false;
+          this.applyTabGroupPeekItem(grp, peekTab);
+        } else {
+          grp._mozaikaSuppressNextPeek = true;
+          this.clearTabGroupPeek(grp);
+        }
+        return;
+      }
+
+      if (isPeeking && !hasActive) {
+        // Click #2 (Collapsed-Peek -> Fully Closed): hide the peeking tab while staying collapsed!
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        event.stopImmediatePropagation?.();
+        try {
+          gBrowser?.tabGroupMenu?.close?.();
+        } catch (_) {}
+        this.fullyCloseTabGroupPeek(grp);
+        return true;
+      }
+
+      // Click #3 (Fully Closed -> Expanded, or Collapsed with active tab -> Expanded): clear peek & expand
+      this.clearTabGroupPeek(grp);
+      return false;
+    }
+
+    animateTabGroupTransition(group, mode, { forceMembers = null, onFinalize = null } = {}) {
+      if (!group || !mode) return;
+      if (!this._tabGroupAnimTimers) {
+        this._tabGroupAnimTimers = new Map();
+      }
+      const prevTimer = this._tabGroupAnimTimers.get(group);
+      if (prevTimer) {
+        try {
+          this.win.clearTimeout?.(prevTimer);
+        } catch (_) {}
+        this._tabGroupAnimTimers.delete(group);
+      }
+      group.setAttribute?.("mozaika-tg-anim", mode);
+
+      const isPeekingCollapse =
+        mode === "collapse" && group.getAttribute?.("mozaika-tg-peek") === "true";
+      const isKeptVisible = (tab) =>
+        Boolean(
+          tab &&
+            (tab.selected ||
+              tab.visuallySelected ||
+              tab.multiselected ||
+              tab.hasAttribute?.("selected") ||
+              tab.hasAttribute?.("visuallyselected") ||
+              tab.hasAttribute?.("multiselected") ||
+              (isPeekingCollapse && tab.hasAttribute?.("mozaika-tg-peek-tab")))
+        );
+
+      const members = Array.isArray(forceMembers)
+        ? forceMembers.filter(Boolean)
+        : Array.from(group.children || []).filter((c) => {
+            if (!c || (c.localName !== "tab" && c.localName !== "tab-split-view-wrapper")) {
+              return false;
+            }
+            if (c.localName === "tab-split-view-wrapper") {
+              if (isPeekingCollapse && c.hasAttribute?.("mozaika-tg-peek-tab")) return false;
+              return !Array.from(c.children || []).some(isKeptVisible);
+            }
+            return !isKeptVisible(c);
+          });
+
+      // Always strip any stale wave-proximity tier from animating group members so neither
+      // expanding nor collapsing rail icon tabs ever flash wide during the group transition.
+      let focalRemoved = false;
+      for (const m of members) {
+        const tabsInNode =
+          m.localName === "tab"
+            ? [m]
+            : Array.from(m.children || []).filter((c) => c?.localName === "tab");
+        for (const t of tabsInNode) {
+          if (mode === "collapse" && t === this._horizRailFocalTab) {
+            focalRemoved = true;
+            this._horizRailFocalTab = null;
+          }
+          t.removeAttribute?.("mozaika-rail-prox");
+          this._horizRailProxTabs?.delete(t);
+        }
+      }
+
+      if (mode === "collapse") {
+        if (
+          this._horizTabbarRailExpanded &&
+          !this.isVerticalTabsEnabled?.() &&
+          this.getHorizontalTabbarMode?.() === "rail"
+        ) {
+          const visible = this.getVisibleHorizontalRailTabs();
+          const hoveredVisible = visible.find((t) => t.matches?.(":hover")) || null;
+          if (hoveredVisible) {
+            this.updateHorizontalRailProximity(null, { focusTab: hoveredVisible, force: true });
+          } else if (focalRemoved || !visible.includes(this._horizRailFocalTab)) {
+            this.setHorizontalTabbarRailExpanded(false, { immediate: true });
+          }
+        }
+      }
+
+      const duration = mode === "collapse" ? 165 : 190;
+      this._runInterruptibleCollapseMotion(members, mode, duration);
+
+      const finalize = () => {
+        this._tabGroupAnimTimers.delete(group);
+        if (group.getAttribute?.("mozaika-tg-anim") === mode) {
+          group.removeAttribute?.("mozaika-tg-anim");
+        }
+        for (const m of members) {
+          m?.removeAttribute?.("mozaika-waapi-anim");
+          if (typeof m?.getAnimations === "function") {
+            for (const a of m.getAnimations()) {
+              try {
+                if (a) a.cancel();
+              } catch (_) {}
+            }
+          }
+        }
+        if (typeof onFinalize === "function") {
+          try {
+            onFinalize();
+          } catch (_) {}
+        }
+      };
+
+      const reducedMotion = Boolean(
+        this.win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+      );
+      if (reducedMotion || typeof this.win?.setTimeout !== "function") {
+        finalize();
+      } else {
+        const tid = this.win.setTimeout(finalize, duration + 20);
+        if (tid) {
+          this._tabGroupAnimTimers.set(group, tid);
+        }
       }
     }
 
@@ -25681,6 +32652,7 @@
       }
       if (event.button !== 0) return false;
       if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
+      if (this.onTabGroupLabelClick(event)) return true;
       const target = event.target;
       const origTarget = event.originalTarget;
       const path = typeof event.composedPath === "function" ? event.composedPath() : [];
@@ -25740,17 +32712,14 @@
       if (!tab) return false;
       if (tab.getAttribute?.("mozaika-workspace-hidden") === "true") return false;
       const folder = this.getFolderById(folderOrId) || (typeof folderOrId === "object" ? folderOrId : null);
-      if (!folder?.collapsed && !this.isRailCollapsedMode?.()) return true;
-      if (
-        tab.selected ||
-        tab.visuallySelected ||
-        tab.multiselected ||
-        tab.hasAttribute?.("selected") ||
-        tab.hasAttribute?.("visuallyselected") ||
-        tab.hasAttribute?.("multiselected")
-      ) {
+      if (this._isTabSelectedOrActive(tab)) {
         return true;
       }
+      if (this.isAnyRailFolderMode?.()) {
+        if (this.isTabUnloaded(tab)) return false;
+        return !folder?.railHidden;
+      }
+      if (!folder?.collapsed) return true;
       return !this.isTabUnloaded(tab);
     }
 
@@ -25768,18 +32737,33 @@
       const orderIdx = Number.isFinite(orderIndexOverride)
         ? orderIndexOverride
         : Math.max(0, catalog.findIndex((f) => f.id === folder.id));
-      const itemOrder = 10 + orderIdx * 2 + 1;
+      const itemOrder = 10 + orderIdx * 4 + 1;
 
       const headerEl = this.ensureFolderElement(folder, orderIdx);
+      const isAnyRail = Boolean(this.isAnyRailFolderMode?.());
       const collapsed = Boolean(folder.collapsed);
-      const hideInactive = collapsed || Boolean(this.isRailCollapsedMode?.());
       const topItems = this.getFolderTopItems(folder.id);
+      const hideableOpenItems = this._getFolderHideableOpenTopItems(folder.id);
+      const hideableSet = new Set(hideableOpenItems);
+
+      if (isAnyRail && folder.railHidden && hideableOpenItems.length === 0) {
+        folder.railHidden = false;
+        this.saveFolderCatalog();
+      }
+      const railHiddenActive = Boolean(isAnyRail && folder.railHidden);
+      const hideInactive = isAnyRail || collapsed;
 
       let anySelected = false;
       const visibleTopItems = [];
       for (const el of topItems) {
         if (el?.localName === "tab") {
           this._stampTabFolderAttrs(el, folder, itemOrder);
+          const isHideable = hideableSet.has(el);
+          if (railHiddenActive && isHideable) {
+            el.setAttribute?.("mozaika-folder-rail-hidden", "true");
+          } else {
+            el.removeAttribute?.("mozaika-folder-rail-hidden");
+          }
           const visible = !hideInactive || this.isTabVisibleInFolder(folder, el);
           if (visible && el.getAttribute?.("mozaika-workspace-hidden") !== "true") {
             el.removeAttribute?.("aria-hidden");
@@ -25787,12 +32771,7 @@
           } else if (!visible) {
             el.setAttribute?.("aria-hidden", "true");
           }
-          if (
-            el.selected ||
-            el.visuallySelected ||
-            el.hasAttribute?.("selected") ||
-            el.hasAttribute?.("visuallyselected")
-          ) {
+          if (this._isTabSelectedOrActive(el)) {
             anySelected = true;
           }
           this.syncTabCloseButtonState(el);
@@ -25804,11 +32783,22 @@
           } else {
             el.removeAttribute?.("mozaika-folder-collapsed");
           }
+          const isHideableWrapper = hideableSet.has(el);
+          if (railHiddenActive && isHideableWrapper) {
+            el.setAttribute?.("mozaika-folder-rail-hidden", "true");
+          } else {
+            el.removeAttribute?.("mozaika-folder-rail-hidden");
+          }
           el.style?.setProperty?.("--mozaika-folder-order", String(itemOrder));
           const splitTabs = Array.from(el.children || []).filter((c) => c?.localName === "tab");
           let anyVisible = false;
           for (const st of splitTabs) {
             this._stampTabFolderAttrs(st, folder, null);
+            if (railHiddenActive && isHideableWrapper && !this._isTabSelectedOrActive(st)) {
+              st.setAttribute?.("mozaika-folder-rail-hidden", "true");
+            } else {
+              st.removeAttribute?.("mozaika-folder-rail-hidden");
+            }
             const visible = !hideInactive || this.isTabVisibleInFolder(folder, st);
             if (visible && st.getAttribute?.("mozaika-workspace-hidden") !== "true") {
               anyVisible = true;
@@ -25816,12 +32806,7 @@
             } else if (!visible) {
               st.setAttribute?.("aria-hidden", "true");
             }
-            if (
-              st.selected ||
-              st.visuallySelected ||
-              st.hasAttribute?.("selected") ||
-              st.hasAttribute?.("visuallyselected")
-            ) {
+            if (this._isTabSelectedOrActive(st)) {
               anySelected = true;
             }
             this.syncTabCloseButtonState(st);
@@ -25837,16 +32822,42 @@
         }
       }
 
+      const headerHiddenByWs = Boolean(
+        (this.isWorkspacesEnabled?.() &&
+          folder.workspaceId &&
+          folder.workspaceId !== this.getActiveWorkspaceId?.()) ||
+          headerEl?.getAttribute?.("mozaika-workspace-hidden") === "true"
+      );
+      const toggleShown = Boolean(isAnyRail && hideableOpenItems.length > 0 && !headerHiddenByWs);
+      const toggleEl = this.ensureFolderToggleElement(folder, orderIdx, {
+        visible: toggleShown,
+        hiddenCount: hideableOpenItems.length,
+        railHidden: railHiddenActive,
+      });
+      if (toggleEl) {
+        if (headerHiddenByWs) {
+          toggleEl.setAttribute?.("mozaika-workspace-hidden", "true");
+        } else {
+          toggleEl.removeAttribute?.("mozaika-workspace-hidden");
+        }
+      }
+
       // Compute connected segment corner flags deterministically across visible folder items
       for (const el of topItems) {
         el.removeAttribute?.("mozaika-folder-first");
         el.removeAttribute?.("mozaika-folder-last");
+        el.removeAttribute?.("mozaika-folder-tray-end");
         el.removeAttribute?.("mozaika-folder-after-split");
         el.removeAttribute?.("mozaika-folder-before-split");
       }
       visibleTopItems.forEach((el, i) => {
         if (i === 0) el.setAttribute?.("mozaika-folder-first", "true");
-        if (i === visibleTopItems.length - 1) el.setAttribute?.("mozaika-folder-last", "true");
+        if (i === visibleTopItems.length - 1) {
+          el.setAttribute?.("mozaika-folder-last", "true");
+          if (isAnyRail && !toggleShown) {
+            el.setAttribute?.("mozaika-folder-tray-end", "true");
+          }
+        }
         const prev = visibleTopItems[i - 1];
         const next = visibleTopItems[i + 1];
         if (prev?.localName === "tab-split-view-wrapper") {
@@ -25859,6 +32870,8 @@
 
       if (headerEl) {
         headerEl.setAttribute?.("mozaika-folder-has-visible-tabs", visibleTopItems.length > 0 ? "true" : "false");
+        headerEl.setAttribute?.("mozaika-folder-has-toggle", toggleShown ? "true" : "false");
+        headerEl.setAttribute?.("mozaika-folder-rail-hidden", railHiddenActive ? "true" : "false");
         headerEl.setAttribute?.(
           "mozaika-folder-next-is-split",
           visibleTopItems[0]?.localName === "tab-split-view-wrapper" ? "true" : "false"
@@ -25869,6 +32882,7 @@
           headerEl.removeAttribute?.("mozaika-folder-has-selected");
         }
       }
+      this.invalidateDragElementsCache?.();
     }
 
     onFolderMiddleClick(event) {
@@ -25940,7 +32954,7 @@
       });
     }
 
-    async unloadTabsInternal(tabs, folderOrGroup = null) {
+    async unloadTabsInternal(tabs, folderOrGroup = null, { silent = false } = {}) {
       const gBrowser = this.win.gBrowser;
       if (!gBrowser) return 0;
       const list = Array.from(tabs || []).filter(Boolean);
@@ -25958,7 +32972,7 @@
       if (targets.length === 0) {
         for (const fid of foldersToSync) this.syncFolderVisibilityState(fid);
         for (const t of list) this.syncTabCloseButtonState(t);
-        this.showStatusToast?.("Already unloaded");
+        if (!silent) this.showStatusToast?.("Already unloaded");
         return 0;
       }
 
@@ -26033,6 +33047,9 @@
           if (discarded || !tab.linkedPanel) {
             tab.setAttribute?.("pending", "true");
             tab.setAttribute?.("discarded", "true");
+            if (this.isTabInFolder?.(tab)) {
+              this._setCustomTabValue?.(tab, "mozaika-folder-unloaded", "1");
+            }
             unloadedCount += 1;
           } else if (typeof origExplicitUnload === "function") {
             try {
@@ -26043,6 +33060,9 @@
               if (this.isTabUnloaded(tab)) {
                 tab.setAttribute?.("pending", "true");
                 tab.setAttribute?.("discarded", "true");
+                if (this.isTabInFolder?.(tab)) {
+                  this._setCustomTabValue?.(tab, "mozaika-folder-unloaded", "1");
+                }
                 unloadedCount += 1;
               }
             } catch (_) {}
@@ -26058,8 +33078,9 @@
       }
       this.syncAllTabCloseButtons();
       this.syncRailFolderPopoverLifecycle?.();
+      this.persistLastActiveTabSnapshot?.();
       this.scheduleSessionFlush?.();
-      if (unloadedCount > 0) {
+      if (unloadedCount > 0 && !silent) {
         this.showStatusToast?.(
           unloadedCount === 1
             ? "Unloaded tab (0 MB)"
@@ -26823,15 +33844,23 @@
       return restoredCount;
     }
 
-    syncAllFolders() {
+    syncAllFolders({ restoreSplits = true } = {}) {
       const arrowScrollbox =
         this.win.gBrowser?.tabContainer?.arrowScrollbox ||
         this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
       if (!arrowScrollbox) return;
       this.syncRailFolderPopoverLifecycle();
-      this.restoreFolderSplitViewsFromPersistence();
+      if (restoreSplits) {
+        this.restoreFolderSplitViewsFromPersistence();
+      }
       const validIds = new Set(this.getFolderCatalog().map((f) => f.id));
       for (const el of this.getFolderElements({ activeWorkspaceOnly: false })) {
+        const fid = el.getAttribute?.("data-folder-id") || el.dataset?.folderId || "";
+        if (!fid || !validIds.has(fid)) {
+          el.remove?.();
+        }
+      }
+      for (const el of this.getFolderToggleElements({ activeWorkspaceOnly: false })) {
         const fid = el.getAttribute?.("data-folder-id") || el.dataset?.folderId || "";
         if (!fid || !validIds.has(fid)) {
           el.remove?.();
@@ -26863,64 +33892,98 @@
           verticalEnabled &&
             this.doc?.documentElement?.hasAttribute?.("mozaika-vertical-tabs")
         );
-      const hasVisibleFolders = isVerticalStrip && visibleFolders.length > 0;
+      const hasAnyVisibleFolders = visibleFolders.length > 0;
+      const hasVerticalFolders = isVerticalStrip && hasAnyVisibleFolders;
 
-      if (hasVisibleFolders) {
+      if (hasAnyVisibleFolders) {
+        tc.setAttribute?.("mozaika-has-folders", "true");
+        asb.setAttribute?.("mozaika-has-folders", "true");
+      } else {
+        tc.removeAttribute?.("mozaika-has-folders");
+        asb.removeAttribute?.("mozaika-has-folders");
+      }
+
+      if (hasVerticalFolders) {
+        const homeEnabled = this.isMozaikaHomeEnabled();
         tc.setAttribute?.("mozaika-folders-above-home", "true");
         asb.setAttribute?.("mozaika-folders-above-home", "true");
+        asb.setAttribute?.("mozaika-home-enabled", homeEnabled ? "true" : "false");
         if (tc.hasAttribute?.("expanded")) {
           asb.setAttribute?.("mozaika-sidebar-expanded", "true");
         } else {
           asb.removeAttribute?.("mozaika-sidebar-expanded");
         }
         this.ensureVerticalHomeInlineButton();
+        this.syncHomeEnabledState();
         this.syncHomeButtonActiveState();
+        this.syncNewTabButtonActionState();
       } else {
         tc.removeAttribute?.("mozaika-folders-above-home");
         asb.removeAttribute?.("mozaika-folders-above-home");
+        this.syncHomeEnabledState();
       }
 
-      if (!hasVisibleFolders || tc.hasAttribute?.("movingtab") || this._isOrderingFolders) {
+      if (
+        !hasAnyVisibleFolders ||
+        tc.hasAttribute?.("movingtab") ||
+        this._isOrderingFolders ||
+        this._isRestoringSession ||
+        (this._sessionRestoreAddTabDepth || 0) > 0
+      ) {
         return;
       }
 
       // Keep Mozaika folder items contiguously ordered in light DOM before unfoldered tabs
-      // and <tab-group>s so visual CSS order and Firefox drag-and-drop match 1:1.
+      // and <tab-group>s in BOTH vertical & horizontal strips so visual Bento trays match 1:1.
       const gBrowser = this.win.gBrowser;
       const host = this.getFolderHeaderHost();
       const headersInLightDom = host === asb;
       this._isOrderingFolders = true;
       try {
+        const curChildren = Array.from(asb.children || []);
+        const firstNonFolder = curChildren.find(
+          (c) =>
+            (c?.localName === "tab" ||
+              c?.localName === "tab-split-view-wrapper" ||
+              c?.localName === "tab-group") &&
+            !this.getTabFolderId(c) &&
+            c.getAttribute?.("mozaika-workspace-hidden") !== "true"
+        );
+        const anchorTail =
+          firstNonFolder ||
+          asb.querySelector?.("#tabbrowser-arrowscrollbox-periphery") ||
+          null;
+        const expectedSequence = [];
         for (const folder of visibleFolders) {
           const topItems = this.getFolderTopItems(folder.id);
           const headerEl = headersInLightDom ? this.getFolderElementById(folder.id) : null;
-          const nodesToOrder = headerEl ? [headerEl, ...topItems] : topItems;
-          for (const node of nodesToOrder) {
-            if (!node) continue;
-            const curChildren = Array.from(asb.children || []);
-            const firstNonFolder = curChildren.find(
-              (c) =>
-                (c?.localName === "tab" ||
-                  c?.localName === "tab-split-view-wrapper" ||
-                  c?.localName === "tab-group") &&
-                !this.getTabFolderId(c) &&
-                c.getAttribute?.("mozaika-workspace-hidden") !== "true"
-            );
-            if (!firstNonFolder) break;
-            const nodeIdx = curChildren.indexOf(node);
-            const nonFolderIdx = curChildren.indexOf(firstNonFolder);
-            if ((nodeIdx === -1 || nodeIdx > nonFolderIdx) && nonFolderIdx >= 0) {
-              if (node.localName !== "mozaika-folder" && typeof gBrowser?.moveTabBefore === "function") {
-                try {
-                  gBrowser.moveTabBefore(node, firstNonFolder);
-                } catch (_) {
-                  asb.insertBefore?.(node, firstNonFolder);
-                }
-              } else if (typeof asb.insertBefore === "function") {
-                asb.insertBefore(node, firstNonFolder);
+          const toggleEl = headersInLightDom ? this.getFolderToggleElementById(folder.id) : null;
+          if (headerEl) expectedSequence.push(headerEl);
+          for (const item of topItems) {
+            if (item) expectedSequence.push(item);
+          }
+          if (toggleEl) expectedSequence.push(toggleEl);
+        }
+        let nextRef = anchorTail;
+        for (let i = expectedSequence.length - 1; i >= 0; i--) {
+          const node = expectedSequence[i];
+          if (!node) continue;
+          if (node.parentElement !== asb || node.nextElementSibling !== nextRef) {
+            if (
+              node.localName !== "mozaika-folder" &&
+              node.localName !== "mozaika-folder-toggle" &&
+              typeof gBrowser?.moveTabBefore === "function"
+            ) {
+              try {
+                gBrowser.moveTabBefore(node, nextRef);
+              } catch (_) {
+                asb.insertBefore?.(node, nextRef);
               }
+            } else if (typeof asb.insertBefore === "function") {
+              asb.insertBefore(node, nextRef);
             }
           }
+          nextRef = node;
         }
       } finally {
         this._isOrderingFolders = false;
@@ -26959,7 +34022,6 @@
       workspacePrev: "Alt+[",
       workspaceNext: "Alt+]",
       pinsDrawer: "Ctrl+Space",
-      floatingSearch: "Ctrl+K",
     };
 
     const getPrefs = () =>
@@ -27474,6 +34536,5 @@
   };
 
   win.MozaikaShortcuts = createMozaikaShortcuts(win);
-  MozaikaOpenCanvasSplitManager.TOOLBAR_BUTTONS = MOZAIKA_TOOLBAR_BUTTONS;
   win.gMozaikaSpatial = new MozaikaOpenCanvasSplitManager(win);
 })();

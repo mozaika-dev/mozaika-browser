@@ -190,7 +190,7 @@ const setupStubExe = path.join(stageRoot, "mozaika_setup_stub.exe");
 
 execSync(`windres "${setupRc}" -O coff -o "${setupRes}"`, { cwd: repoRoot, stdio: "inherit" });
 execSync(
-  `g++ -mwindows -O3 -s -static -municode "${setupCpp}" "${setupRes}" -o "${setupStubExe}" -lcomctl32 -lshell32 -lole32 -luuid`,
+  `g++ -mwindows -O3 -s -static -municode "${setupCpp}" "${setupRes}" -o "${setupStubExe}" -lgdiplus -ldwmapi -lcomctl32 -lshell32 -lole32 -luuid`,
   { cwd: repoRoot, stdio: "inherit" }
 );
 
