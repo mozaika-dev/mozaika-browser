@@ -40,7 +40,7 @@ Grab the latest build from the [**Releases**](https://github.com/mozaika-dev/moz
 
 ## What's Different From Stock Firefox
 
-- **Spatial Split View:** Tile up to 4 tabs in the same window with drag-and-drop snap zones, resizable split gutters, and fullscreen split cycling.
+- **Spatial Split View:** Stack as many tabs as you want into a single split session (viewing up to 4 at a time in the window with sliding ribbon/juggle switching), complete with drag-and-drop snap zones, resizable split gutters, and fullscreen split cycling.
 - **Spaces, Folders & Essentials:** Keep separate workspaces with isolated tabs, organize tabs into collapsible folders, and pin frequently used apps to the Essentials dock & drawer.
 - **4-Side Tab Bar & Icon Rail:** Place tabs on the **Left**, **Right**, **Top**, or **Bottom** in full sidebar, compact auto-hide, or collapsed icon rail mode with hover-to-expand.
 - **Tabs & Spaces Overview (`Alt+W`):** Full-screen `Win+Tab`-style overview for switching across open tabs, tab groups (with sleeping tabs tucked inside a toggle), and spaces.
