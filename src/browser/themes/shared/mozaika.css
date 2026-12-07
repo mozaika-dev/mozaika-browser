@@ -10423,6 +10423,28 @@ panel.tab-group-editor-panel .tab-group-editor-swatch:hover {
   animation: mozaikaTabGroupTabExpand 225ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
 }
 
+/* Hide non-active, non-peek Split View wrappers inside collapsed Vertical <tab-group>
+   (must override #tabbrowser-tabs[orient="vertical"] tab-split-view-wrapper { display: flex !important; }) */
+#tabbrowser-tabs[orient="vertical"] tab-group[collapsed]:not([mozaika-tg-anim="collapse"]):not([mozaika-tg-peek="true"]) > tab-split-view-wrapper:not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))),
+#tabbrowser-tabs[orient="vertical"][expanded] tab-group[collapsed]:not([mozaika-tg-anim="collapse"]):not([mozaika-tg-peek="true"]) > tab-split-view-wrapper:not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))),
+#tabbrowser-tabs[orient="vertical"]:not([expanded]) tab-group[collapsed]:not([mozaika-tg-anim="collapse"]):not([mozaika-tg-peek="true"]) > tab-split-view-wrapper:not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))),
+:root[sidebar-expand-on-hover] #tabbrowser-tabs[orient="vertical"][expanded] tab-group[collapsed]:not([mozaika-tg-anim="collapse"]):not([mozaika-tg-peek="true"]) > tab-split-view-wrapper:not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))),
+#tabbrowser-tabs[orient="vertical"] tab-group[collapsed]:not([mozaika-tg-anim="collapse"])[mozaika-tg-peek="true"] > tab-split-view-wrapper:not([mozaika-tg-peek-tab="true"]):not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))),
+#tabbrowser-tabs[orient="vertical"][expanded] tab-group[collapsed]:not([mozaika-tg-anim="collapse"])[mozaika-tg-peek="true"] > tab-split-view-wrapper:not([mozaika-tg-peek-tab="true"]):not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))),
+#tabbrowser-tabs[orient="vertical"]:not([expanded]) tab-group[collapsed]:not([mozaika-tg-anim="collapse"])[mozaika-tg-peek="true"] > tab-split-view-wrapper:not([mozaika-tg-peek-tab="true"]):not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))),
+:root[sidebar-expand-on-hover] #tabbrowser-tabs[orient="vertical"][expanded] tab-group[collapsed]:not([mozaika-tg-anim="collapse"])[mozaika-tg-peek="true"] > tab-split-view-wrapper:not([mozaika-tg-peek-tab="true"]):not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))),
+#tabbrowser-tabs[orient="vertical"] tab-group[collapsed]:not([mozaika-tg-anim="collapse"]):not([mozaika-tg-peek="true"]) > tab-split-view-wrapper:not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))) > .tabbrowser-tab,
+#tabbrowser-tabs[orient="vertical"] tab-group[collapsed]:not([mozaika-tg-anim="collapse"])[mozaika-tg-peek="true"] > tab-split-view-wrapper:not([mozaika-tg-peek-tab="true"]):not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected]))) > .tabbrowser-tab {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
+
 /* Keep the last-used peeking tab (or its split-view wrapper) visibly interactive inside collapsed <tab-group> */
 #tabbrowser-tabs tab-group[collapsed][mozaika-tg-peek="true"]:not([mozaika-workspace-hidden="true"]) > .tabbrowser-tab[mozaika-tg-peek-tab="true"]:not([hidden="true"]):not([mozaika-workspace-hidden="true"]),
 #tabbrowser-tabs tab-group[collapsed][mozaika-tg-peek="true"]:not([mozaika-workspace-hidden="true"]) > tab-split-view-wrapper[mozaika-tg-peek-tab="true"]:not([hidden="true"]):not([mozaika-workspace-hidden="true"]),

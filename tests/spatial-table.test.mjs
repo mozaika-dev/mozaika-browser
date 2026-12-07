@@ -30212,6 +30212,141 @@ console.log("Running Test 190: Vertical Icon Rail Home Centering & Expanded Home
 }
 console.log("  [PASS] 190. Vertical Icon Rail Home Centering & Expanded Home Grid / Compact Page Selector / Bottom-Right Actions");
 
+// =============================================================================
+// Test 191: Split View Direct Pane Interaction (No Juggle/Resize on Normal Click; Juggle Only on Ctrl+Click / Modifier+Arrows)
+// =============================================================================
+console.log("Running Test 191: Split View Direct Pane Interaction (No Juggle on Normal Click)...");
+{
+  const { mockWindow: win191 } = createMockBrowserEnvironment(3);
+  vm.runInNewContext(spatialCode, win191);
+  const s191 = win191.gMozaikaSpatial;
+  const [t1, t2, t3] = win191.gBrowser.tabs;
+  win191.gBrowser.selectedTab = t1;
+  s191.splitWithTab(t2, "right");
+  s191.splitWithTab(t3, "right");
+  const sess = s191.getActiveSession();
+  assert.ok(sess && sess.tabs.length === 3, "191a: 3-tab Sliding Ribbon session created");
+
+  // Juggle to tab 0 (68% | 16% | 16%)
+  s191.focusTabInSession(sess, t1, { animate: false, isJuggle: true });
+  assert.strictEqual(sess.colSplit, 68, "191a: Tab 0 is 68% Stage");
+  assert.strictEqual(sess.colSplit2, 84, "191a: Tabs 1 & 2 are 16% Peeks");
+
+  // Simulate normal click (no Ctrl) inside peeking Pane 2 (t2)
+  const p2 = win191.document.getElementById(t2.linkedPanel);
+  const p2Browser = t2.linkedBrowser || p2;
+  s191._boundMouseDown({
+    button: 0,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    shiftKey: false,
+    target: p2Browser,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.strictEqual(sess.focusedIndex, 1, "191b: Normal click updates active pane focus to Pane 2");
+  assert.strictEqual(sess.stageIndex, 0, "191b: Normal click preserves stageIndex (does NOT juggle ribbon)");
+  assert.strictEqual(sess.colSplit, 68, "191b: Normal click keeps colSplit at 68% (zero resize)");
+  assert.strictEqual(sess.colSplit2, 84, "191b: Normal click keeps colSplit2 at 84% (zero resize)");
+  assert.strictEqual(
+    p2.getAttribute("mozaika-peeking"),
+    "true",
+    "191b: Peeking pane keeps mozaika-peeking='true' so Ctrl+Click can still juggle it later"
+  );
+
+  // Now simulate Ctrl+Click on peeking Pane 2 -> MUST juggle Pane 2 to 68% Center Stage (16% | 68% | 16%)
+  s191._boundMouseDown({
+    button: 0,
+    ctrlKey: true,
+    altKey: false,
+    metaKey: false,
+    shiftKey: false,
+    target: p2Browser,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.strictEqual(sess.focusedIndex, 1, "191c: Ctrl+Click focuses Pane 2");
+  assert.strictEqual(sess.stageIndex, undefined, "191c: Ctrl+Click unlocks stageIndex so Pane 2 becomes the active Stage");
+  assert.strictEqual(sess.colSplit, 16, "191c: Ctrl+Click moves colSplit to 16%");
+  assert.strictEqual(sess.colSplit2, 84, "191c: Ctrl+Click expands Pane 2 to 68% Center Stage (16%..84%)");
+
+  s191.destroy();
+}
+console.log("  [PASS] 191. Split View Direct Pane Interaction (No Juggle on Normal Click; Ctrl+Click Juggles Stage)");
+
+// =============================================================================
+// Test 192: Tab-Group Collapsed Split-View Hiding, Native Split-Panel Teardown, Pending Split Wake & Micro-Drag Tab Switch
+// =============================================================================
+console.log("Running Test 192: Tab-Group Collapsed Split-View Hiding, Split-Panel Teardown, Pending Wake & Micro-Drag Switch...");
+{
+  // 192a: Vertical collapsed <tab-group> CSS explicitly hides non-active, non-peek tab-split-view-wrapper
+  const mozCss192 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  assert.ok(
+    mozCss192.includes('#tabbrowser-tabs[orient="vertical"] tab-group[collapsed]:not([mozaika-tg-anim="collapse"]):not([mozaika-tg-peek="true"]) > tab-split-view-wrapper:not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected])))') &&
+      mozCss192.includes('#tabbrowser-tabs[orient="vertical"] tab-group[collapsed]:not([mozaika-tg-anim="collapse"])[mozaika-tg-peek="true"] > tab-split-view-wrapper:not([mozaika-tg-peek-tab="true"]):not(:has(.tabbrowser-tab:is([selected], [visuallyselected], [multiselected])))'),
+    "192a: mozaika.css hides inactive tab-split-view-wrapper inside collapsed vertical <tab-group> (both peek and non-peek)"
+  );
+
+  // 192b: applySessionLayout dispatches TabSplitViewActivate to wake pending split tabs, and deactivateCanvasDOM calls removeTabsFromSplitview
+  const { mockWindow: win192 } = createMockBrowserEnvironment(3);
+  let removedFromSplitview = [];
+  const tp192 = win192.document.getElementById("tabbrowser-tabpanels");
+  tp192.removeTabsFromSplitview = (tabs) => {
+    removedFromSplitview.push(...tabs);
+  };
+  let splitActivateEvents = [];
+  const tc192 = win192.gBrowser.tabContainer || win192.document.getElementById("tabbrowser-tabs");
+  win192.CustomEvent = CustomEvent;
+  const origDispatch192 = tc192.dispatchEvent?.bind(tc192);
+  tc192.dispatchEvent = (ev) => {
+    if (ev?.type === "TabSplitViewActivate") splitActivateEvents.push(ev.detail);
+    return origDispatch192 ? origDispatch192(ev) : true;
+  };
+
+  vm.runInNewContext(spatialCode, win192);
+  const s192 = win192.gMozaikaSpatial;
+  const [t1, t2, t3] = win192.gBrowser.tabs;
+  t2.setAttribute("pending", "true");
+  win192.gBrowser.selectedTab = t1;
+  s192.splitWithTab(t2, "right");
+  assert.ok(
+    splitActivateEvents.length >= 1 && splitActivateEvents.some((d) => Array.isArray(d?.tabs) && d.tabs.includes(t2)),
+    "192b: applySessionLayout dispatches TabSplitViewActivate to wake pending visible split tabs"
+  );
+
+  // Deactivate canvas -> must call removeTabsFromSplitview so MozTabpanels clears #splitViewPanels and listeners
+  win192.gBrowser.selectedTab = t3;
+  s192.syncWithActiveBrowserState({ animate: false });
+  assert.ok(
+    removedFromSplitview.includes(t1) && removedFromSplitview.includes(t2),
+    "192b: deactivateCanvasDOM calls tabpanels.removeTabsFromSplitview for stale split tabs"
+  );
+
+  // 192c: Micro-drag on a tab inside an expanded <tab-group> while viewing a Split View MUST still switch to that tab on dragend!
+  const grp192 = win192.document.createElement("tab-group");
+  grp192.collapsed = false;
+  t3.group = grp192;
+  win192.gBrowser.selectedTab = t1;
+  s192.syncWithActiveBrowserState({ animate: false });
+  s192._draggedTab = t3;
+  s192._everEnteredDropCanvas = false;
+  s192.onDragEnd({});
+  assert.strictEqual(
+    win192.gBrowser.selectedTab,
+    t3,
+    "192c: onDragEnd restores selection to clicked/micro-dragged tab inside expanded <tab-group>"
+  );
+  assert.strictEqual(
+    tp192.getAttribute("mozaika-opencanvas"),
+    null,
+    "192c: onDragEnd syncs canvas out of Split View when switching to grouped normal tab"
+  );
+
+  s192.destroy();
+}
+console.log("  [PASS] 192. Tab-Group Collapsed Split-View Hiding, Split-Panel Teardown, Pending Wake & Micro-Drag Switch");
+
 console.log("\nAll Mozaika Foldable 2D Open Canvas v3.0 tests passed! ✨");
 
 

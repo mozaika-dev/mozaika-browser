@@ -598,12 +598,13 @@
      * waking lazy/discarded tabs (`!tab.linkedPanel`).
      */
     getTabPanelContainer(tab) {
-      if (!tab || this.isLazyTab(tab)) return null;
-      return (
-        (tab.linkedPanel ? this.doc.getElementById(tab.linkedPanel) : null) ||
-        tab.linkedBrowser?.closest?.(".browserSidebarContainer") ||
-        null
-      );
+      if (!tab) return null;
+      if (tab.linkedPanel) {
+        const byId = this.doc.getElementById(tab.linkedPanel);
+        if (byId) return byId;
+      }
+      if (this.isLazyTab(tab)) return null;
+      return tab.linkedBrowser?.closest?.(".browserSidebarContainer") || null;
     }
 
     /**
@@ -6193,7 +6194,11 @@
       const cSplit = this.clamp(session.colSplit, 12, 88);
       const rSplit = this.clamp(session.rowSplit, 12, 88);
       const rects = new Map();
-      const k = this.clamp(session.focusedIndex ?? 0, 0, count - 1);
+      const k = this.clamp(
+        Number.isInteger(session.stageIndex) ? session.stageIndex : (session.focusedIndex ?? 0),
+        0,
+        count - 1
+      );
 
       if (count === 2) {
         if (session.topology === "2-rows" || session.topology === "rows") {
@@ -6333,16 +6338,23 @@
       }
 
       const count = session.tabs.length;
-      const prevWinStart = Math.max(0, Math.min((session.focusedIndex || 0) - 1, count - 3));
+      const curStage = Number.isInteger(session.stageIndex)
+        ? this.clamp(session.stageIndex, 0, count - 1)
+        : this.clamp(session.focusedIndex ?? 0, 0, count - 1);
+      const prevWinStart = Math.max(0, Math.min(curStage - 1, count - 3));
       const nextWinStart = Math.max(0, Math.min(idx - 1, count - 3));
-      const wasSameFocus = session.focusedIndex === idx;
+      const wasSameFocus = curStage === idx;
+      const isOffscreenInRibbon = count > 3 && (idx < prevWinStart || idx > prevWinStart + 2);
       session.focusedIndex = idx;
 
-      if (!wasSameFocus && count > 3 && prevWinStart !== nextWinStart) {
-        session._customRibbonSplit = false;
+      const shouldJuggle = isJuggle || toggleEqualIfAlreadyStage;
+      if (shouldJuggle || isOffscreenInRibbon) {
+        delete session.stageIndex;
       }
 
-      const shouldJuggle = isJuggle || toggleEqualIfAlreadyStage;
+      if (!wasSameFocus && count > 3 && prevWinStart !== nextWinStart && (shouldJuggle || isOffscreenInRibbon)) {
+        session._customRibbonSplit = false;
+      }
 
       // Intentional Fold Phone Open Canvas Juggle (Ctrl+Click, Ctrl+Arrows, Alt+J)
       if (shouldJuggle) {
@@ -17188,15 +17200,46 @@
       }
 
       // Activate Firefox's native multi-panel rendering & <split-view-footer> for all visible tabs in this split
+      const visibleSplitTabs = session.tabs
+        .filter((t) => {
+          const r = rects.get(t) || (t._mozaikaMirrorTab ? rects.get(t._mozaikaMirrorTab) : null);
+          return r && !r.hidden;
+        })
+        .map((t) => t._mozaikaMirrorTab || t);
       if (typeof this.win.gBrowser?.showSplitViewPanels === "function") {
         try {
-          const panelsTabs = session.tabs
-            .filter((t) => {
-              const r = rects.get(t) || (t._mozaikaMirrorTab ? rects.get(t._mozaikaMirrorTab) : null);
-              return r && !r.hidden;
-            })
-            .map((t) => t._mozaikaMirrorTab || t);
-          this.win.gBrowser.showSplitViewPanels(panelsTabs);
+          this.win.gBrowser.showSplitViewPanels(visibleSplitTabs);
+        } catch (_) {}
+      }
+
+      // Wake any pending/unloaded visible tabs in this Split View so SessionStore restores
+      // all visible split panes immediately instead of leaving non-selected panes blank until clicked.
+      const nowWake = Date.now();
+      const pendingSplitTabs = visibleSplitTabs.filter(
+        (t) =>
+          t &&
+          !t.closing &&
+          this.isTabUnloaded(t) &&
+          nowWake - (t._mozaikaSplitWakeAt || 0) > 1500
+      );
+      if (pendingSplitTabs.length > 0) {
+        for (const pt of pendingSplitTabs) {
+          pt._mozaikaSplitWakeAt = nowWake;
+        }
+        try {
+          const tc = this.win.gBrowser?.tabContainer || this.doc.getElementById("tabbrowser-tabs");
+          const Ctor = this.win.CustomEvent || CustomEvent;
+          if (tc && typeof tc.dispatchEvent === "function" && typeof Ctor === "function") {
+            tc.dispatchEvent(
+              new Ctor("TabSplitViewActivate", {
+                detail: {
+                  tabs: pendingSplitTabs,
+                  splitview: session.nativeSv || pendingSplitTabs[0]?.splitview || null,
+                },
+                bubbles: true,
+              })
+            );
+          }
         } catch (_) {}
       }
 
@@ -17316,7 +17359,7 @@
           container.setAttribute("mozaika-dock", "right");
 
           const isPeeking =
-            !isFocused && (rect.width <= PEEK_THRESHOLD_PCT || rect.height <= PEEK_THRESHOLD_PCT);
+            rect.width <= PEEK_THRESHOLD_PCT || rect.height <= PEEK_THRESHOLD_PCT;
 
           if (isFocused) {
             container.setAttribute("mozaika-split-focused", "true");
@@ -17335,7 +17378,7 @@
         this.ensureFooterCloseButton(container, tab);
 
         // 2. Ensure Ctrl-Hold Click-to-Juggle shield (pointer-events: none unless Ctrl is held!)
-        this.ensureCtrlClickShield(container, tab, isFocused);
+        this.ensureCtrlClickShield(container, tab, isFocused && !container.hasAttribute("mozaika-peeking"));
 
         // 3. If this split pane is displaying about:opentabs, apply Mozaika Material You styling & multi-tab replacement hook
         if (tab.linkedBrowser?.currentURI?.spec?.startsWith("about:opentabs")) {
@@ -17889,6 +17932,23 @@
         panels.removeAttribute("mozaika-ctrl-juggle");
         panels.removeAttribute("splitview");
         try {
+          if (typeof panels.removeTabsFromSplitview === "function" && this.win.gBrowser?.tabs) {
+            const staleSplitTabs = Array.from(this.win.gBrowser.tabs).filter((t) => {
+              const c = this.getTabPanelContainer(t);
+              return Boolean(
+                c &&
+                  (c.classList?.contains("split-view-panel") ||
+                    c.classList?.contains("split-view-panel-active") ||
+                    c.hasAttribute?.("mozaika-split-tile") ||
+                    c.hasAttribute?.("column"))
+              );
+            });
+            if (staleSplitTabs.length > 0) {
+              panels.removeTabsFromSplitview(staleSplitTabs);
+            }
+          }
+        } catch (_) {}
+        try {
           panels.setSplitViewActive?.(false);
         } catch (_) {}
         try {
@@ -18145,6 +18205,12 @@
       this._isPotentialTabDrag = false;
       this._mouseDownOnTabTime = 0;
       this._deferredSingleTabSelect = false;
+      if (this._deferredSelectTimer) {
+        try {
+          this.win.clearTimeout?.(this._deferredSelectTimer);
+        } catch (_) {}
+        this._deferredSelectTimer = null;
+      }
       this._draggedTab = null;
       this._lastMouseDownTab = null;
       this._preDragActiveTab = null;
@@ -19084,9 +19150,13 @@
         return;
       }
 
-      // Normal click inside any split pane updates active focus border WITHOUT resizing or juggling!
+      // Normal click inside any split pane lets the user interact directly with the webpage
+      // and updates the active focus border WITHOUT resizing or juggling the split layout!
       const idx = session.tabs.indexOf(clickedTab);
       if (idx !== -1 && idx !== session.focusedIndex) {
+        if (!Number.isInteger(session.stageIndex)) {
+          session.stageIndex = this.clamp(session.focusedIndex ?? 0, 0, session.tabs.length - 1);
+        }
         session.focusedIndex = idx;
         if (this.win.gBrowser && this.win.gBrowser.selectedTab !== clickedTab) {
           this._isInternalTabSelect = true;
@@ -19831,8 +19901,33 @@
         )
       ) {
         this._deferredSingleTabSelect = true;
+        if (this._deferredSelectTimer) {
+          try {
+            this.win.clearTimeout?.(this._deferredSelectTimer);
+          } catch (_) {}
+        }
+        this._deferredSelectTimer = this.win.setTimeout?.(() => {
+          this._deferredSelectTimer = null;
+          if (
+            this._deferredSingleTabSelect &&
+            !this._draggedTab &&
+            !this._dropOverlayActive &&
+            !this._isDestroyed &&
+            Date.now() - (this._mouseDownOnTabTime || 0) >= 300
+          ) {
+            this._deferredSingleTabSelect = false;
+            this._isPotentialTabDrag = false;
+            this.syncWithActiveBrowserState({ animate: true });
+          }
+        }, 350);
       } else {
         this._deferredSingleTabSelect = false;
+        if (this._deferredSelectTimer) {
+          try {
+            this.win.clearTimeout?.(this._deferredSelectTimer);
+          } catch (_) {}
+          this._deferredSelectTimer = null;
+        }
         this.syncWithActiveBrowserState({ animate: true });
       }
 
@@ -23900,26 +23995,30 @@
         const draggingFolder = this.getTabFolder?.(draggedTab);
         const inFolder = Boolean(draggingFolder);
 
-      // If the user clicked or reordered a tab inside the sidebar without ever dragging onto the canvas,
-      // and the tab was not dropped into a native Firefox <tab-group> (or split session),
-      // keep it selected cleanly without dismissing the native group editor modal or expanding a collapsed folder.
+      // If the user clicked or micro-dragged a visible tab inside the sidebar (including tabs inside
+      // an expanded <tab-group>, a peeking tab in a collapsed <tab-group>, or an expanded folder)
+      // without ever dragging onto the canvas, restore selection to that tab so Split View dragstart
+      // snap-back never forces multiple clicks to switch tabs!
+      const isHiddenInCollapsedGroup = Boolean(
+        inTabGroup &&
+          draggedTab.group?.collapsed &&
+          !draggedTab.hasAttribute?.("mozaika-tg-peek-tab") &&
+          !draggedTab.splitview?.hasAttribute?.("mozaika-tg-peek-tab")
+      );
       if (
         neverEnteredCanvas &&
         draggedTab &&
         !draggedTab.closing &&
         this.win.gBrowser &&
-        !this.getSessionForTab(draggedTab) &&
         !groupPanelOpen &&
         !(inFolder && draggingFolder?.collapsed) &&
-        !(inTabGroup && draggedTab.group?.collapsed)
+        !isHiddenInCollapsedGroup
       ) {
-        if (!inFolder && !inTabGroup && this.win.gBrowser.selectedTab !== draggedTab) {
+        if (this.win.gBrowser.selectedTab !== draggedTab) {
           this.win.gBrowser.selectedTab = draggedTab;
         }
-        if (!inFolder && !inTabGroup) {
-          this.syncWithActiveBrowserState({ animate: false });
-        }
       }
+      this.syncWithActiveBrowserState({ animate: false });
 
       // Always repair vertical tab strip layout and clear any residual drag positioning styles
       this.repairVerticalTabStripOrder();
@@ -24590,6 +24689,7 @@
       session.isSplitFullscreen = false;
       session.isEqualized = false;
       session._customRibbonSplit = false;
+      delete session.stageIndex;
 
       if (session.tabs.length === 2) {
         if (zone === "cols-left" || zone === "left") {
