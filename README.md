@@ -24,6 +24,28 @@
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/icon-rail-home.jpg" alt="Mozaika Browser — Icon Rail, Floating Compact Topbar & Home Widgets" width="100%" />
+  <br />
+  <sub><em>Collapsed Icon Rail, Floating Compact Topbar, and Mozaika Home widgets with adaptive Material You tinted blur.</em></sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/sidebar-expanded.jpg" alt="Mozaika Browser — Expanded Sidebar with Essentials & Pins Drawer" width="100%" />
+  <br />
+  <sub><em>Expanded vertical sidebar featuring Essentials tiles, Pins Drawer, and quick download drag-to-paste badge.</em></sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/top-tabbar.jpg" alt="Mozaika Browser — Top Horizontal Tab Bar Mode" width="100%" />
+  <br />
+  <sub><em>Top horizontal tab bar layout with Essentials, Home, and compact right-side controls.</em></sub>
+</p>
+
+---
+
 ## Download & Install (Windows x64)
 
 Grab the latest build from the [**Releases**](https://github.com/mozaika-dev/mozaika-browser/releases) page:
