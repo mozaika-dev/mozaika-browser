@@ -90,6 +90,33 @@ export class MozaikaFarblingParent extends ActorParentBase {
       }
       return null;
     }
+    if (message.name === "MozaikaFocus:EditableState") {
+      const data = message.data || {};
+      const browser = this.browsingContext?.top?.embedderElement || null;
+      const chromeWin = browser?.ownerGlobal || this.browsingContext?.topChromeWindow || null;
+      if (chromeWin && browser) {
+        if (!chromeWin._mozaikaContentEditableMap) {
+          chromeWin._mozaikaContentEditableMap = new WeakMap();
+        }
+        const frameId = String(data.frameId ?? this.browsingContext?.id ?? "");
+        const isEditable = Boolean(data.isEditable);
+        const prev = chromeWin._mozaikaContentEditableMap.get(browser);
+        if (isEditable) {
+          chromeWin._mozaikaContentEditableMap.set(browser, {
+            frameId,
+            isEditable: true,
+            ts: Date.now(),
+          });
+        } else if (!prev || !frameId || prev.frameId === frameId) {
+          chromeWin._mozaikaContentEditableMap.set(browser, {
+            frameId,
+            isEditable: false,
+            ts: Date.now(),
+          });
+        }
+      }
+      return null;
+    }
     if (message.name === "MozaikaFarbling:GetConfig") {
       return this.getConfig();
     }

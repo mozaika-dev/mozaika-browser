@@ -38,7 +38,7 @@ user_pref("browser.cache.memory.max_entry_size", 10240);
 user_pref("browser.sessionhistory.max_total_viewers", -1);
 user_pref("browser.startup.page", 3); // Restore open tabs, vertical folders & workspaces across restarts
 user_pref("browser.sessionstore.resume_from_crash", true);
-user_pref("browser.sessionstore.interval", 15000); // Save session & folder state promptly without excess churn
+user_pref("browser.sessionstore.interval", 3000); // Save session & folder state promptly so closed tabs never return on restart
 user_pref("browser.sessionstore.max_tabs_undo", 10);
 user_pref("browser.tabs.groups.enabled", true);
 user_pref("media.memory_cache_max_size", 65536);
@@ -254,6 +254,7 @@ user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
 user_pref("mozaika.spatial.enabled", true);
 user_pref("mozaika.spatial.smartInputGuard", true);
 user_pref("mozaika.spatial.tileGap", 8);
+user_pref("mozaika.splitView.badgeMode", "on");
 user_pref("mozaika.pinned.urlLockEnabled", true);
 user_pref("mozaika.peek.enabled", true);
 user_pref("mozaika.peek.activationMethod", "alt");

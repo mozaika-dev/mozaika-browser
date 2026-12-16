@@ -291,6 +291,7 @@
         { id: "vibrant", name: "Vibrant", desc: "Punchy & Saturated" },
         { id: "expressive", name: "Expressive", desc: "Hue Shift Accents" },
         { id: "neutral", name: "Neutral", desc: "Calm Minimalism" },
+        { id: "lighter", name: "Lighter", desc: "Soft Pastel Tones" },
       ];
 
       const chipsHTML = VARIANTS.map(

@@ -227,8 +227,9 @@ async function resolveContentWallpaperUrl(rawUrl) {
     if (!bytes || !bytes.length) return rawUrl;
     const mime = detectImageMimeFromBytes(bytes, rawUrl);
     const dataUri = `data:${mime};base64,${bytesToBase64(bytes)}`;
-    if (gWallpaperDataUriCache.size >= 6) {
-      gWallpaperDataUriCache.clear();
+    if (gWallpaperDataUriCache.size >= 12) {
+      const oldestKey = gWallpaperDataUriCache.keys().next().value;
+      if (oldestKey !== undefined) gWallpaperDataUriCache.delete(oldestKey);
     }
     gWallpaperDataUriCache.set(rawUrl, dataUri);
     return dataUri;
@@ -629,11 +630,38 @@ export function collectThemePayload(win, wsId = null) {
     tintPct: homeBlurCustom ? homeBlurTintPct : 14,
   };
 
-  const rawWallpaperEffect = getPrefString("mozaika.wallpaper.effect", "none").trim().toLowerCase();
+  // Resolve Live Wallpaper Effects strictly per Space (never leaking Snowfall across Spaces)
+  let resolvedWsEffect = null;
+  if (typeof themeMgr?.getWallpaperEffectForWorkspace === "function") {
+    resolvedWsEffect = themeMgr.getWallpaperEffectForWorkspace(wsId || "ws-default");
+  } else {
+    const cleanEffectWs = String(wsId || "ws-default").trim() || "ws-default";
+    let effectsMap = {};
+    try {
+      const rawMap = getPrefString("mozaika.wallpaper.effectsByWorkspace", "");
+      if (rawMap) {
+        const parsed = JSON.parse(rawMap);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) effectsMap = parsed;
+      }
+    } catch (_) {}
+    if (Object.prototype.hasOwnProperty.call(effectsMap, cleanEffectWs) && effectsMap[cleanEffectWs]) {
+      resolvedWsEffect = effectsMap[cleanEffectWs];
+    } else if (cleanEffectWs === "ws-default") {
+      resolvedWsEffect = {
+        effect: getPrefString("mozaika.wallpaper.effect", "none"),
+        intensity: getPrefString("mozaika.wallpaper.effectIntensity", "medium"),
+        size: getPrefString("mozaika.wallpaper.effectSize", "medium"),
+        wind: getPrefString("mozaika.wallpaper.effectWind", "breeze"),
+      };
+    } else {
+      resolvedWsEffect = { effect: "none", intensity: "medium", size: "medium", wind: "breeze" };
+    }
+  }
+  const rawWallpaperEffect = String(resolvedWsEffect?.effect || "none").trim().toLowerCase();
   const wallpaperEffect = ["none", "snowfall"].includes(rawWallpaperEffect)
     ? rawWallpaperEffect
     : "none";
-  const rawWallpaperEffectIntensity = getPrefString("mozaika.wallpaper.effectIntensity", "medium")
+  const rawWallpaperEffectIntensity = String(resolvedWsEffect?.intensity || "medium")
     .trim()
     .toLowerCase();
   const wallpaperEffectIntensity = ["light", "medium", "heavy", "storm"].includes(
@@ -641,13 +669,13 @@ export function collectThemePayload(win, wsId = null) {
   )
     ? rawWallpaperEffectIntensity
     : "medium";
-  const rawWallpaperEffectSize = getPrefString("mozaika.wallpaper.effectSize", "medium")
+  const rawWallpaperEffectSize = String(resolvedWsEffect?.size || "medium")
     .trim()
     .toLowerCase();
   const wallpaperEffectSize = ["small", "medium", "large"].includes(rawWallpaperEffectSize)
     ? rawWallpaperEffectSize
     : "medium";
-  const rawWallpaperEffectWind = getPrefString("mozaika.wallpaper.effectWind", "breeze")
+  const rawWallpaperEffectWind = String(resolvedWsEffect?.wind || "breeze")
     .trim()
     .toLowerCase();
   const wallpaperEffectWind = ["calm", "breeze", "gust", "storm"].includes(rawWallpaperEffectWind)
@@ -1422,6 +1450,85 @@ function isSafeNavigationUrl(urlStr, { allowAbout = true } = {}) {
   }
 }
 
+function computeThemePayloadSignature(payload) {
+  if (!payload || typeof payload !== "object") return "";
+  const wpUrl = String(payload.wallpaperUrl || "");
+  const wpHash =
+    wpUrl.length > 160
+      ? `${wpUrl.length}:${wpUrl.slice(0, 64)}:${wpUrl.slice(-48)}`
+      : wpUrl;
+  const hb = payload.homeBlur || {};
+  return [
+    payload.workspaceId || "ws-default",
+    payload.mode || "",
+    payload.isDark ? "1" : "0",
+    payload.source || "",
+    payload.variant || "",
+    payload.seedHex || "",
+    payload.appearanceMode || "",
+    payload.wallpaperId || "",
+    wpHash,
+    payload.blurEnabled ? "1" : "0",
+    payload.blurIntensity || "",
+    payload.blurPct ?? "",
+    hb.custom ? "1" : "0",
+    hb.blurEnabled ? "1" : "0",
+    hb.blurPct ?? "",
+    hb.tintPct ?? "",
+    payload.wallpaperEffect || "none",
+    payload.wallpaperEffectIntensity || "",
+    payload.wallpaperEffectSize || "",
+    payload.wallpaperEffectWind || "",
+    payload.gridPreset || "",
+    payload.iconSize || "",
+    payload.searchPosition || "",
+  ].join("|");
+}
+
+export async function broadcastThemeForWorkspace(win, wsId = null, { force = false, explicitLayoutChange = false } = {}) {
+  if (gActiveParents.size === 0) return;
+  const gridPreset = getGridPreset();
+  const iconSize = getIconSize();
+  const searchPosition = getSearchPosition();
+  const targetWsFilter = wsId ? String(wsId) : null;
+
+  const actorsByWs = new Map();
+  for (const actor of gActiveParents) {
+    try {
+      if (actor.browsingContext?.isDiscarded) continue;
+      const { browser: actBrowser, win: actWin } = actor._getBrowserAndWindow();
+      const actWsId = String(resolveWorkspaceIdForBrowser(actBrowser, actWin || win) || "ws-default");
+      if (targetWsFilter && actWsId !== targetWsFilter) continue;
+      if (!actorsByWs.has(actWsId)) actorsByWs.set(actWsId, { win: actWin || win, actors: [] });
+      actorsByWs.get(actWsId).actors.push(actor);
+    } catch (_) {}
+  }
+
+  for (const [actWsId, group] of actorsByWs.entries()) {
+    try {
+      const theme = await collectContentThemePayload(group.win, actWsId);
+      const payload = {
+        ...theme,
+        gridPreset,
+        iconSize,
+        searchPosition,
+        ...(explicitLayoutChange ? { explicitLayoutChange: true } : {}),
+      };
+      const sig = computeThemePayloadSignature(payload);
+      for (const actor of group.actors) {
+        try {
+          if (actor.browsingContext?.isDiscarded) continue;
+          if (!force && !explicitLayoutChange && actor._lastThemeSignature === sig) {
+            continue;
+          }
+          actor._lastThemeSignature = sig;
+          actor.sendAsyncMessage("ThemeUpdated", payload);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+}
+
 let gThemeBroadcastExplicitLayout = false;
 function scheduleBroadcastThemeUpdated({ explicitLayoutChange = false } = {}) {
   if (explicitLayoutChange) {
@@ -1434,15 +1541,10 @@ function scheduleBroadcastThemeUpdated({ explicitLayoutChange = false } = {}) {
     gThemeBroadcastExplicitLayout = false;
     if (gActiveParents.size === 0) return;
     const win = getPrimaryBrowserWindow();
-    const theme = await collectContentThemePayload(win);
-    const payload = {
-      ...theme,
-      gridPreset: getGridPreset(),
-      iconSize: getIconSize(),
-      searchPosition: getSearchPosition(),
-      ...(hadExplicitLayout ? { explicitLayoutChange: true } : {}),
-    };
-    MozaikaNewTabParent.broadcast("ThemeUpdated", payload);
+    await broadcastThemeForWorkspace(win, null, {
+      force: false,
+      explicitLayoutChange: hadExplicitLayout,
+    });
   };
   if (typeof setTimeout === "function") {
     gThemeBroadcastTimer = setTimeout(run, 16);
@@ -1644,14 +1746,23 @@ export class MozaikaNewTabParent extends ActorParentBase {
           deps.WidgetHost?.listWidgets?.().catch(() => []) || [],
         ]);
         const theme = await collectContentThemePayload(win, wsId);
+        const gridPreset = getGridPreset();
+        const iconSize = getIconSize();
+        const searchPosition = getSearchPosition();
+        this._lastThemeSignature = computeThemePayloadSignature({
+          ...theme,
+          gridPreset,
+          iconSize,
+          searchPosition,
+        });
         const essentials = collectEssentialsPayload(win);
         return {
           homeEnabled: getPrefBool("mozaika.home.enabled", true),
           autoFocusSearch: getAutoFocusSearch(),
           workspaceId: wsId,
-          gridPreset: getGridPreset(),
-          iconSize: getIconSize(),
-          searchPosition: getSearchPosition(),
+          gridPreset,
+          iconSize,
+          searchPosition,
           theme,
           essentials,
           engines,
@@ -2238,37 +2349,64 @@ export class MozaikaNewTabParent extends ActorParentBase {
             break;
           }
           case "setWallpaperEffect": {
+            const effectPatch = {};
             const rawEffect = data?.effect ?? data?.wallpaperEffect;
             if (rawEffect !== undefined) {
               const eff = String(rawEffect).trim().toLowerCase();
-              const validEffect = ["none", "snowfall"].includes(eff) ? eff : "none";
-              Services.prefs.setStringPref("mozaika.wallpaper.effect", validEffect);
+              effectPatch.effect = ["none", "snowfall"].includes(eff) ? eff : "none";
             }
             const rawIntensity = data?.intensity ?? data?.wallpaperEffectIntensity;
             if (rawIntensity !== undefined) {
               const intVal = String(rawIntensity).trim().toLowerCase();
-              const validIntensity = ["light", "medium", "heavy", "storm"].includes(intVal)
+              effectPatch.intensity = ["light", "medium", "heavy", "storm"].includes(intVal)
                 ? intVal
                 : "medium";
-              Services.prefs.setStringPref("mozaika.wallpaper.effectIntensity", validIntensity);
             }
             const rawSize = data?.size ?? data?.wallpaperEffectSize;
             if (rawSize !== undefined) {
               const sizeVal = String(rawSize).trim().toLowerCase();
-              const validSize = ["small", "medium", "large"].includes(sizeVal)
+              effectPatch.size = ["small", "medium", "large"].includes(sizeVal)
                 ? sizeVal
                 : "medium";
-              Services.prefs.setStringPref("mozaika.wallpaper.effectSize", validSize);
             }
             const rawWind = data?.wind ?? data?.wallpaperEffectWind;
             if (rawWind !== undefined) {
               const windVal = String(rawWind).trim().toLowerCase();
-              const validWind = ["calm", "breeze", "gust", "storm"].includes(windVal)
+              effectPatch.wind = ["calm", "breeze", "gust", "storm"].includes(windVal)
                 ? windVal
                 : "breeze";
-              Services.prefs.setStringPref("mozaika.wallpaper.effectWind", validWind);
             }
-            Services.prefs?.savePrefFile?.(null);
+            const targetEffectWs = String(wsId || "ws-default").trim() || "ws-default";
+            if (typeof themeMgr?.setWallpaperEffect === "function") {
+              themeMgr.setWallpaperEffect(effectPatch, { targetWorkspaceId: targetEffectWs });
+            } else {
+              let effectsMap = {};
+              try {
+                const rawMap = getPrefString("mozaika.wallpaper.effectsByWorkspace", "");
+                if (rawMap) {
+                  const parsed = JSON.parse(rawMap);
+                  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    effectsMap = parsed;
+                  }
+                }
+              } catch (_) {}
+              const prev = effectsMap[targetEffectWs] || {
+                effect: targetEffectWs === "ws-default" ? getPrefString("mozaika.wallpaper.effect", "none") : "none",
+                intensity: targetEffectWs === "ws-default" ? getPrefString("mozaika.wallpaper.effectIntensity", "medium") : "medium",
+                size: targetEffectWs === "ws-default" ? getPrefString("mozaika.wallpaper.effectSize", "medium") : "medium",
+                wind: targetEffectWs === "ws-default" ? getPrefString("mozaika.wallpaper.effectWind", "breeze") : "breeze",
+              };
+              const next = { ...prev, ...effectPatch };
+              effectsMap[targetEffectWs] = next;
+              Services.prefs.setStringPref("mozaika.wallpaper.effectsByWorkspace", JSON.stringify(effectsMap));
+              if (targetEffectWs === "ws-default") {
+                Services.prefs.setStringPref("mozaika.wallpaper.effect", next.effect);
+                Services.prefs.setStringPref("mozaika.wallpaper.effectIntensity", next.intensity);
+                Services.prefs.setStringPref("mozaika.wallpaper.effectSize", next.size);
+                Services.prefs.setStringPref("mozaika.wallpaper.effectWind", next.wind);
+              }
+              Services.prefs?.savePrefFile?.(null);
+            }
             break;
           }
           default:

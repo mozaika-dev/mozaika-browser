@@ -34,6 +34,9 @@ const CHEVRON_SVG =
 const SPLIT_SVG =
   '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><line x1="8" y1="2.5" x2="8" y2="13.5"/></svg>';
 
+const REORDER_SVG =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h9.5l-2.2-2.2M13.5 10.5H4l2.2 2.2"/></svg>';
+
 const GROUP_ICON_SVG =
   '<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><rect x="1.5" y="2" width="13" height="3.4" rx="1.5"/><rect x="1.5" y="6.8" width="5.6" height="7.2" rx="1.6"/><rect x="8.6" y="6.8" width="5.9" height="7.2" rx="1.6"/></svg>';
 
@@ -327,7 +330,11 @@ export class MozaikaBirdsEyeManager {
       const activeWs = this.spatial?.getActiveWorkspaceId?.();
       this.closeOverview();
       if (this.spatial?.isWorkspacesEnabled?.() && targetWs && activeWs && targetWs !== activeWs) {
-        this.spatial.switchWorkspace?.(targetWs, { silent: true });
+        if (typeof this.spatial.switchWorkspaceAnimated === "function") {
+          this.spatial.switchWorkspaceAnimated(targetWs, { silent: true });
+        } else {
+          this.spatial.switchWorkspace?.(targetWs, { silent: true });
+        }
       }
       if (typeof this.win.gBrowser?.addTrustedTab === "function") {
         const t = this.win.gBrowser.addTrustedTab("about:newtab");
@@ -719,6 +726,18 @@ export class MozaikaBirdsEyeManager {
       const iconColor =
         this.spatial?.getWorkspaceIconColorCSS?.(colorId, { isActive: isViewing }) ||
         "currentColor";
+      const backdrop = this.spatial?.getWorkspaceBackdropPresentation?.(ws) || {
+        hasWallpaper: false,
+        hasImageWallpaper: false,
+        wallpaperUrl: "",
+        solidColor: "",
+        accentColor: iconColor,
+      };
+      const wallpaperKind = backdrop.hasImageWallpaper
+        ? "image"
+        : backdrop.solidColor
+          ? "solid"
+          : "color";
       const iconSvg =
         this.spatial?.renderWorkspaceIconSVG?.(iconId) ||
         '<svg class="mozaika-ws-svg" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/></svg>';
@@ -729,7 +748,11 @@ export class MozaikaBirdsEyeManager {
       tile.setAttribute("role", "tab");
       tile.setAttribute("aria-selected", isViewing ? "true" : "false");
       tile.setAttribute("data-ws-id", ws.id);
+      tile.setAttribute("data-ws-color", colorId);
+      tile.setAttribute("data-has-wallpaper", backdrop.hasWallpaper ? "true" : "false");
+      tile.setAttribute("data-wallpaper-kind", wallpaperKind);
       tile.style?.setProperty?.("--ws-icon-color", iconColor);
+      tile.style?.setProperty?.("--ws-preview-color", backdrop.accentColor || iconColor);
 
       const miniWindowsHtml =
         previewTabs.length > 0
@@ -750,11 +773,26 @@ export class MozaikaBirdsEyeManager {
           <span class="mozaika-birdseye-space-icon">${iconSvg}</span>
           <span class="mozaika-birdseye-space-name">${this.spatial.escapeHTML(ws.name || "Space")}</span>
         </div>
-        <div class="mozaika-birdseye-space-thumb">
+        <div class="mozaika-birdseye-space-thumb" data-has-wallpaper="${backdrop.hasWallpaper ? "true" : "false"}" data-wallpaper-kind="${wallpaperKind}">
+          <div class="mozaika-birdseye-space-thumb-scrim" aria-hidden="true"></div>
           ${miniWindowsHtml}
         </div>
         `
       );
+
+      const thumbEl = tile.querySelector?.(".mozaika-birdseye-space-thumb");
+      if (thumbEl?.style) {
+        if (backdrop.hasImageWallpaper && backdrop.wallpaperUrl) {
+          const safeUrl = String(backdrop.wallpaperUrl).replace(/["\\]/g, "\\$&");
+          thumbEl.style.setProperty("--ws-thumb-wallpaper", `url("${safeUrl}")`);
+          thumbEl.style.backgroundImage = `url("${safeUrl}")`;
+          thumbEl.style.backgroundSize = "cover";
+          thumbEl.style.backgroundPosition = "center";
+        } else if (backdrop.solidColor) {
+          thumbEl.style.setProperty("--ws-thumb-solid", backdrop.solidColor);
+          thumbEl.style.backgroundColor = backdrop.solidColor;
+        }
+      }
 
       if (previewTabs.length > 0 && typeof this.spatial?._populateCtrlTabPreviewCanvas === "function") {
         const miniWins = Array.from(tile.querySelectorAll?.(".mozaika-birdseye-space-mini-win") || []);
@@ -779,16 +817,39 @@ export class MozaikaBirdsEyeManager {
       tile.addEventListener("dblclick", () => {
         this.closeOverview();
         if (workspacesEnabled && ws.id !== activeWsId) {
-          this.spatial.switchWorkspace?.(ws.id, { silent: true });
+          if (typeof this.spatial.switchWorkspaceAnimated === "function") {
+            this.spatial.switchWorkspaceAnimated(ws.id, { silent: true });
+          } else {
+            this.spatial.switchWorkspace?.(ws.id, { silent: true });
+          }
         }
       });
       host.appendChild(tile);
     }
   }
 
+  _isSameSplitGroup(tabA, tabB) {
+    if (!tabA || !tabB || tabA === tabB) return null;
+    const ga = this.getSplitGroupForTab(tabA);
+    const gb = this.getSplitGroupForTab(tabB);
+    if (!ga || !gb) return null;
+    if (ga.key === gb.key || (ga.session && ga.session === gb.session)) {
+      return ga;
+    }
+    return null;
+  }
+
   _bindDragToSplit(card, tab) {
     if (!card || !tab) return;
     card.setAttribute("draggable", "true");
+    const clearTargetClasses = (targetCard) => {
+      targetCard.classList.remove(
+        "drag-split-target",
+        "drag-reorder-target",
+        "drag-reorder-before",
+        "drag-reorder-after"
+      );
+    };
     card.addEventListener("dragstart", (e) => {
       this._dragSourceTab = tab;
       card.classList.add("dragging-source");
@@ -801,29 +862,106 @@ export class MozaikaBirdsEyeManager {
       this._dragSourceTab = null;
       card.classList.remove("dragging-source");
       const scrollEl = this.doc.getElementById("mozaika-birdseye-scroll");
-      for (const el of Array.from(scrollEl?.querySelectorAll?.(".drag-split-target") || [])) {
-        el.classList.remove("drag-split-target");
+      for (const el of Array.from(
+        scrollEl?.querySelectorAll?.(
+          ".drag-split-target, .drag-reorder-target, .drag-reorder-before, .drag-reorder-after"
+        ) || []
+      )) {
+        clearTargetClasses(el);
       }
     });
     card.addEventListener("dragover", (e) => {
       if (!this._dragSourceTab || this._dragSourceTab === tab) return;
       e.preventDefault?.();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-      card.classList.add("drag-split-target");
+      const sameSplit = this._isSameSplitGroup(this._dragSourceTab, tab);
+      if (sameSplit) {
+        card.classList.remove("drag-split-target");
+        card.classList.add("drag-reorder-target");
+        const r = card.getBoundingClientRect?.();
+        const isVert = sameSplit.topology === "2-rows" || sameSplit.topology === "rows";
+        const after =
+          r && r.width > 0 && r.height > 0 && Number.isFinite(e?.clientX) && Number.isFinite(e?.clientY)
+            ? isVert
+              ? e.clientY > r.top + r.height / 2
+              : e.clientX > r.left + r.width / 2
+            : null;
+        card.classList.toggle("drag-reorder-before", after === false);
+        card.classList.toggle("drag-reorder-after", after === true);
+      } else {
+        card.classList.remove("drag-reorder-target", "drag-reorder-before", "drag-reorder-after");
+        card.classList.add("drag-split-target");
+      }
     });
     card.addEventListener("dragleave", (e) => {
       if (e.relatedTarget && card.contains?.(e.relatedTarget)) return;
-      card.classList.remove("drag-split-target");
+      clearTargetClasses(card);
     });
     card.addEventListener("drop", (e) => {
       e.preventDefault?.();
       e.stopPropagation?.();
-      card.classList.remove("drag-split-target");
+      clearTargetClasses(card);
       const src = this._dragSourceTab;
       this._dragSourceTab = null;
       if (!src || src === tab) return;
+      const sameSplit = this._isSameSplitGroup(src, tab);
+      if (sameSplit) {
+        const r = card.getBoundingClientRect?.();
+        const isVert = sameSplit.topology === "2-rows" || sameSplit.topology === "rows";
+        const insertAfter =
+          r && r.width > 0 && r.height > 0 && Number.isFinite(e?.clientX) && Number.isFinite(e?.clientY)
+            ? isVert
+              ? e.clientY > r.top + r.height / 2
+              : e.clientX > r.left + r.width / 2
+            : null;
+        this.reorderSplitTabsFromOverview(src, tab, sameSplit, insertAfter);
+        return;
+      }
       this.splitTwoTabsFromOverview(src, tab);
     });
+  }
+
+  reorderSplitTabsFromOverview(sourceTab, targetTab, splitGroup = null, insertAfter = null) {
+    if (!sourceTab || !targetTab || sourceTab === targetTab) return false;
+    const resolvedGroup = splitGroup || this._isSameSplitGroup(sourceTab, targetTab);
+    const session =
+      resolvedGroup?.session ||
+      this.spatial?.getSessionForTab?.(sourceTab) ||
+      this.spatial?.getActiveSession?.();
+    if (!session || !Array.isArray(session.tabs) || session.tabs.length < 2) return false;
+
+    const findIdx = (needle) =>
+      session.tabs.findIndex(
+        (t) =>
+          t === needle ||
+          t._mozaikaPinnedTab === needle ||
+          t._mozaikaMirrorTab === needle
+      );
+    const srcIdx = findIdx(sourceTab);
+    const tgtIdx = findIdx(targetTab);
+    if (srcIdx === -1 || tgtIdx === -1 || srcIdx === tgtIdx) return false;
+
+    const effSrc = session.tabs[srcIdx];
+    let nextIdx = tgtIdx;
+    if (typeof insertAfter === "boolean") {
+      nextIdx = insertAfter
+        ? srcIdx < tgtIdx
+          ? tgtIdx
+          : tgtIdx + 1
+        : srcIdx < tgtIdx
+          ? tgtIdx - 1
+          : tgtIdx;
+      nextIdx = Math.max(0, Math.min(session.tabs.length - 1, nextIdx));
+      if (nextIdx === srcIdx) nextIdx = tgtIdx;
+    }
+
+    const ok = this.spatial?.reorderTabInSplitSession?.(session, effSrc, nextIdx, {
+      animate: true,
+    });
+    if (this._isOpen) {
+      this.renderContainers();
+    }
+    return Boolean(ok);
   }
 
   splitTwoTabsFromOverview(sourceTab, targetTab) {
@@ -839,7 +977,8 @@ export class MozaikaBirdsEyeManager {
     } catch (_) {}
     this.spatial._preDragSession = null;
     this.spatial._preDragActiveTab = targetTab;
-    this.spatial.splitWithTab?.(sourceTab, "right");
+    const targetSplit = this.getSplitGroupForTab(targetTab);
+    this.spatial.splitWithTab?.(sourceTab, targetSplit ? "auto" : "right");
   }
 
   async sleepTabFromOverview(tab) {
@@ -903,6 +1042,7 @@ export class MozaikaBirdsEyeManager {
         </div>
         ${host ? `<span class="mozaika-birdseye-host-pill">${this.spatial.escapeHTML(host)}</span>` : ""}
         <div class="mozaika-birdseye-drop-hint">${SPLIT_SVG}<span>Drop to Split View</span></div>
+        <div class="mozaika-birdseye-reorder-hint">${REORDER_SVG}<span>Drop to Reorder</span></div>
         <div class="mozaika-birdseye-card-actions">
           ${
             !inSplit

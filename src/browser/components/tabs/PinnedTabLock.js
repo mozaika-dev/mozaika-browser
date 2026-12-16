@@ -83,6 +83,7 @@
       this.drawerFilter = "all";
       this._activeScrollLetter = "";
       this._drawerOpen = false;
+      this._letterPickerOpen = false;
       this._editorOpen = false;
       this._editingAppId = null;
       this._contextMenuOpen = false;
@@ -90,6 +91,7 @@
       this._draggedAppId = null;
       this._suppressTabUnpinRemove = false;
       this._hibernatingTabs = new WeakSet();
+      this._revertingLockByTab = new WeakMap();
       this._bypassPinnedGlanceDepth = 0;
       this._pinnedRedirectWatchers = new Set();
       this._origPinnedLinkFns = null;
@@ -198,6 +200,17 @@
       this.win.gMozaikaPreferences?.checkAllPreferenceTabs?.();
     }
 
+    get showLabels() {
+      return this.getPrefBool("mozaika.essentials.showLabels", true);
+    }
+
+    setShowLabels(val) {
+      this.setPrefBool("mozaika.essentials.showLabels", Boolean(val));
+      this.syncRootAttributes();
+      this.renderEssentialsDock();
+      this.win.gMozaikaPreferences?.checkAllPreferenceTabs?.();
+    }
+
     get maxVisible() {
       const raw = parseInt(this.getPrefString("mozaika.essentials.maxVisible", "8"), 10);
       return Number.isFinite(raw) && raw >= 2 && raw <= 24 ? raw : 8;
@@ -303,14 +316,50 @@
     }
 
     get drawerView() {
-      const v = this.getPrefString("mozaika.essentials.drawerView", "cards");
-      return ["cards", "compact", "grid"].includes(v) ? v : "cards";
+      const v = this.getPrefString("mozaika.essentials.drawerView", "grid");
+      return v === "compact" ? "compact" : "grid";
     }
 
     setDrawerView(view) {
-      const v = ["cards", "compact", "grid"].includes(view) ? view : "cards";
+      const v = view === "compact" ? "compact" : "grid";
       this.setPrefString("mozaika.essentials.drawerView", v);
+      this._letterPickerOpen = false;
       if (this._drawerOpen) this.renderDrawerContent();
+    }
+
+    setLetterPickerOpen(isOpen) {
+      const pop = this.doc.getElementById("mozaika-essentials-drawer-popover");
+      const overlay = pop?.querySelector?.("#mozaika-pins-letter-overlay") || null;
+      const trigger = pop?.querySelector?.("#mozaika-pins-letter-trigger") || null;
+      const letterBtns = Array.from(pop?.querySelectorAll?.(".mozaika-pins-letter-btn") || []);
+      const hasAnyLetter =
+        letterBtns.some((b) => Boolean(b.getAttribute?.("data-letter") || b.classList?.contains?.("has-pins"))) ||
+        Boolean(trigger);
+      const next = Boolean(isOpen && hasAnyLetter);
+      this._letterPickerOpen = next;
+      if (pop) {
+        pop.setAttribute("data-letter-picker", next ? "true" : "false");
+      }
+      if (trigger) {
+        trigger.classList?.toggle?.("active", next);
+        trigger.setAttribute?.("aria-expanded", next ? "true" : "false");
+      }
+      if (overlay) {
+        if (next) {
+          overlay.removeAttribute?.("hidden");
+          overlay.hidden = false;
+          overlay.setAttribute?.("data-open", "true");
+          overlay.setAttribute?.("aria-hidden", "false");
+        } else {
+          overlay.setAttribute?.("data-open", "false");
+          overlay.setAttribute?.("aria-hidden", "true");
+        }
+      }
+      return next;
+    }
+
+    toggleLetterPicker() {
+      return this.setLetterPickerOpen(!this._letterPickerOpen);
     }
 
     setDrawerFilter(filter) {
@@ -625,6 +674,7 @@
       }
       root.setAttribute("mozaika-essentials-cols", String(this.columns));
       root.setAttribute("mozaika-essentials-size", this.tileSize);
+      root.setAttribute("mozaika-essentials-show-labels", this.showLabels ? "true" : "false");
       root.setAttribute("mozaika-essentials-dormant", this.dormantStyle);
       root.style?.setProperty?.("--mozaika-essentials-cols", String(this.columns));
     }
@@ -1306,7 +1356,7 @@
               renderDiscarded: true,
               skipOnClose: true,
             });
-            if (discarded && !tab.linkedPanel) {
+            if (discarded || !tab.linkedPanel) {
               tab.setAttribute?.("discarded", "true");
               handled = true;
             }
@@ -1402,7 +1452,7 @@
             tab._mozaikaMirrorTab && splitSess.tabs.includes(tab._mozaikaMirrorTab)
               ? tab._mozaikaMirrorTab
               : tab;
-          spatial.focusTabInSession(splitSess, target, { animate: true });
+          spatial.focusTabInSession(splitSess, target, { animate: true, isJuggle: true });
         }
         this.renderEssentialsDock();
         return tab;
@@ -1576,7 +1626,7 @@
       if (tab && spatial && baseTab && baseTab !== tab) {
         spatial._preDragActiveTab = baseTab;
         spatial._previousActiveTab = baseTab;
-        spatial.splitWithTab(tab, "right");
+        spatial.splitWithTab(tab, "auto");
       }
       this.renderEssentialsDock();
       if (this._drawerOpen) this.renderDrawerContent();
@@ -1588,7 +1638,13 @@
      * can display a corner split-pane badge, subtle tonal border, and partner tooltip.
      */
     getAppSplitInfo(app) {
-      const empty = { inSplit: false, isFocusedSplit: false, partners: [] };
+      const empty = {
+        inSplit: false,
+        isFocusedSplit: false,
+        isFocusedPane: false,
+        isVisiblePartner: false,
+        partners: [],
+      };
       if (!app) return empty;
       const tab = this.findTabForApp(app);
       if (!tab || tab.closing) return empty;
@@ -1603,6 +1659,27 @@
         return empty;
       }
       const activeSess = spatial.getActiveSession?.();
+      const isFocusedSplit = Boolean(activeSess && activeSess === sess);
+      const focusedTab = activeSess
+        ? activeSess.tabs?.[activeSess.focusedIndex] || this.win.gBrowser?.selectedTab
+        : null;
+      const isFocusedPane = Boolean(
+        isFocusedSplit &&
+          (focusedTab === tab ||
+            (mirror && focusedTab === mirror) ||
+            focusedTab?._mozaikaPinnedTab === tab ||
+            this.win.gBrowser?.selectedTab === tab)
+      );
+      const container =
+        spatial.getTabPanelContainer?.(tab) ||
+        (mirror ? spatial.getTabPanelContainer?.(mirror) : null);
+      const isVisiblePane = Boolean(
+        isFocusedSplit &&
+          (!activeSess.isSplitFullscreen || isFocusedPane) &&
+          !container?.hasAttribute?.("mozaika-split-hidden") &&
+          !container?.hasAttribute?.("mozaika-split-collapsed")
+      );
+      const isVisiblePartner = Boolean(isVisiblePane && !isFocusedPane);
       const partners = sess.tabs
         .filter((t) => t && t !== tab && t !== mirror && t._mozaikaPinnedTab !== tab)
         .map((t) => {
@@ -1612,7 +1689,9 @@
         .filter(Boolean);
       return {
         inSplit: true,
-        isFocusedSplit: Boolean(activeSess && activeSess === sess),
+        isFocusedSplit,
+        isFocusedPane,
+        isVisiblePartner,
         partners,
       };
     }
@@ -2044,6 +2123,7 @@
 
       dock.setAttribute("data-cols", String(cols));
       dock.setAttribute("data-size", this.tileSize);
+      dock.setAttribute("data-show-labels", this.showLabels ? "true" : "false");
       dock.setAttribute("data-dormant", this.dormantStyle);
       dock.setAttribute("data-overflow-count", String(overflowCount));
       dock.setAttribute("data-overflow-open-count", String(openedOverflowApps.length));
@@ -2091,6 +2171,8 @@
                     data-state="${state}"
                     data-in-split="${splitInfo.inSplit ? "true" : "false"}"
                     data-split-active="${splitInfo.isFocusedSplit ? "true" : "false"}"
+                    data-split-focused="${splitInfo.isFocusedPane ? "true" : "false"}"
+                    data-split-partner="${splitInfo.isVisiblePartner ? "true" : "false"}"
                     data-drifted="${drifted ? "true" : "false"}"
                     data-locked="${isLocked ? "true" : "false"}"
                     draggable="true"
@@ -2141,6 +2223,8 @@
                  data-state="${state}"
                  data-in-split="${splitInfo.inSplit ? "true" : "false"}"
                  data-split-active="${splitInfo.isFocusedSplit ? "true" : "false"}"
+                 data-split-focused="${splitInfo.isFocusedPane ? "true" : "false"}"
+                 data-split-partner="${splitInfo.isVisiblePartner ? "true" : "false"}"
                  data-drifted="${drifted ? "true" : "false"}"
                  data-locked="${isLocked ? "true" : "false"}"
                  data-overflow-open="true"
@@ -2258,6 +2342,9 @@
           t.setAttribute?.("data-rail-pos", pos);
         });
       }
+
+      spatial?.syncActiveTabGlowColor?.();
+      spatial?.scheduleActiveTabGlowPosition?.();
     }
 
     bindDockTileEvents(containerEl) {
@@ -2491,14 +2578,16 @@
       const moreBtn = this.doc.getElementById("mozaika-essentials-more-btn");
       const dockEl = this.doc.getElementById("mozaika-essentials-dock");
       this.win.gMozaikaSpatial?.positionFloatingPopoverToAnchor?.(pop, moreBtn || dockEl, {
-        preferWidth: 404,
+        preferWidth: 376,
       });
       this._drawerOpen = true;
+      this._letterPickerOpen = false;
       this.drawerSearchQuery = "";
       this.drawerSelectedAppId = null;
       pop.hidden = false;
       pop.removeAttribute("hidden");
       pop.setAttribute("open", "true");
+      pop.setAttribute("data-letter-picker", "false");
       pop.setAttribute("tabindex", "-1");
       this.lockCompactSidebarOpen(true);
 
@@ -2523,11 +2612,13 @@
         pop && activeEl && (activeEl === pop || pop.contains?.(activeEl))
       );
       this._drawerOpen = false;
+      this._letterPickerOpen = false;
       this.drawerSelectedAppId = null;
       if (pop) {
         pop.hidden = true;
         pop.setAttribute("hidden", "true");
         pop.removeAttribute("open");
+        pop.setAttribute("data-letter-picker", "false");
       }
       this.lockCompactSidebarOpen(false);
       this.renderEssentialsDock();
@@ -2561,6 +2652,7 @@
           null;
       }
 
+      this.setLetterPickerOpen(false);
       if (targetItem) {
         try {
           if (typeof targetItem.scrollIntoView === "function") {
@@ -2569,6 +2661,10 @@
             scrollEl.scrollTop = targetItem.offsetTop;
           }
         } catch (_) {}
+        targetItem.setAttribute?.("data-jump-flash", "true");
+        this.win.setTimeout?.(() => {
+          targetItem.removeAttribute?.("data-jump-flash");
+        }, 520);
       }
 
       const letterBtns = pop.querySelectorAll(".mozaika-pins-letter-btn");
@@ -2583,8 +2679,6 @@
       if (!pop) return;
 
       const q = String(this.drawerSearchQuery || "").trim().toLowerCase();
-      const { visibleApps: visibleGridApps } = this.getDockPartition();
-      const visibleGridIds = new Set(visibleGridApps.map((a) => a.id));
       const gridCols = 3;
       const activeView = this.drawerView;
       const activeFilter = ["all", "active", "dormant"].includes(this.drawerFilter)
@@ -2641,6 +2735,10 @@
       if (q && !this.drawerSelectedAppId && this._drawerOrderedAppIds.length > 0) {
         this.drawerSelectedAppId = this._drawerOrderedAppIds[0];
       }
+      if (populatedLetters.length === 0) {
+        this._letterPickerOpen = false;
+      }
+      pop.setAttribute("data-letter-picker", this._letterPickerOpen ? "true" : "false");
 
       const firstPopulatedLetter = populatedLetters[0] || "";
       const selectedApp = this.drawerSelectedAppId
@@ -2659,7 +2757,6 @@
         const drifted = state !== "dormant" && this.isAppDrifted(app);
         const isEmoji = this.isEmojiIcon(app.icon);
         const domain = this.getBaseDomain(app.url) || this.getHostnameTitle(app.url);
-        const inTopDock = visibleGridIds.has(app.id);
         const letter = this.getAppLetter(app);
         const isFirstOfLetter = !anchoredLetters.has(letter);
         if (isFirstOfLetter) {
@@ -2667,30 +2764,6 @@
         }
         const letterAttrs = `data-letter="${letter}"${isFirstOfLetter ? ` data-letter-anchor="${letter}"` : ""}`;
         const kbSelectedAttr = app.id === this.drawerSelectedAppId ? ' data-kb-selected="true"' : "";
-
-        if (activeView === "grid") {
-          const radius = this.computeConnectedTileRadii(idx, total, gridCols, false);
-          return `
-            <div class="mozaika-essential-tile mozaika-drawer-tile mozaika-pin-grid-tile"
-                 data-app-id="${this.escapeHTML(app.id)}"
-                 data-state="${state}"
-                 data-drifted="${drifted ? "true" : "false"}"
-                 ${kbSelectedAttr}
-                 ${letterAttrs}
-                 draggable="true"
-                 style="border-radius: ${radius};"
-                 title="${this.escapeHTML(app.title)} (${this.escapeHTML(app.url)}) — Right-click to Edit">
-              <span class="mozaika-essential-icon-wrap">
-                ${
-                  isEmoji
-                    ? `<span class="mozaika-essential-emoji">${this.escapeHTML(app.icon)}</span>`
-                    : `<img class="mozaika-essential-icon" src="${this.escapeHTML(app.icon)}" alt="" />`
-                }
-              </span>
-              <span class="mozaika-essential-label">${this.escapeHTML(app.title)}</span>
-            </div>
-          `;
-        }
 
         if (activeView === "compact") {
           return `
@@ -2712,53 +2785,38 @@
               <span class="mozaika-pin-row-title">${this.escapeHTML(app.title)}</span>
               <span class="mozaika-pin-row-domain">${this.escapeHTML(domain)}</span>
               <div class="mozaika-pin-card-actions">
+                <button type="button" class="mozaika-pin-card-action-btn mozaika-pin-card-action-split" data-app-id="${this.escapeHTML(app.id)}" title="Open in Split View">
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6">
+                    <rect x="2" y="2.5" width="12" height="11" rx="2"/>
+                    <line x1="8" y1="2.5" x2="8" y2="13.5"/>
+                  </svg>
+                </button>
                 <button type="button" class="mozaika-pin-card-action-btn mozaika-pin-card-action-edit" data-app-id="${this.escapeHTML(app.id)}" title="Edit Pin">⋯</button>
               </div>
             </div>
           `;
         }
 
-        // Default: Full-Width Expressive Cards ("cards")
+        // Default: Continuous 3-Col Bento Grid View ("grid")
+        const radius = this.computeConnectedTileRadii(idx, total, gridCols, false);
         return `
-          <div class="mozaika-essential-tile mozaika-drawer-tile mozaika-pin-fullwidth-card"
+          <div class="mozaika-essential-tile mozaika-drawer-tile mozaika-pin-grid-tile"
                data-app-id="${this.escapeHTML(app.id)}"
                data-state="${state}"
                data-drifted="${drifted ? "true" : "false"}"
                ${kbSelectedAttr}
                ${letterAttrs}
                draggable="true"
-               title="${this.escapeHTML(app.title)} (${this.escapeHTML(app.url)}) — Click to Open · Right-click to Edit">
-            <span class="mozaika-pin-card-icon-badge">
-              <span class="mozaika-essential-icon-wrap">
-                ${
-                  isEmoji
-                    ? `<span class="mozaika-essential-emoji">${this.escapeHTML(app.icon)}</span>`
-                    : `<img class="mozaika-essential-icon" src="${this.escapeHTML(app.icon)}" alt="" />`
-                }
-              </span>
+               style="border-radius: ${radius};"
+               title="${this.escapeHTML(app.title)} (${this.escapeHTML(app.url)}) — Right-click to Edit">
+            <span class="mozaika-essential-icon-wrap">
+              ${
+                isEmoji
+                  ? `<span class="mozaika-essential-emoji">${this.escapeHTML(app.icon)}</span>`
+                  : `<img class="mozaika-essential-icon" src="${this.escapeHTML(app.icon)}" alt="" />`
+              }
             </span>
-            <div class="mozaika-pin-card-meta">
-              <div class="mozaika-pin-card-title-row">
-                <span class="mozaika-pin-card-title">${this.escapeHTML(app.title)}</span>
-                ${inTopDock ? `<span class="mozaika-pin-card-dock-pill">Dock</span>` : ""}
-              </div>
-              <span class="mozaika-pin-card-subtitle">${this.escapeHTML(domain)} · ${state === "dormant" ? "Dormant" : state === "active" ? "Active" : "Running"}</span>
-            </div>
-            <div class="mozaika-pin-card-actions">
-              <button type="button" class="mozaika-pin-card-action-btn mozaika-pin-card-action-split" data-app-id="${this.escapeHTML(app.id)}" title="Open in Split View">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5">
-                  <rect x="2" y="2.5" width="12" height="11" rx="2"/>
-                  <line x1="8" y1="2.5" x2="8" y2="13.5"/>
-                </svg>
-              </button>
-              <button type="button" class="mozaika-pin-card-action-btn mozaika-pin-card-action-edit" data-app-id="${this.escapeHTML(app.id)}" title="Edit Pin Settings">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor">
-                  <circle cx="3.5" cy="8" r="1.3"/>
-                  <circle cx="8" cy="8" r="1.3"/>
-                  <circle cx="12.5" cy="8" r="1.3"/>
-                </svg>
-              </button>
-            </div>
+            <span class="mozaika-essential-label">${this.escapeHTML(app.title)}</span>
           </div>
         `;
       };
@@ -2772,14 +2830,29 @@
           ? `<div class="mozaika-essentials-bento-grid mozaika-pins-continuous-grid" style="--mozaika-essentials-cols: ${gridCols};">${allItemsMarkup}</div>`
           : `<div class="mozaika-pins-fullwidth-stack">${allItemsMarkup}</div>`;
 
-      const letterBarHTML = populatedLetters
+      const ALL_INDEX_CHARS = [
+        "#",
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+        "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+      ];
+      const letterGridHTML = ALL_INDEX_CHARS
         .map((letter) => {
-          const isActive = letter === currentActiveLetter;
+          const hasPins = seenLetters.has(letter);
+          const isActive = hasPins && letter === currentActiveLetter;
+          if (hasPins) {
+            return `
+              <button type="button"
+                      class="mozaika-pins-letter-btn has-pins ${isActive ? "active" : ""}"
+                      data-letter="${letter}"
+                      title="Jump to ${letter}">${letter}</button>
+            `;
+          }
           return `
             <button type="button"
-                    class="mozaika-pins-letter-btn has-pins ${isActive ? "active" : ""}"
-                    data-letter="${letter}"
-                    title="Jump to ${letter}">${letter}</button>
+                    class="mozaika-pins-letter-btn is-empty"
+                    disabled
+                    aria-disabled="true"
+                    tabindex="-1">${letter}</button>
           `;
         })
         .join("");
@@ -2787,11 +2860,11 @@
       this.setHTML(
         pop,
         `
+        <!-- 1. Sleek Top Search + View + A-Z Jump Row -->
         <div class="mozaika-essentials-pop-header mozaika-pins-drawer-header">
-          <!-- 1. Big Material You Expressive Search Capsule -->
           <div class="mozaika-pins-search-capsule" id="mozaika-pins-search-capsule">
             <span class="mozaika-pins-search-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="8.5" cy="8.5" r="5.5"/>
                 <line x1="13" y1="13" x2="17.5" y2="17.5"/>
               </svg>
@@ -2799,7 +2872,7 @@
             <input type="text"
                    id="mozaika-essentials-drawer-search"
                    class="mozaika-essentials-search-input mozaika-pins-search-input"
-                   placeholder="Search in Pins Drawer or type URL…"
+                   placeholder="Search pins or URL…"
                    value="${this.escapeHTML(this.drawerSearchQuery)}" />
             ${
               q && (q.includes(".") || q.startsWith("http"))
@@ -2809,44 +2882,41 @@
             ${
               q
                 ? `<button type="button" id="mozaika-drawer-search-clear-btn" class="mozaika-pins-search-clear-btn" title="Clear search">✕</button>`
-                : `<button type="button" id="mozaika-drawer-close-btn" class="mozaika-essentials-icon-close" title="Close Pins Drawer (Esc)">✕</button>`
+                : ""
             }
           </div>
 
-          <!-- 2. View & Filter Bar Below Search Bar -->
-          <div class="mozaika-pins-toolbar-row" id="mozaika-pins-toolbar-row">
-            <div class="mozaika-pins-filter-tabs" id="mozaika-pins-filter-tabs">
-              <button type="button" class="mozaika-pins-filter-btn ${activeFilter === "all" ? "active" : ""}" data-filter="all">All <span>${this.apps.length}</span></button>
-              <button type="button" class="mozaika-pins-filter-btn ${activeFilter === "active" ? "active" : ""}" data-filter="active">Active <span>${activeCount}</span></button>
-              <button type="button" class="mozaika-pins-filter-btn ${activeFilter === "dormant" ? "active" : ""}" data-filter="dormant">Dormant <span>${dormantCount}</span></button>
-            </div>
-            <div class="mozaika-pins-view-switcher" id="mozaika-pins-view-switcher" role="group" aria-label="Change Pins Drawer View">
-              <button type="button" class="mozaika-pins-view-btn ${activeView === "cards" ? "active" : ""}" data-view="cards" title="Full-Width Cards View">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-                  <rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/>
-                  <rect x="2" y="9" width="12" height="4.5" rx="1.2"/>
-                </svg>
-              </button>
-              <button type="button" class="mozaika-pins-view-btn ${activeView === "compact" ? "active" : ""}" data-view="compact" title="Compact Full-Width List View">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-                  <line x1="2.5" y1="4" x2="13.5" y2="4"/>
-                  <line x1="2.5" y1="8" x2="13.5" y2="8"/>
-                  <line x1="2.5" y1="12" x2="13.5" y2="12"/>
-                </svg>
-              </button>
-              <button type="button" class="mozaika-pins-view-btn ${activeView === "grid" ? "active" : ""}" data-view="grid" title="Bento Grid View">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <rect x="2" y="2" width="5" height="5" rx="1"/>
-                  <rect x="9" y="2" width="5" height="5" rx="1"/>
-                  <rect x="2" y="9" width="5" height="5" rx="1"/>
-                  <rect x="9" y="9" width="5" height="5" rx="1"/>
-                </svg>
-              </button>
-            </div>
+          ${
+            populatedLetters.length > 0
+              ? `<button type="button"
+                         id="mozaika-pins-letter-trigger"
+                         class="mozaika-pins-letter-trigger ${this._letterPickerOpen ? "active" : ""}"
+                         aria-expanded="${this._letterPickerOpen ? "true" : "false"}"
+                         aria-label="Jump by letter"
+                         title="Jump by letter (A–Z)">A–Z</button>`
+              : ""
+          }
+
+          <div class="mozaika-pins-view-switcher" id="mozaika-pins-view-switcher" role="group" aria-label="Change Pins Drawer View">
+            <button type="button" class="mozaika-pins-view-btn ${activeView === "compact" ? "active" : ""}" data-view="compact" title="List View">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <line x1="2.5" y1="4" x2="13.5" y2="4"/>
+                <line x1="2.5" y1="8" x2="13.5" y2="8"/>
+                <line x1="2.5" y1="12" x2="13.5" y2="12"/>
+              </svg>
+            </button>
+            <button type="button" class="mozaika-pins-view-btn ${activeView === "grid" ? "active" : ""}" data-view="grid" title="Bento Grid View">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6">
+                <rect x="2" y="2" width="5" height="5" rx="1"/>
+                <rect x="9" y="2" width="5" height="5" rx="1"/>
+                <rect x="2" y="9" width="5" height="5" rx="1"/>
+                <rect x="9" y="9" width="5" height="5" rx="1"/>
+              </svg>
+            </button>
           </div>
         </div>
 
-        <!-- 3. Main Body: Full-Width Alphabetical Pins + Right A-Z Letter Scrubber Bar -->
+        <!-- 2. Clean Main Body + Windows-Style Pop-Out A-Z Overlay -->
         <div class="mozaika-pins-drawer-body" id="mozaika-pins-drawer-body">
           <div class="mozaika-essentials-drawer-scroll" id="mozaika-pins-drawer-scroll">
             ${
@@ -2861,27 +2931,43 @@
           </div>
           ${
             populatedLetters.length > 0
-              ? `<div class="mozaika-pins-letter-bar" id="mozaika-pins-letter-bar" role="navigation" aria-label="Alphabetical Pin Index">${letterBarHTML}</div>`
+              ? `
+              <div class="mozaika-pins-letter-overlay"
+                   id="mozaika-pins-letter-overlay"
+                   data-open="${this._letterPickerOpen ? "true" : "false"}"
+                   aria-hidden="${this._letterPickerOpen ? "false" : "true"}"
+                   role="navigation"
+                   aria-label="Alphabetical Pin Index">
+                <div class="mozaika-pins-letter-grid" id="mozaika-pins-letter-grid">
+                  ${letterGridHTML}
+                </div>
+              </div>
+              `
               : ""
           }
         </div>
 
-        <!-- 4. Bottom Settings & Pin Bar -->
+        <!-- 3. Compact Footer: Small Filter Pills Left + Icon-Only Gear & + Pin Right -->
         <div class="mozaika-pins-drawer-footer" id="mozaika-pins-drawer-footer">
-          <button type="button" id="mozaika-drawer-settings-btn" class="mozaika-pins-footer-btn settings" title="Open Mozaika Pin Settings">
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="8" cy="8" r="2.2"/>
-              <path d="M13.4 8a5.4 5.4 0 0 0-.1-1l1.4-1.1-1.3-2.2-1.7.6a5.4 5.4 0 0 0-1.7-1L9.7 1.5H6.3L6 3.3a5.4 5.4 0 0 0-1.7 1l-1.7-.6-1.3 2.2L2.7 7a5.4 5.4 0 0 0 0 2l-1.4 1.1 1.3 2.2 1.7-.6a5.4 5.4 0 0 0 1.7 1l.3 1.8h3.4l.3-1.8a5.4 5.4 0 0 0 1.7-1l1.7.6 1.3-2.2-1.4-1.1c.1-.3.1-.7.1-1z"/>
-            </svg>
-            <span>Pin Settings</span>
-          </button>
-          <button type="button" id="mozaika-drawer-pin-active-btn" class="mozaika-pins-footer-btn primary" title="Pin Active Tab to Pins Drawer">
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <line x1="8" y1="3" x2="8" y2="13"/>
-              <line x1="3" y1="8" x2="13" y2="8"/>
-            </svg>
-            <span>Pin Current Tab</span>
-          </button>
+          <div class="mozaika-pins-filter-tabs" id="mozaika-pins-filter-tabs" role="group" aria-label="Filter pinned apps">
+            <button type="button" class="mozaika-pins-filter-btn ${activeFilter === "all" ? "active" : ""}" data-filter="all">All <span>${this.apps.length}</span></button>
+            <button type="button" class="mozaika-pins-filter-btn ${activeFilter === "active" ? "active" : ""}" data-filter="active">Active <span>${activeCount}</span></button>
+            <button type="button" class="mozaika-pins-filter-btn ${activeFilter === "dormant" ? "active" : ""}" data-filter="dormant">Dormant <span>${dormantCount}</span></button>
+          </div>
+          <div class="mozaika-pins-footer-actions">
+            <button type="button" id="mozaika-drawer-settings-btn" class="mozaika-pins-footer-icon-btn settings" aria-label="Pin Settings" title="Pin Settings">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="2.2"/>
+                <path d="M13.4 8a5.4 5.4 0 0 0-.1-1l1.4-1.1-1.3-2.2-1.7.6a5.4 5.4 0 0 0-1.7-1L9.7 1.5H6.3L6 3.3a5.4 5.4 0 0 0-1.7 1l-1.7-.6-1.3 2.2L2.7 7a5.4 5.4 0 0 0 0 2l-1.4 1.1 1.3 2.2 1.7-.6a5.4 5.4 0 0 0 1.7 1l.3 1.8h3.4l.3-1.8a5.4 5.4 0 0 0 1.7-1l1.7.6 1.3-2.2-1.4-1.1c.1-.3.1-.7.1-1z"/>
+              </svg>
+            </button>
+            <button type="button" id="mozaika-drawer-pin-active-btn" class="mozaika-pins-footer-icon-btn primary" aria-label="Pin Current Tab" title="Pin Current Tab">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+                <line x1="8" y1="3" x2="8" y2="13"/>
+                <line x1="3" y1="8" x2="13" y2="8"/>
+              </svg>
+            </button>
+          </div>
         </div>
         `
       );
@@ -2952,39 +3038,32 @@
         });
       });
 
-      // Right-side A-Z Letter Scrubber Bar (click + drag scrubbing)
-      const letterBar = pop.querySelector("#mozaika-pins-letter-bar");
-      let isScrubbingLetters = false;
-      pop.querySelectorAll(".mozaika-pins-letter-btn").forEach((btn) => {
-        btn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          this.scrollToLetter(btn.getAttribute("data-letter"));
-        });
-        btn.addEventListener("mouseenter", (e) => {
-          if (isScrubbingLetters || e.buttons === 1) {
-            this.scrollToLetter(btn.getAttribute("data-letter"));
-          }
-        });
+      // Windows-style A-Z Pop-Out Letter Jump Overlay
+      pop.querySelector("#mozaika-pins-letter-trigger")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggleLetterPicker();
       });
 
-      letterBar?.addEventListener("mousedown", (e) => {
-        isScrubbingLetters = true;
-        const btn = e.target?.closest?.(".mozaika-pins-letter-btn");
-        if (btn) {
+      const letterOverlay = pop.querySelector("#mozaika-pins-letter-overlay");
+      letterOverlay?.addEventListener("click", (e) => {
+        const letterBtn = e.target?.closest?.(".mozaika-pins-letter-btn.has-pins");
+        if (letterBtn) {
           e.preventDefault();
-          this.scrollToLetter(btn.getAttribute("data-letter"));
+          e.stopPropagation();
+          this.scrollToLetter(letterBtn.getAttribute("data-letter"));
+          return;
         }
-      });
-      pop.addEventListener("mouseup", () => {
-        isScrubbingLetters = false;
-      });
-      pop.addEventListener("mouseleave", () => {
-        isScrubbingLetters = false;
+        if (!e.target?.closest?.(".mozaika-pins-letter-btn")) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.setLetterPickerOpen(false);
+        }
       });
 
       const searchInput = pop.querySelector("#mozaika-essentials-drawer-search");
       searchInput?.addEventListener("input", () => {
+        this._letterPickerOpen = false;
         this.drawerSearchQuery = searchInput.value || "";
         const cursorPos = searchInput.selectionStart || this.drawerSearchQuery.length;
         if (!this.drawerSearchQuery.trim()) {
@@ -3016,6 +3095,11 @@
           }
         } else if (e.key === "Escape") {
           e.preventDefault();
+          if (this._letterPickerOpen) {
+            e.stopPropagation();
+            this.setLetterPickerOpen(false);
+            return;
+          }
           this.closeDrawerPopover();
         }
       });
@@ -3255,6 +3339,9 @@
         event.key.length === 1 &&
         event.key !== " "
       ) {
+        if (this._letterPickerOpen) {
+          this.setLetterPickerOpen(false);
+        }
         event._mozaikaHandled = true;
         event.preventDefault();
         event.stopPropagation();
@@ -3726,20 +3813,58 @@
       return "";
     }
 
+    isLikelyAuthUrl(urlStr) {
+      try {
+        const s = String(urlStr || "").trim();
+        let host = "";
+        const UrlCtor = typeof URL === "function" ? URL : this.win?.URL;
+        if (UrlCtor) {
+          host = new UrlCtor(s).hostname.toLowerCase();
+        } else {
+          const m = s.match(/^https?:\/\/([^\/:?#]+)/i);
+          host = m ? m[1].toLowerCase() : "";
+        }
+        if (
+          host === "accounts.google.com" ||
+          host === "login.microsoftonline.com" ||
+          host === "login.live.com" ||
+          host === "appleid.apple.com" ||
+          host === "id.atlassian.com" ||
+          host.endsWith(".auth0.com") ||
+          host.endsWith(".okta.com") ||
+          host.startsWith("auth.") ||
+          host.startsWith("sso.") ||
+          host.startsWith("oauth.")
+        ) {
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+
     /**
      * Evaluates whether navigating `tab` to `targetUrl` should be blocked by URL Lock
      * and routed to a New Tab or Floating Peek Window instead.
      */
     shouldInterceptLockedNavigation(tab, targetUrl) {
       if (!tab || !targetUrl) return false;
+      const urlStr = String(targetUrl).trim();
       if (
-        targetUrl.startsWith("javascript:") ||
-        targetUrl.startsWith("mailto:") ||
-        targetUrl.startsWith("tel:") ||
-        targetUrl.startsWith("#")
+        !urlStr ||
+        urlStr.startsWith("javascript:") ||
+        urlStr.startsWith("mailto:") ||
+        urlStr.startsWith("tel:") ||
+        urlStr.startsWith("#") ||
+        urlStr.startsWith("data:") ||
+        urlStr.startsWith("blob:") ||
+        urlStr.startsWith("chrome:") ||
+        urlStr.startsWith("about:")
       ) {
         return false;
       }
+
+      if (!/^https?:\/\//i.test(urlStr)) return false;
+      if (this.isLikelyAuthUrl(urlStr)) return false;
 
       const mode = this.getEffectiveLockModeForTab(tab);
       if (mode === "off") return false;
@@ -3749,13 +3874,15 @@
 
       if (mode === "strict") {
         return (
-          this.normalizeComparableUrl(targetUrl) !==
+          this.normalizeComparableUrl(urlStr) !==
           this.normalizeComparableUrl(lockedUrl)
         );
       }
 
       if (mode === "domain") {
-        return this.getBaseDomain(targetUrl) !== this.getBaseDomain(lockedUrl);
+        const targetBase = this.getBaseDomain(urlStr);
+        const lockedBase = this.getBaseDomain(lockedUrl);
+        return Boolean(targetBase && lockedBase && targetBase !== lockedBase);
       }
 
       return false;
@@ -3767,7 +3894,7 @@
      */
     handleLockedExternalNavigation(targetUrl, options = {}) {
       if (!targetUrl) return;
-      if (this.externalLinkTarget === "peek") {
+      if (this.externalLinkTarget === "peek" && this.peekEnabled) {
         this.openPeek(targetUrl, {
           ...options,
           trigger: options.trigger || "essential-lock",
@@ -4105,6 +4232,67 @@
       return Boolean(overlay?.classList?.contains?.("open") && !this.isPeekMinimized);
     }
 
+    resolveLockedCurrentNav(url, where, params = {}) {
+      if (where !== "current" || params?.mozaikaAllowLockedCurrent) {
+        return null;
+      }
+      const gB = this.win?.gBrowser;
+      if (!gB) return null;
+      const targetTab =
+        (params?.targetBrowser && gB.getTabForBrowser?.(params.targetBrowser)) ||
+        gB.selectedTab ||
+        null;
+      if (
+        !targetTab ||
+        targetTab.closing ||
+        (!targetTab.pinned && targetTab.getAttribute?.("pinned") !== "true")
+      ) {
+        return null;
+      }
+
+      const mode = this.getEffectiveLockModeForTab(targetTab);
+      if (mode === "off") return null;
+
+      const urlStr = typeof url === "string" ? url.trim() : String(url?.spec || "").trim();
+      if (!urlStr) return null;
+
+      const isSettingsAbout = /^about:(preferences|settings|addons|config|mozaika|downloads|debugging|profiles|support)/i.test(
+        urlStr
+      );
+      if (!isSettingsAbout && !this.shouldInterceptLockedNavigation(targetTab, urlStr)) {
+        return null;
+      }
+
+      const nextParams = { ...(params || {}), inBackground: false, mozaikaBypassPinnedGlance: true };
+      delete nextParams.targetBrowser;
+      delete nextParams.avoidBrowserFocus;
+
+      // #prepareAddressbarLoad() writes the typed URL onto the current pinned browser's
+      // userTypedValue before calling openLinkIn/openTrustedLinkIn. Clear it and revert
+      // gURLBar so the pinned Essential tab never displays the redirected URL in its bar.
+      const sourceBrowser = params?.targetBrowser || targetTab.linkedBrowser || null;
+      const activeBrowser = gB.selectedBrowser || gB.selectedTab?.linkedBrowser || null;
+      if (sourceBrowser) {
+        try {
+          sourceBrowser.userTypedValue = null;
+        } catch (_) {}
+      }
+      if (
+        (!sourceBrowser || sourceBrowser === activeBrowser) &&
+        typeof this.win?.gURLBar?.handleRevert === "function"
+      ) {
+        try {
+          this.win.gURLBar.handleRevert();
+        } catch (_) {}
+      }
+
+      return {
+        where: "tab",
+        params: nextParams,
+        intercepted: true,
+      };
+    }
+
     hookPinnedRedirectInterception() {
       if (!this._origPinnedLinkFns) {
         this._origPinnedLinkFns = new Map();
@@ -4116,14 +4304,20 @@
       // openWebLinkIn / openTrustedLinkIn / URILoadingHelper.openLinkIn.
       // Never divert these into Glance: wrap them with a bypass guard so any tab they open
       // stays a real tab even when browser.tabs.loadInBackground is false.
+      // Additionally, when navigating `where === "current"` from the address bar / chrome
+      // while on a URL-locked Essential pinned tab, route off-domain (or off-URL in Strict mode)
+      // navigations directly into a New Normal Tab so the pinned Essential stays untouched
+      // (Arc / Zen style) and never reloads or loops into Glance.
+      const resolveMgrForWin = (targetWin) =>
+        targetWin === this.win ||
+        (targetWin &&
+          this.win &&
+          (targetWin.document === this.win.document || targetWin.gBrowser === this.win.gBrowser))
+          ? this
+          : targetWin?.gMozaikaPinPeek;
+
       const runWithPinnedGlanceBypass = (targetWin, invoke) => {
-        const mgr =
-          targetWin === this.win ||
-          (targetWin &&
-            this.win &&
-            (targetWin.document === this.win.document || targetWin.gBrowser === this.win.gBrowser))
-            ? this
-            : targetWin?.gMozaikaPinPeek;
+        const mgr = resolveMgrForWin(targetWin);
         if (!mgr) return invoke();
         mgr._bypassPinnedGlanceDepth = (mgr._bypassPinnedGlanceDepth || 0) + 1;
         try {
@@ -4138,9 +4332,16 @@
         if (typeof origFn !== "function" || origFn._mozaikaPinnedGlanceWrapped) continue;
         this._origPinnedLinkFns.set(fnName, origFn);
         const wrapped = (url, where, params = {}, ...rest) => {
-          return runWithPinnedGlanceBypass(this.win, () =>
-            origFn.call(this.win, url, where, params, ...rest)
-          );
+          const redirected = this.resolveLockedCurrentNav(url, where, params);
+          const effWhere = redirected ? redirected.where : where;
+          const effParams = redirected ? redirected.params : params;
+          return runWithPinnedGlanceBypass(this.win, () => {
+            const res = origFn.call(this.win, url, effWhere, effParams, ...rest);
+            if (redirected?.intercepted) {
+              this.win.gMozaikaSpatial?.showStatusToast?.("URL Locked · Opened in New Tab");
+            }
+            return res;
+          });
         };
         wrapped._mozaikaPinnedGlanceWrapped = true;
         if (origFn._mozaikaWsHooked) wrapped._mozaikaWsHooked = true;
@@ -4160,9 +4361,17 @@
               const origUlh = ulh.openLinkIn.bind(ulh);
               const wrappedUlh = (targetWindow, url, where, params = {}) => {
                 const targetWin = targetWindow || this.win;
-                return runWithPinnedGlanceBypass(targetWin, () =>
-                  origUlh(targetWindow, url, where, params)
-                );
+                const mgr = resolveMgrForWin(targetWin);
+                const redirected = mgr?.resolveLockedCurrentNav?.(url, where, params);
+                const effWhere = redirected ? redirected.where : where;
+                const effParams = redirected ? redirected.params : params;
+                return runWithPinnedGlanceBypass(targetWin, () => {
+                  const res = origUlh(targetWindow, url, effWhere, effParams);
+                  if (redirected?.intercepted) {
+                    targetWin?.gMozaikaSpatial?.showStatusToast?.("URL Locked · Opened in New Tab");
+                  }
+                  return res;
+                });
               };
               wrappedUlh._mozaikaPinnedGlanceWrapped = true;
               if (ulh.openLinkIn._mozaikaWsHooked) wrappedUlh._mozaikaWsHooked = true;
@@ -4501,6 +4710,14 @@
     }
 
     onTabSelect() {
+      const activeSel = this.win.gBrowser?.selectedTab || null;
+      if (
+        activeSel &&
+        activeSel.linkedPanel &&
+        !activeSel.hasAttribute?.("discarded")
+      ) {
+        this._hibernatingTabs.delete(activeSel);
+      }
       this.checkActivePinnedTabDrift();
       this.renderEssentialsDock();
       if (this._drawerOpen) this.renderDrawerContent();
@@ -4718,6 +4935,29 @@
       this.renderEssentialsDock();
     }
 
+    _enforceLockedTabDriftOnce(tab, currentUrl, lockedUrl) {
+      if (!tab || !currentUrl || !lockedUrl) return false;
+      const normCur = this.normalizeComparableUrl(currentUrl);
+      const prev = this._revertingLockByTab.get(tab);
+      if (prev && prev.driftedUrl === normCur && Date.now() - prev.time < 15000) {
+        return false;
+      }
+      this._revertingLockByTab.set(tab, {
+        driftedUrl: normCur,
+        lockedUrl: this.normalizeComparableUrl(lockedUrl),
+        time: Date.now(),
+      });
+      this.loadUrlIntoTab(tab, lockedUrl);
+      const alreadyShowingInPeek =
+        this.isPeekOverlayVisible() &&
+        this.peekUrl &&
+        this.normalizeComparableUrl(this.peekUrl) === normCur;
+      if (!alreadyShowingInPeek) {
+        this.handleLockedExternalNavigation(currentUrl, { sourceTab: tab });
+      }
+      return true;
+    }
+
     checkActivePinnedTabDrift() {
       // 1. Maintain mozaika-drifted attribute on live (non-lazy) pinned tabs for visual badges
       if (this.win.gBrowser?.tabs) {
@@ -4768,6 +5008,7 @@
         currentUrl.startsWith("chrome:") ||
         this.normalizeComparableUrl(lockedUrl) === this.normalizeComparableUrl(currentUrl)
       ) {
+        this._revertingLockByTab.delete(tab);
         pill.classList.remove("visible");
         return;
       }
@@ -4778,21 +5019,22 @@
       // and do NOT show options to restart and lock here. The user must be able to freely use the website.
       if (mode === "domain" || mode === "off") {
         if (mode === "domain" && this.shouldInterceptLockedNavigation(tab, currentUrl)) {
-          this.loadUrlIntoTab(tab, lockedUrl);
-          this.handleLockedExternalNavigation(currentUrl);
+          this._enforceLockedTabDriftOnce(tab, currentUrl, lockedUrl);
+        } else {
+          this._revertingLockByTab.delete(tab);
         }
         pill.classList.remove("visible");
         return;
       }
 
-      // If active URL lock is enforcing strict lock, enforce redirect
+      // If active URL lock is enforcing strict lock, enforce redirect once without looping
       if (mode === "strict" && this.shouldInterceptLockedNavigation(tab, currentUrl)) {
-        this.loadUrlIntoTab(tab, lockedUrl);
-        this.handleLockedExternalNavigation(currentUrl);
+        this._enforceLockedTabDriftOnce(tab, currentUrl, lockedUrl);
         pill.classList.remove("visible");
         return;
       }
 
+      this._revertingLockByTab.delete(tab);
       pill.classList.remove("visible");
     }
 
@@ -6116,6 +6358,17 @@
                   event.key === "ArrowDown")
             );
         if (isSplitArrow) {
+          const isMac = Boolean(this.win?.navigator?.platform?.toUpperCase?.().includes("MAC"));
+          const isTextEditingArrow = Boolean(
+            (event.ctrlKey && !event.altKey) || (isMac && event.altKey && !event.ctrlKey)
+          );
+          if (
+            this.win.gMozaikaSpatial?.isTypingInEditableInput?.(event, {
+              chromeOnly: !isTextEditingArrow,
+            })
+          ) {
+            return;
+          }
           event._mozaikaHandled = true;
           event.preventDefault();
           event.stopPropagation();
@@ -6163,6 +6416,10 @@
           event._mozaikaHandled = true;
           event.preventDefault();
           event.stopPropagation();
+          if (this._letterPickerOpen) {
+            this.setLetterPickerOpen(false);
+            return;
+          }
           this.closeDrawerPopover();
           return;
         }

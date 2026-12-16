@@ -64,6 +64,22 @@ foreach ($regPath in @(
     }
 }
 
+# Remove Mozaika Windows Default Apps registration if it points inside this InstallDir
+$regOpenCmd = (Get-ItemProperty -Path "HKCU:\Software\Classes\MozaikaURL\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
+$targetExeLower = (Join-Path $InstallDir "mozaika.exe").ToLowerInvariant()
+if ($regOpenCmd -and $regOpenCmd.ToLowerInvariant().Contains($targetExeLower)) {
+    Remove-ItemProperty -Path "HKCU:\Software\RegisteredApplications" -Name "Mozaika Browser" -ErrorAction SilentlyContinue
+    Remove-Item -Path "HKCU:\Software\Clients\StartMenuInternet\MozaikaBrowser" -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($progId in @("MozaikaURL", "MozaikaHTML", "MozaikaPDF")) {
+        Remove-Item -Path "HKCU:\Software\Classes\$progId" -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -Path "HKCU:\Software\Classes\Applications\mozaika.exe" -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($ext in @(".avif", ".htm", ".html", ".mhtml", ".shtml", ".svg", ".webp", ".xht", ".xhtml")) {
+        Remove-ItemProperty -Path "HKCU:\Software\Classes\$ext\OpenWithProgids" -Name "MozaikaHTML" -ErrorAction SilentlyContinue
+    }
+    Remove-ItemProperty -Path "HKCU:\Software\Classes\.pdf\OpenWithProgids" -Name "MozaikaPDF" -ErrorAction SilentlyContinue
+}
+
 # Remove installed application files (preserve Profile unless user asked to delete it)
 $itemsToDelete = @("mozaika.exe", "mozaika-core", "src", "branding", "dev-loader", "install-finish.ps1", "mozaika-runtime.log")
 foreach ($name in $itemsToDelete) {

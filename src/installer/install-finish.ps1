@@ -44,9 +44,115 @@ Set-ItemProperty -Path $uninstallKey -Name "NoModify" -Type DWord -Value 1
 Set-ItemProperty -Path $uninstallKey -Name "NoRepair" -Type DWord -Value 1
 Set-ItemProperty -Path $uninstallKey -Name "EstimatedSize" -Type DWord -Value $sizeKb
 
-# 3. Create Desktop & Start Menu shortcuts with explicit AppUserModelID & icon
-if (-not $NoShortcuts) {
-    Add-Type -TypeDefinition @"
+# 2b. Clean any stale Firefox-* runtime entries pointing inside this InstallDir
+$startMenuRoot = "HKCU:\Software\Clients\StartMenuInternet"
+if (Test-Path $startMenuRoot) {
+    Get-ChildItem -Path $startMenuRoot -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like "Firefox-*" } | ForEach-Object {
+        $keyName = $_.PSChildName
+        $base = $_.PSPath
+        $capIcon = (Get-ItemProperty -Path (Join-Path $base "Capabilities") -Name "ApplicationIcon" -ErrorAction SilentlyContinue).ApplicationIcon
+        $openCmd = (Get-ItemProperty -Path (Join-Path $base "shell\open\command") -ErrorAction SilentlyContinue).'(default)'
+        $corePrefix = "$runtimeDir".ToLowerInvariant()
+        $devPrefix = (Join-Path $InstallDir ".runtime\firefox-dev").ToLowerInvariant()
+        $hit = ($capIcon -and ($capIcon.ToLowerInvariant().Contains($corePrefix) -or $capIcon.ToLowerInvariant().Contains($devPrefix))) -or
+               ($openCmd -and ($openCmd.ToLowerInvariant().Contains($corePrefix) -or $openCmd.ToLowerInvariant().Contains($devPrefix)))
+        if ($hit) {
+            $suffix = $keyName.Substring(8)
+            Remove-Item -Path $base -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-ItemProperty -Path "HKCU:\Software\RegisteredApplications" -Name $keyName -ErrorAction SilentlyContinue
+            foreach ($prefix in @("FirefoxURL-", "FirefoxHTML-", "FirefoxPDF-")) {
+                Remove-Item -Path "HKCU:\Software\Classes\$prefix$suffix" -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+# 2c. Register Mozaika Browser as a Windows Default Apps candidate (URLs, HTML & PDF)
+$exeIconRef = "$targetExe,0"
+$exeLaunchCmd = "`"$targetExe`""
+$exeUrlCmd = "`"$targetExe`" -url `"%1`""
+$htmlExts = @(".avif", ".htm", ".html", ".mhtml", ".shtml", ".svg", ".webp", ".xht", ".xhtml")
+
+if (-not (Test-Path "HKCU:\Software\RegisteredApplications")) {
+    New-Item -Path "HKCU:\Software\RegisteredApplications" -Force | Out-Null
+}
+Set-ItemProperty -Path "HKCU:\Software\RegisteredApplications" -Name "Mozaika Browser" -Value "Software\Clients\StartMenuInternet\MozaikaBrowser\Capabilities"
+
+$clientRoot = "HKCU:\Software\Clients\StartMenuInternet\MozaikaBrowser"
+foreach ($k in @(
+    $clientRoot,
+    "$clientRoot\DefaultIcon",
+    "$clientRoot\InstallInfo",
+    "$clientRoot\shell\open\command",
+    "$clientRoot\Capabilities",
+    "$clientRoot\Capabilities\Startmenu",
+    "$clientRoot\Capabilities\URLAssociations",
+    "$clientRoot\Capabilities\FileAssociations"
+)) {
+    if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+}
+Set-Item -Path $clientRoot -Value "Mozaika Browser"
+Set-ItemProperty -Path $clientRoot -Name "LocalizedString" -Value "Mozaika Browser"
+Set-Item -Path "$clientRoot\DefaultIcon" -Value $exeIconRef
+Set-Item -Path "$clientRoot\shell\open\command" -Value $exeLaunchCmd
+Set-ItemProperty -Path "$clientRoot\InstallInfo" -Name "IconsVisible" -Type DWord -Value 1
+Set-ItemProperty -Path "$clientRoot\InstallInfo" -Name "HideIconsCommand" -Value $exeLaunchCmd
+Set-ItemProperty -Path "$clientRoot\InstallInfo" -Name "ShowIconsCommand" -Value $exeLaunchCmd
+Set-ItemProperty -Path "$clientRoot\InstallInfo" -Name "ReinstallCommand" -Value $exeLaunchCmd
+
+Set-ItemProperty -Path "$clientRoot\Capabilities" -Name "ApplicationName" -Value "Mozaika Browser"
+Set-ItemProperty -Path "$clientRoot\Capabilities" -Name "ApplicationDescription" -Value "Mozaika Browser — 2D Spatial & Material You Web Browser"
+Set-ItemProperty -Path "$clientRoot\Capabilities" -Name "ApplicationIcon" -Value $exeIconRef
+Set-ItemProperty -Path "$clientRoot\Capabilities\Startmenu" -Name "StartMenuInternet" -Value "MozaikaBrowser"
+
+foreach ($scheme in @("http", "https", "mailto")) {
+    Set-ItemProperty -Path "$clientRoot\Capabilities\URLAssociations" -Name $scheme -Value "MozaikaURL"
+}
+foreach ($ext in $htmlExts) {
+    Set-ItemProperty -Path "$clientRoot\Capabilities\FileAssociations" -Name $ext -Value "MozaikaHTML"
+}
+Set-ItemProperty -Path "$clientRoot\Capabilities\FileAssociations" -Name ".pdf" -Value "MozaikaPDF"
+
+foreach ($progDef in @(
+    @{ Id = "MozaikaURL"; Label = "Mozaika URL"; IsUrl = $true },
+    @{ Id = "MozaikaHTML"; Label = "Mozaika HTML Document"; IsUrl = $false },
+    @{ Id = "MozaikaPDF"; Label = "Mozaika PDF Document"; IsUrl = $false }
+)) {
+    $pRoot = "HKCU:\Software\Classes\$($progDef.Id)"
+    foreach ($sub in @($pRoot, "$pRoot\DefaultIcon", "$pRoot\shell\open\command")) {
+        if (-not (Test-Path $sub)) { New-Item -Path $sub -Force | Out-Null }
+    }
+    Set-Item -Path $pRoot -Value $progDef.Label
+    Set-ItemProperty -Path $pRoot -Name "FriendlyTypeName" -Value $progDef.Label
+    if ($progDef.IsUrl) {
+        Set-ItemProperty -Path $pRoot -Name "URL Protocol" -Value ""
+    }
+    Set-ItemProperty -Path $pRoot -Name "EditFlags" -Type DWord -Value 2
+    Set-Item -Path "$pRoot\DefaultIcon" -Value $exeIconRef
+    Set-Item -Path "$pRoot\shell\open\command" -Value $exeUrlCmd
+}
+
+$appKey = "HKCU:\Software\Classes\Applications\mozaika.exe"
+foreach ($sub in @($appKey, "$appKey\DefaultIcon", "$appKey\shell\open\command", "$appKey\SupportedTypes")) {
+    if (-not (Test-Path $sub)) { New-Item -Path $sub -Force | Out-Null }
+}
+Set-ItemProperty -Path $appKey -Name "FriendlyAppName" -Value "Mozaika Browser"
+Set-Item -Path "$appKey\DefaultIcon" -Value $exeIconRef
+Set-Item -Path "$appKey\shell\open\command" -Value $exeUrlCmd
+foreach ($ext in $htmlExts) {
+    Set-ItemProperty -Path "$appKey\SupportedTypes" -Name $ext -Value ""
+    $owKey = "HKCU:\Software\Classes\$ext\OpenWithProgids"
+    if (-not (Test-Path $owKey)) { New-Item -Path $owKey -Force | Out-Null }
+    Set-ItemProperty -Path $owKey -Name "MozaikaHTML" -Value ""
+}
+Set-ItemProperty -Path "$appKey\SupportedTypes" -Name ".pdf" -Value ""
+if (-not (Test-Path "HKCU:\Software\Classes\.pdf\OpenWithProgids")) {
+    New-Item -Path "HKCU:\Software\Classes\.pdf\OpenWithProgids" -Force | Out-Null
+}
+Set-ItemProperty -Path "HKCU:\Software\Classes\.pdf\OpenWithProgids" -Name "MozaikaPDF" -Value ""
+
+# 3. Compile Shell Helper & Create Desktop / Start Menu shortcuts with AppUserModelID
+Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 
@@ -106,6 +212,7 @@ public static class MozaikaInstallShell {
 }
 "@
 
+if (-not $NoShortcuts) {
     $WshShell = New-Object -ComObject WScript.Shell
     $shortcutPaths = @(
         (Join-Path ([Environment]::GetFolderPath("Desktop")) "Mozaika.lnk"),
@@ -122,5 +229,5 @@ public static class MozaikaInstallShell {
             [MozaikaInstallShell]::StampShortcut($lnk, $appUserModelId, "`"$targetExe`"", "$iconPath,0", "Mozaika")
         } catch {}
     }
-    [MozaikaInstallShell]::RefreshIcons()
 }
+[MozaikaInstallShell]::RefreshIcons()

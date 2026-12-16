@@ -557,6 +557,7 @@
             { id: "vibrant", name: "Vibrant", desc: "Punchy, saturated accents" },
             { id: "expressive", name: "Expressive", desc: "Artistic hue shifts" },
             { id: "neutral", name: "Neutral", desc: "Calm, muted minimalism" },
+            { id: "lighter", name: "Lighter", desc: "Soft pastel accents & lighter surfaces" },
           ];
 
           const chipsHTML = VARIANTS.map(
@@ -670,9 +671,20 @@
       checkCustomize();
     }
 
+    _isTabInActiveWorkspace(tab) {
+      if (!tab || tab.closing) return false;
+      const spatial = this.win?.gMozaikaSpatial;
+      if (!spatial?.isWorkspacesEnabled?.()) return true;
+      if (typeof spatial.isTabVisibleInActiveWorkspace === "function") {
+        return Boolean(spatial.isTabVisibleInActiveWorkspace(tab));
+      }
+      return tab.getAttribute?.("mozaika-workspace-hidden") !== "true";
+    }
+
     /**
-     * Opens `about:preferences#mozaika` in an existing preferences tab or a new tab,
-     * and immediately activates the Mozaika category pane (and optionally scrolls to `sectionId`).
+     * Opens `about:preferences#mozaika` in an existing preferences tab in the active
+     * workspace or opens a new tab in the active workspace, and immediately activates
+     * the Mozaika category pane (and optionally scrolls to `sectionId`).
      */
     openPreferencesPane(sectionId = null) {
       if (sectionId) {
@@ -681,9 +693,10 @@
       const gBrowser = this.win.gBrowser;
       if (!gBrowser) return null;
 
-      // Check if an about:preferences tab is already open
+      // Only reuse an already-open about:preferences tab that belongs to the ACTIVE workspace
       for (const tab of gBrowser.tabs) {
         if (this.isLazyTab(tab)) continue;
+        if (!this._isTabInActiveWorkspace(tab)) continue;
         const spec = tab.linkedBrowser?.currentURI?.spec || "";
         if (this.isPreferencesUrl(spec)) {
           gBrowser.selectedTab = tab;
@@ -697,12 +710,22 @@
         }
       }
 
+      const spatial = this.win?.gMozaikaSpatial;
+      const activeWsId = spatial?.isWorkspacesEnabled?.() ? spatial.getActiveWorkspaceId?.() : null;
+      const createOpts = {
+        inBackground: false,
+        ...(activeWsId ? { mozaikaWorkspaceId: activeWsId } : {}),
+      };
       const newTab =
         typeof gBrowser.addTrustedTab === "function"
-          ? gBrowser.addTrustedTab("about:preferences#mozaika", { inBackground: false })
-          : gBrowser.addTab?.("about:preferences#mozaika");
+          ? gBrowser.addTrustedTab("about:preferences#mozaika", createOpts)
+          : gBrowser.addTab?.("about:preferences#mozaika", createOpts);
 
       if (newTab) {
+        if (activeWsId && typeof spatial?.setTabWorkspaceId === "function") {
+          spatial.setTabWorkspaceId(newTab, activeWsId);
+          spatial.applyWorkspaceTabVisibility?.(activeWsId);
+        }
         gBrowser.selectedTab = newTab;
         const prefDoc = newTab.linkedBrowser?.contentDocument;
         const prefWin = newTab.linkedBrowser?.contentWindow || prefDoc?.defaultView;
@@ -722,7 +745,7 @@
       if (s.includes("toolbar") || s.includes("urlbar")) return "toolbar";
       if (s.includes("contextmenu") || s.includes("context-menu") || s.includes("right-click")) return "contextmenu";
       if (s.includes("essentials") || s.includes("pin") || s.includes("dock")) return "essentials";
-      if (s.includes("compact") || s.includes("sidebar")) return "compact";
+      if (s.includes("compact") || s.includes("sidebar") || s.includes("glow") || s.includes("unloaded") || s.includes("tabbar")) return "compact";
       if (s.includes("search")) return "search";
       if (s.includes("split")) return "split";
       if (s.includes("perf") || s.includes("scroll") || s.includes("motion") || s.includes("speed")) return "performance";
@@ -732,17 +755,29 @@
     }
 
     getOpenPreferencesDocument() {
-      if (this.win.gBrowser?.tabs) {
-        for (const tab of this.win.gBrowser.tabs) {
-          if (this.isLazyTab(tab)) continue;
-          const spec = tab.linkedBrowser?.currentURI?.spec || "";
-          if (this.isPreferencesUrl(spec)) {
-            const doc = tab.linkedBrowser?.contentDocument;
-            if (doc) return doc;
-          }
+      const gBrowser = this.win.gBrowser;
+      if (!gBrowser?.tabs) return null;
+      // Prefer currently selected tab if it's about:preferences
+      const sel = gBrowser.selectedTab;
+      if (sel && !this.isLazyTab(sel)) {
+        const selSpec = sel.linkedBrowser?.currentURI?.spec || "";
+        if (this.isPreferencesUrl(selSpec) && sel.linkedBrowser?.contentDocument) {
+          return sel.linkedBrowser.contentDocument;
         }
       }
-      return null;
+      // Next prefer an open about:preferences tab in the active workspace
+      let fallbackDoc = null;
+      for (const tab of gBrowser.tabs) {
+        if (this.isLazyTab(tab)) continue;
+        const spec = tab.linkedBrowser?.currentURI?.spec || "";
+        if (this.isPreferencesUrl(spec)) {
+          const doc = tab.linkedBrowser?.contentDocument;
+          if (!doc) continue;
+          if (this._isTabInActiveWorkspace(tab)) return doc;
+          if (!fallbackDoc) fallbackDoc = doc;
+        }
+      }
+      return fallbackDoc;
     }
 
     setSubpage(docOrSubpage, maybeSubpageId = null, scrollTargetId = null) {
@@ -869,7 +904,12 @@
     }
 
     setHTML(prefDoc, el, html) {
-      if (!el) return;
+      // Defensive: tolerate accidental 2-arg calls setHTML(el, html)
+      if (arguments.length === 2 && prefDoc && typeof el === "string") {
+        html = el;
+        el = prefDoc;
+      }
+      if (!el || typeof el === "string") return;
       if (this.win.MozaikaDOM?.setHTML) {
         this.win.MozaikaDOM.setHTML(el, html);
       } else {
@@ -1453,7 +1493,7 @@ ${m3VarDecls}
         }
 
         /* Mozaika Harmonized Bento Pill Buttons across Content Preferences */
-        #mainPrefPane button:not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill),
+        #mainPrefPane button:not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill):not(.mozaika-icon-picker-card),
         #mainPrefPane button[is="highlightable-button"],
         #mainPrefPane .accessory-button,
         #mainPrefPane menulist:not(.mozaika-pref-select),
@@ -1473,13 +1513,13 @@ ${m3VarDecls}
         }
 
         /* Secondary / Tonal Bento Pill Buttons in Content */
-        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill),
+        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill):not(.mozaika-icon-picker-card),
         #mainPrefPane button.accessory-button:not(.primary) {
           background: var(--md-sys-color-secondary-container, ${tokens.secondaryContainer}) !important;
           color: var(--md-sys-color-on-secondary-container, ${tokens.onSecondaryContainer}) !important;
           border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, ${tokens.outlineVariant}) 45%, transparent) !important;
         }
-        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill):hover,
+        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill):not(.mozaika-icon-picker-card):hover,
         #mainPrefPane button.accessory-button:not(.primary):hover {
           background: var(--button-background-color-hover, var(--md-sys-color-secondary-container)) !important;
           color: var(--button-text-color-hover, var(--md-sys-color-on-secondary-container)) !important;
@@ -1487,7 +1527,7 @@ ${m3VarDecls}
           border-color: var(--border-color-interactive-hover, var(--md-sys-color-outline)) !important;
           transform: translateY(-1px) !important;
         }
-        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill):active,
+        #mainPrefPane button:not(.primary):not([type="primary"]):not(.mozaika-pref-action-btn.primary):not(.mozaika-pref-mode-tab):not(.mozaika-pref-var-chip):not(.mozaika-pref-appearance-btn):not(.mozaika-pref-blur-intensity-btn):not(.mozaika-pref-topbar-style-btn):not(.mozaika-theme-wheel-btn):not(.mozaika-theme-solid-btn):not(.mozaika-theme-style-chip):not(.mozaika-theme-action-pill):not(.mozaika-privacy-mode-btn):not(.mozaika-pref-dock-chip):not([data-sync-select]):not(.mozaika-ctx-sec-btn):not(.mozaika-ctx-move-btn):not(.mozaika-ctx-demo-more-btn):not(.mozaika-ctx-chip-pill):not(.mozaika-icon-picker-card):active,
         #mainPrefPane button.accessory-button:not(.primary):active {
           background: var(--button-background-color-active, var(--md-sys-color-primary-container)) !important;
           color: var(--button-text-color-active, var(--md-sys-color-on-primary-container)) !important;
@@ -2308,6 +2348,162 @@ ${m3VarDecls}
         });
         applySegmentedPos(directRows, "mozaika-bento-tile");
       }
+
+      // 6. Mount Mozaika's Browser Icon picker in Firefox's Appearance pane
+      this.ensureAppearanceBrowserIconCard(prefDoc);
+    }
+
+    getBrandIconMode() {
+      const theme = this.getTheme?.();
+      if (theme && typeof theme.getIconMode === "function") {
+        return theme.getIconMode();
+      }
+      try {
+        if (typeof Services !== "undefined" && Services.prefs?.getStringPref) {
+          const raw = String(Services.prefs.getStringPref("mozaika.theme.iconMode", "auto")).trim().toLowerCase();
+          if (raw === "dark" || raw === "light" || raw === "auto") return raw;
+        }
+      } catch (_) {}
+      return "auto";
+    }
+
+    setBrandIconMode(mode, prefDoc = null) {
+      const valid = mode === "dark" || mode === "light" ? mode : "auto";
+      const theme = this.getTheme?.();
+      if (theme && typeof theme.setIconMode === "function") {
+        theme.setIconMode(valid);
+      } else {
+        try {
+          if (typeof Services !== "undefined" && Services.prefs?.setStringPref) {
+            Services.prefs.setStringPref("mozaika.theme.iconMode", valid);
+            Services.prefs.savePrefFile?.(null);
+          }
+        } catch (_) {}
+      }
+      if (prefDoc) {
+        this.syncBrandIconPickers(prefDoc);
+        this.syncPaneControls(prefDoc);
+      }
+      return valid;
+    }
+
+    buildBrandIconPickerMarkup(idPrefix = "mozaika-icon") {
+      return `
+        <div class="mozaika-icon-picker-grid" id="${idPrefix}-grid" role="radiogroup" aria-label="Browser icon">
+          <button type="button" class="mozaika-icon-picker-card" data-icon-mode="auto" role="radio" aria-checked="false">
+            <span class="mozaika-icon-picker-preview mozaika-icon-picker-auto-split" aria-hidden="true">
+              <img class="mozaika-icon-split-dark" src="resource://mozaika/branding/mozaika-dark-64.png" alt="" draggable="false" />
+              <img class="mozaika-icon-split-light" src="resource://mozaika/branding/mozaika-light-64.png" alt="" draggable="false" />
+            </span>
+            <span class="mozaika-icon-picker-meta">
+              <span class="mozaika-icon-picker-label">Auto</span>
+              <span class="mozaika-icon-picker-sub">Match theme</span>
+            </span>
+            <span class="mozaika-icon-picker-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="mozaika-icon-picker-card" data-icon-mode="dark" role="radio" aria-checked="false">
+            <span class="mozaika-icon-picker-preview" aria-hidden="true">
+              <img src="resource://mozaika/branding/mozaika-dark-64.png" alt="" draggable="false" />
+            </span>
+            <span class="mozaika-icon-picker-meta">
+              <span class="mozaika-icon-picker-label">Dark</span>
+              <span class="mozaika-icon-picker-sub">Default</span>
+            </span>
+            <span class="mozaika-icon-picker-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="mozaika-icon-picker-card" data-icon-mode="light" role="radio" aria-checked="false">
+            <span class="mozaika-icon-picker-preview" aria-hidden="true">
+              <img src="resource://mozaika/branding/mozaika-light-64.png" alt="" draggable="false" />
+            </span>
+            <span class="mozaika-icon-picker-meta">
+              <span class="mozaika-icon-picker-label">Light</span>
+              <span class="mozaika-icon-picker-sub">Light tile</span>
+            </span>
+            <span class="mozaika-icon-picker-check" aria-hidden="true">✓</span>
+          </button>
+        </div>
+      `;
+    }
+
+    ensureAppearanceBrowserIconCard(prefDoc) {
+      if (!prefDoc?.querySelector) return;
+      const anchor =
+        prefDoc.querySelector('setting-group[groupid="browserIconEntry"]') ||
+        prefDoc.querySelector('setting-group[groupid="themes"]') ||
+        prefDoc.querySelector('setting-group[groupid="webAppearance"]');
+      if (!anchor || !anchor.parentNode) return;
+
+      const anchorCat = anchor.getAttribute?.("data-category") || "paneAppearance";
+      let card = prefDoc.getElementById("mozaika-appearance-browser-icon-section");
+      if (!card) {
+        card = this.createHTML(prefDoc, "section");
+        card.id = "mozaika-appearance-browser-icon-section";
+        card.className = "mozaika-appearance-icon-section";
+        card.setAttribute("data-category", anchorCat);
+        card.setAttribute("data-mozaika-appearance-icon", "true");
+        this.setHTML(
+          prefDoc,
+          card,
+          `
+            <h2 class="mozaika-appearance-icon-heading">Browser icon</h2>
+            <div class="mozaika-appearance-icon-box">
+              <div class="mozaika-appearance-icon-copy">
+                <div class="mozaika-appearance-icon-title">App &amp; taskbar icon</div>
+                <div class="mozaika-appearance-icon-subtitle" id="mozaika-appearance-icon-subtitle">Auto uses Dark by default and switches to Light in Light Mode</div>
+              </div>
+              ${this.buildBrandIconPickerMarkup("mozaika-appearance-icon")}
+            </div>
+          `
+        );
+        anchor.parentNode.insertBefore(card, anchor.nextSibling);
+
+        const cards = Array.from(card.querySelectorAll?.(".mozaika-icon-picker-card") || []);
+        for (const btn of cards) {
+          btn.addEventListener?.("click", (e) => {
+            e?.preventDefault?.();
+            const mode = btn.getAttribute?.("data-icon-mode");
+            if (mode) this.setBrandIconMode(mode, prefDoc);
+          });
+        }
+      }
+
+      // Mirror visibility of the host Appearance group so category switching hides/shows cleanly
+      const anchorHidden = Boolean(anchor.hidden || anchor.getAttribute?.("hidden") !== null);
+      const isMozaikaPane = prefDoc.documentElement?.getAttribute?.("mozaika-active-pane") === "paneMozaika";
+      const shouldHide = isMozaikaPane || anchorHidden;
+      card.hidden = shouldHide;
+      if (shouldHide) {
+        card.setAttribute("hidden", "true");
+      } else {
+        card.removeAttribute("hidden");
+      }
+      this.syncBrandIconPickers(prefDoc);
+    }
+
+    syncBrandIconPickers(prefDoc) {
+      if (!prefDoc) return;
+      const mode = this.getBrandIconMode();
+      const theme = this.getTheme?.();
+      const isDark = theme ? Boolean(theme.isDark) : true;
+      const effectiveLabel = mode === "dark" ? "Dark" : mode === "light" ? "Light" : (isDark ? "Dark" : "Light");
+      const subtitleText =
+        mode === "auto"
+          ? `Follows appearance · Currently ${effectiveLabel}`
+          : `Always using the ${effectiveLabel} browser icon`;
+
+      const buttons = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-icon-picker-card")
+        : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-icon-picker-card") || []);
+      for (const btn of Array.from(buttons)) {
+        const isActive = btn.getAttribute?.("data-icon-mode") === mode;
+        btn.classList?.toggle?.("active", isActive);
+        btn.setAttribute?.("aria-checked", isActive ? "true" : "false");
+        btn.setAttribute?.("aria-pressed", isActive ? "true" : "false");
+      }
+      for (const subId of ["mozaika-pref-browser-icon-subtitle", "mozaika-appearance-icon-subtitle"]) {
+        const subEl = prefDoc.getElementById?.(subId);
+        if (subEl) subEl.textContent = subtitleText;
+      }
     }
 
     rebrandPreferencesDocument(prefDoc) {
@@ -2501,6 +2697,38 @@ ${m3VarDecls}
               } catch (_) {}
             }
           }
+          if (!promo._mozaikaDefaultBtnHooked) {
+            promo._mozaikaDefaultBtnHooked = true;
+            promo.addEventListener?.(
+              "click",
+              (ev) => {
+                if (this._destroyed || !this.win.gMozaikaDefaultBrowser?.openSettings) return;
+                const path = ev.composedPath?.() || [ev.target];
+                const clickedBtn = path.find(
+                  (el) => el?.tagName?.toLowerCase?.() === "button" || el?.id === "setDefaultButton"
+                );
+                if (!clickedBtn) return;
+                ev.preventDefault?.();
+                ev.stopPropagation?.();
+                this.win.gMozaikaDefaultBrowser.openSettings();
+              },
+              true
+            );
+          }
+        }
+        const rawSetDefaultBtn = prefDoc.getElementById("setDefaultButton");
+        if (rawSetDefaultBtn && !rawSetDefaultBtn._mozaikaDefaultBtnHooked) {
+          rawSetDefaultBtn._mozaikaDefaultBtnHooked = true;
+          rawSetDefaultBtn.addEventListener?.(
+            "click",
+            (ev) => {
+              if (this._destroyed || !this.win.gMozaikaDefaultBrowser?.openSettings) return;
+              ev.preventDefault?.();
+              ev.stopPropagation?.();
+              this.win.gMozaikaDefaultBrowser.openSettings();
+            },
+            true
+          );
         }
 
         // Walk light DOM controls and text nodes under #mainPrefPane outside Mozaika's own pane
@@ -3774,6 +4002,159 @@ ${m3VarDecls}
             color: var(--md-sys-color-on-secondary-container, var(--md-sys-color-on-surface, inherit));
             font-weight: 600;
             box-shadow: none;
+          }
+
+          /* Browser Icon 3-Option Visual Picker (Theme & Appearance) */
+          .mozaika-icon-picker-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px;
+            width: 100%;
+          }
+          .mozaika-icon-picker-card {
+            position: relative;
+            appearance: none;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: center !important;
+            justify-content: center !important;
+            gap: 8px !important;
+            min-width: 0 !important;
+            min-height: 104px !important;
+            padding: 12px 10px 10px 10px !important;
+            margin: 0 !important;
+            border-radius: 16px !important;
+            border: 1.5px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.3)) 70%, transparent) !important;
+            background: var(--md-sys-color-surface-container-low, rgba(128, 128, 128, 0.08)) !important;
+            color: var(--md-sys-color-on-surface, inherit) !important;
+            font-family: inherit !important;
+            cursor: pointer !important;
+            outline: none !important;
+            transition: background-color 140ms ease, border-color 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease !important;
+          }
+          .mozaika-icon-picker-card:hover {
+            background: var(--md-sys-color-surface-container-high, rgba(128, 128, 128, 0.14)) !important;
+            border-color: var(--md-sys-color-outline, rgba(128, 128, 128, 0.5)) !important;
+            transform: translateY(-1px) !important;
+          }
+          .mozaika-icon-picker-card.active {
+            background: color-mix(in srgb, var(--md-sys-color-primary-container, rgba(128, 128, 128, 0.2)) 68%, var(--md-sys-color-surface-container, transparent)) !important;
+            border-color: var(--md-sys-color-primary, #82b8ff) !important;
+            box-shadow: none !important;
+          }
+          .mozaika-icon-picker-preview {
+            position: relative;
+            width: 44px;
+            height: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+            overflow: hidden;
+            flex-shrink: 0;
+            filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.22));
+          }
+          .mozaika-icon-picker-preview img {
+            width: 44px;
+            height: 44px;
+            object-fit: contain;
+            display: block;
+          }
+          .mozaika-icon-picker-auto-split img {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+          }
+          .mozaika-icon-split-dark {
+            clip-path: polygon(0 0, 100% 0, 0 100%);
+          }
+          .mozaika-icon-split-light {
+            clip-path: polygon(100% 0, 100% 100%, 0 100%);
+          }
+          .mozaika-icon-picker-meta {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1px;
+            min-width: 0;
+          }
+          .mozaika-icon-picker-label {
+            font-size: 12.5px;
+            font-weight: 600;
+            line-height: 1.2;
+            color: var(--md-sys-color-on-surface, inherit);
+          }
+          .mozaika-icon-picker-sub {
+            font-size: 10.5px;
+            font-weight: 500;
+            line-height: 1.2;
+            color: var(--md-sys-color-on-surface-variant, rgba(160, 160, 175, 0.85));
+          }
+          .mozaika-icon-picker-check {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            width: 18px;
+            height: 18px;
+            border-radius: 999px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 11px;
+            font-weight: 700;
+            background: var(--md-sys-color-primary, #82b8ff);
+            color: var(--md-sys-color-on-primary, #0b1729);
+            opacity: 0;
+            transform: scale(0.65);
+            transition: opacity 140ms ease, transform 180ms cubic-bezier(0.22, 1.2, 0.36, 1);
+            pointer-events: none;
+          }
+          .mozaika-icon-picker-card.active .mozaika-icon-picker-check {
+            opacity: 1;
+            transform: scale(1);
+          }
+
+          /* Appearance Pane Native-Matched Card */
+          .mozaika-appearance-icon-section {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin: 16px 0 12px 0;
+            width: 100%;
+          }
+          .mozaika-appearance-icon-section[hidden] {
+            display: none !important;
+          }
+          .mozaika-appearance-icon-heading {
+            margin: 0;
+            padding: 0 4px;
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--md-sys-color-on-surface, inherit);
+          }
+          .mozaika-appearance-icon-box {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            padding: 16px 18px;
+            border-radius: 20px;
+            background: var(--md-sys-color-surface-container, var(--in-content-box-background));
+            border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(128, 128, 128, 0.25)) 55%, transparent);
+          }
+          .mozaika-appearance-icon-copy {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+          }
+          .mozaika-appearance-icon-title {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--md-sys-color-on-surface, inherit);
+          }
+          .mozaika-appearance-icon-subtitle {
+            font-size: 12px;
+            color: var(--md-sys-color-on-surface-variant, rgba(160, 160, 175, 0.85));
           }
 
           /* =========================================================================
@@ -5396,10 +5777,21 @@ ${m3VarDecls}
               </div>
             </div>
 
-            <!-- Section 5: First-Run Setup -->
+            <!-- Section 5: System & First-Run Setup -->
             <div class="mozaika-pref-section">
-              <div class="mozaika-pref-section-title">Setup</div>
+              <div class="mozaika-pref-section-title">System &amp; setup</div>
               <div class="mozaika-pref-segmented-group">
+                <div class="mozaika-pref-segmented-item" id="mozaika-pref-default-browser-row">
+                  <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a13 13 0 0 0 0 18"/><path d="M12 3a13 13 0 0 1 0 18"/></svg></span>
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Default browser</div>
+                    <div class="mozaika-pref-item-subtitle" id="mozaika-pref-default-browser-desc">Make Mozaika your default for web links, HTML files, and PDFs</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <button type="button" class="mozaika-theme-action-pill primary" id="mozaika-pref-make-default-btn">Make default</button>
+                  </div>
+                </div>
+
                 <div class="mozaika-pref-segmented-item mozaika-pref-hub-card clickable" id="mozaika-pref-open-setup-wizard">
                   <span class="mozaika-pref-item-leading" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.4L20 10.6l-4.5 3.6L17 20l-5-3.2L7 20l1.5-5.8L4 10.6l5.8-2.2L12 3z"/></svg></span>
                   <div class="mozaika-pref-item-center">
@@ -5543,6 +5935,16 @@ ${m3VarDecls}
                       <button type="button" class="mozaika-pref-appearance-btn" data-mode="dark">Dark</button>
                     </div>
                   </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item mozaika-theme-stack" id="mozaika-pref-browser-icon-row">
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title">Browser icon</div>
+                      <div class="mozaika-pref-item-subtitle" id="mozaika-pref-browser-icon-subtitle">Follows appearance · Currently Dark</div>
+                    </div>
+                  </div>
+                  ${this.buildBrandIconPickerMarkup("mozaika-pref-icon")}
                 </div>
               </div>
             </div>
@@ -6074,6 +6476,20 @@ ${m3VarDecls}
                       </div>
                     </div>
                   </div>
+                  <div class="mozaika-theme-sub-block">
+                    <div class="mozaika-theme-row-header">
+                      <div class="mozaika-pref-item-center">
+                        <div class="mozaika-pref-item-title">Show app names on tab bar grid</div>
+                        <div class="mozaika-pref-item-subtitle">Turn off for icon-only tiles in the sidebar grid</div>
+                      </div>
+                      <div class="mozaika-pref-item-trailing">
+                        <label class="mozaika-m3-switch" for="mozaika-pref-essentials-show-labels">
+                          <input type="checkbox" id="mozaika-pref-essentials-show-labels" />
+                          <span class="mozaika-m3-switch-track"><span class="mozaika-m3-switch-thumb"></span></span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="mozaika-pref-segmented-item mozaika-theme-stack">
@@ -6137,7 +6553,7 @@ ${m3VarDecls}
                   <div class="mozaika-theme-row-header">
                     <div class="mozaika-pref-item-center">
                       <div class="mozaika-pref-item-title">Pinned URL lock</div>
-                      <div class="mozaika-pref-item-subtitle">Keep pinned apps anchored to their home domain or URL</div>
+                      <div class="mozaika-pref-item-subtitle">Keep pinned apps anchored to their home domain or URL (address bar navigation opens a new tab)</div>
                     </div>
                     <div class="mozaika-pref-item-trailing">
                       <div class="mozaika-privacy-seg-tabs" role="group" aria-label="Pinned URL lock mode">
@@ -6259,7 +6675,7 @@ ${m3VarDecls}
                   </div>
                 </div>
 
-                <div class="mozaika-pref-segmented-item mozaika-theme-stack" id="mozaika-pref-tabbar-scale-row" hidden>
+                <div class="mozaika-pref-segmented-item mozaika-theme-stack" id="mozaika-pref-tabbar-scale-row">
                   <div class="mozaika-theme-row-header">
                     <div class="mozaika-pref-item-center">
                       <div class="mozaika-pref-item-title" id="mozaika-pref-tabbar-scale-title">Tab bar scale</div>
@@ -6328,6 +6744,36 @@ ${m3VarDecls}
                   <div class="mozaika-pref-item-trailing">
                     <label class="mozaika-m3-switch" for="mozaika-pref-sidebar-media-compact">
                       <input type="checkbox" id="mozaika-pref-sidebar-media-compact" />
+                      <span class="mozaika-m3-switch-track"><span class="mozaika-m3-switch-thumb"></span></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item mozaika-theme-stack" id="mozaika-pref-active-glow-row">
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title">Active tab glow</div>
+                      <div class="mozaika-pref-item-subtitle">Soft ambient light from the active tab's icon or theme that illuminates surrounding controls</div>
+                    </div>
+                    <div class="mozaika-pref-item-trailing">
+                      <div class="mozaika-privacy-seg-tabs" id="mozaika-pref-active-glow-tabs" role="group" aria-label="Active tab glow">
+                        <button type="button" class="mozaika-privacy-mode-btn mozaika-pref-active-glow-btn" id="mozaika-pref-active-glow-favicon" data-glow-style="favicon">Tab icon</button>
+                        <button type="button" class="mozaika-privacy-mode-btn mozaika-pref-active-glow-btn" id="mozaika-pref-active-glow-accent" data-glow-style="accent">Accent</button>
+                        <button type="button" class="mozaika-privacy-mode-btn mozaika-pref-active-glow-btn" id="mozaika-pref-active-glow-neutral" data-glow-style="neutral">Glass</button>
+                        <button type="button" class="mozaika-privacy-mode-btn mozaika-pref-active-glow-btn" id="mozaika-pref-active-glow-off" data-glow-style="off">Off</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item" id="mozaika-pref-open-before-unloaded-row">
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Open new tabs before unloaded tabs</div>
+                    <div class="mozaika-pref-item-subtitle">Treat trailing unloaded tabs as asleep so new tabs open ahead of them instead of at the bottom</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <label class="mozaika-m3-switch" for="mozaika-pref-open-before-unloaded">
+                      <input type="checkbox" id="mozaika-pref-open-before-unloaded" />
                       <span class="mozaika-m3-switch-track"><span class="mozaika-m3-switch-thumb"></span></span>
                     </label>
                   </div>
@@ -6452,6 +6898,25 @@ ${m3VarDecls}
               <div style="min-width:0; flex:1;">
                 <h2 class="mozaika-pref-subpage-title">Split View &amp; 2D canvas</h2>
                 <p class="mozaika-pref-subpage-desc">Tile up to four tabs in columns, rows, or a 2×2 grid</p>
+              </div>
+            </div>
+
+            <div class="mozaika-pref-section" id="mozaika-pref-split-badge-group">
+              <div class="mozaika-pref-section-title">Pane badges</div>
+              <div class="mozaika-pref-segmented-group">
+                <div class="mozaika-pref-segmented-item">
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Split pane badges</div>
+                    <div class="mozaika-pref-item-subtitle">Show domain &amp; close badge, compact close button only, or hide badges completely</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <div class="mozaika-pref-mode-tabs" id="mozaika-pref-split-badge-mode-tabs">
+                      <button type="button" class="mozaika-pref-mode-tab" data-split-badge-mode="on">On</button>
+                      <button type="button" class="mozaika-pref-mode-tab" data-split-badge-mode="compact">Compact (✕)</button>
+                      <button type="button" class="mozaika-pref-mode-tab" data-split-badge-mode="off">Off</button>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -6990,6 +7455,18 @@ ${m3VarDecls}
 
       this.injectUniversalBackButton(prefDoc);
       this.installDefaultPaneAndBackHooks(prefDoc, prefWin);
+
+      if (!prefDoc._mozaikaDefaultFocusHooked) {
+        prefDoc._mozaikaDefaultFocusHooked = true;
+        const onFocusRefresh = () => {
+          if (this._destroyed) return;
+          this.syncDefaultBrowserControls(prefDoc);
+        };
+        prefWin?.addEventListener?.("focus", onFocusRefresh);
+        prefDoc.addEventListener?.("visibilitychange", () => {
+          if (prefDoc.visibilityState === "visible") onFocusRefresh();
+        });
+      }
 
       this.syncPaneControls(prefDoc);
       this.applyThemeToPreferencesDocument(prefDoc);
@@ -7662,18 +8139,38 @@ ${m3VarDecls}
         } catch (_) {}
       });
 
-      // Live Wallpaper Effects (Mini Wallpaper Engine)
+      // Live Wallpaper Effects (Mini Wallpaper Engine — strictly scoped per Space)
+      const applyScopedWallpaperEffect = (patch) => {
+        const theme = this.getTheme();
+        const selectedWsId = this.getSelectedThemeWorkspaceId(prefDoc);
+        if (typeof theme?.setWallpaperEffect === "function") {
+          theme.setWallpaperEffect(patch, { targetWorkspaceId: selectedWsId });
+        } else {
+          try {
+            if (patch.effect !== undefined) {
+              Services.prefs.setStringPref("mozaika.wallpaper.effect", patch.effect);
+            }
+            if (patch.intensity !== undefined) {
+              Services.prefs.setStringPref("mozaika.wallpaper.effectIntensity", patch.intensity);
+            }
+            if (patch.size !== undefined) {
+              Services.prefs.setStringPref("mozaika.wallpaper.effectSize", patch.size);
+            }
+            if (patch.wind !== undefined) {
+              Services.prefs.setStringPref("mozaika.wallpaper.effectWind", patch.wind);
+            }
+            Services.prefs?.savePrefFile?.(null);
+          } catch (_) {}
+        }
+        this.syncPaneControls(prefDoc);
+      };
+
       const wpEffectBtns = prefDoc.querySelectorAll
         ? prefDoc.querySelectorAll(".mozaika-pref-wp-effect-btn")
         : [];
       Array.from(wpEffectBtns).forEach((btn) => {
         bindEvt(btn, "click", () => {
-          const val = btn.dataset?.wpEffect || "none";
-          try {
-            Services.prefs.setStringPref("mozaika.wallpaper.effect", val);
-            Services.prefs?.savePrefFile?.(null);
-          } catch (_) {}
-          this.syncPaneControls(prefDoc);
+          applyScopedWallpaperEffect({ effect: btn.dataset?.wpEffect || "none" });
         });
       });
 
@@ -7682,12 +8179,7 @@ ${m3VarDecls}
         : [];
       Array.from(wpIntensityBtns).forEach((btn) => {
         bindEvt(btn, "click", () => {
-          const val = btn.dataset?.wpIntensity || "medium";
-          try {
-            Services.prefs.setStringPref("mozaika.wallpaper.effectIntensity", val);
-            Services.prefs?.savePrefFile?.(null);
-          } catch (_) {}
-          this.syncPaneControls(prefDoc);
+          applyScopedWallpaperEffect({ intensity: btn.dataset?.wpIntensity || "medium" });
         });
       });
 
@@ -7696,12 +8188,7 @@ ${m3VarDecls}
         : [];
       Array.from(wpSizeBtns).forEach((btn) => {
         bindEvt(btn, "click", () => {
-          const val = btn.dataset?.wpSize || "medium";
-          try {
-            Services.prefs.setStringPref("mozaika.wallpaper.effectSize", val);
-            Services.prefs?.savePrefFile?.(null);
-          } catch (_) {}
-          this.syncPaneControls(prefDoc);
+          applyScopedWallpaperEffect({ size: btn.dataset?.wpSize || "medium" });
         });
       });
 
@@ -7710,12 +8197,7 @@ ${m3VarDecls}
         : [];
       Array.from(wpWindBtns).forEach((btn) => {
         bindEvt(btn, "click", () => {
-          const val = btn.dataset?.wpWind || "breeze";
-          try {
-            Services.prefs.setStringPref("mozaika.wallpaper.effectWind", val);
-            Services.prefs?.savePrefFile?.(null);
-          } catch (_) {}
-          this.syncPaneControls(prefDoc);
+          applyScopedWallpaperEffect({ wind: btn.dataset?.wpWind || "breeze" });
         });
       });
 
@@ -7735,6 +8217,19 @@ ${m3VarDecls}
         });
       });
 
+      // Browser Icon Picker (Auto / Dark / Light)
+      const iconPickerBtns = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-icon-picker-card")
+        : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-icon-picker-card") || []);
+      Array.from(iconPickerBtns).forEach((btn) => {
+        bindEvt(btn, "click", () => {
+          const mode = btn.getAttribute?.("data-icon-mode");
+          if (mode) {
+            this.setBrandIconMode(mode, prefDoc);
+          }
+        });
+      });
+
       // Android 17 Color-Tinted Blurred UI Toggle & Intensity Tabs
       const chkBlurEnabled = prefDoc.getElementById("mozaika-pref-blur-enabled");
       bindEvt(chkBlurEnabled, "change", () => {
@@ -7750,10 +8245,13 @@ ${m3VarDecls}
         this.syncPaneControls(prefDoc);
       });
 
-      const blurIntBtns = prefDoc.querySelectorAll
+      const rawBlurIntBtns = prefDoc.querySelectorAll
         ? prefDoc.querySelectorAll(".mozaika-pref-blur-intensity-btn")
         : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-pref-blur-intensity-btn") || []);
-      Array.from(blurIntBtns).forEach((btn) => {
+      const blurIntBtns = Array.from(rawBlurIntBtns).filter(
+        (btn) => Boolean(btn?.dataset?.intensity || btn?.getAttribute?.("data-intensity"))
+      );
+      blurIntBtns.forEach((btn) => {
         bindEvt(btn, "click", () => {
           const intensity = btn.dataset?.intensity;
           if (!intensity) return;
@@ -7913,6 +8411,13 @@ ${m3VarDecls}
         } catch (_) {}
       });
 
+      const btnMakeDefault = prefDoc.getElementById("mozaika-pref-make-default-btn");
+      bindEvt(btnMakeDefault, "click", () => {
+        try {
+          this.win.gMozaikaDefaultBrowser?.openSettings?.();
+        } catch (_) {}
+      });
+
       const btnOpenSetupWizard = prefDoc.getElementById("mozaika-pref-open-setup-wizard");
       bindEvt(btnOpenSetupWizard, "click", () => {
         try {
@@ -8039,16 +8544,23 @@ ${m3VarDecls}
               ? "rail"
               : "expanded";
         const isRailMode = activeMode === "rail";
+        const isVertExpanded = !isRailMode && isVert;
         const clamped = isRailMode
           ? spatial?.setRailScale
             ? spatial.setRailScale(rawVal)
             : Math.max(75, Math.min(135, Math.round(Number(rawVal) || 100)))
-          : spatial?.setHorizontalTabbarScale
-            ? spatial.setHorizontalTabbarScale(rawVal)
-            : Math.max(75, Math.min(130, Math.round(Number(rawVal) || 100)));
+          : isVertExpanded
+            ? spatial?.setVerticalTabbarScale
+              ? spatial.setVerticalTabbarScale(rawVal)
+              : Math.max(75, Math.min(130, Math.round(Number(rawVal) || 100)))
+            : spatial?.setHorizontalTabbarScale
+              ? spatial.setHorizontalTabbarScale(rawVal)
+              : Math.max(75, Math.min(130, Math.round(Number(rawVal) || 100)));
         if (!spatial?.setRailScale && isRailMode) {
           this.setPrefInt("mozaika.tabbar.railScale", clamped);
-        } else if (!spatial?.setHorizontalTabbarScale && !isRailMode) {
+        } else if (!spatial?.setVerticalTabbarScale && isVertExpanded) {
+          this.setPrefInt("mozaika.tabbar.verticalScale", clamped);
+        } else if (!spatial?.setHorizontalTabbarScale && !isRailMode && !isVertExpanded) {
           this.setPrefInt("mozaika.tabbar.horizontalScale", clamped);
         }
         if (tabbarScaleBadge) tabbarScaleBadge.textContent = `${clamped}%`;
@@ -8107,6 +8619,17 @@ ${m3VarDecls}
           essentials.setTileSize(selEssSize.value);
         } else {
           setEssStr("mozaika.essentials.tileSize", selEssSize.value);
+        }
+        this.syncPaneControls(prefDoc);
+      });
+
+      const chkEssShowLabels = prefDoc.getElementById("mozaika-pref-essentials-show-labels");
+      bindEvt(chkEssShowLabels, "change", () => {
+        const essentials = this.getEssentials();
+        if (essentials?.setShowLabels) {
+          essentials.setShowLabels(Boolean(chkEssShowLabels.checked));
+        } else {
+          setEssBool("mozaika.essentials.showLabels", Boolean(chkEssShowLabels.checked));
         }
         this.syncPaneControls(prefDoc);
       });
@@ -8224,6 +8747,38 @@ ${m3VarDecls}
         this.syncPaneControls(prefDoc);
       });
 
+      const activeGlowBtns = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-pref-active-glow-btn")
+        : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-pref-active-glow-btn") || []);
+      Array.from(activeGlowBtns).forEach((btn) => {
+        const style = btn.dataset?.glowStyle;
+        if (!style) return;
+        bindEvt(btn, "click", () => {
+          const clean =
+            style === "accent" || style === "neutral" || style === "off" ? style : "favicon";
+          const spatial = this.getSpatial();
+          if (spatial?.setActiveTabGlowStyle) {
+            spatial.setActiveTabGlowStyle(clean);
+          } else if (typeof Services !== "undefined" && Services.prefs?.setStringPref) {
+            Services.prefs.setStringPref("mozaika.tabbar.activeGlow", clean);
+            spatial?.win?.document?.documentElement?.setAttribute?.("mozaika-active-tab-glow", clean);
+          }
+          this.syncPaneControls(prefDoc);
+        });
+      });
+
+      const chkOpenBeforeUnloaded = prefDoc.getElementById("mozaika-pref-open-before-unloaded");
+      bindEvt(chkOpenBeforeUnloaded, "change", () => {
+        const on = Boolean(chkOpenBeforeUnloaded.checked);
+        const spatial = this.getSpatial();
+        if (spatial?.setOpenNewTabsBeforeUnloaded) {
+          spatial.setOpenNewTabsBeforeUnloaded(on);
+        } else {
+          this.setPrefBool("mozaika.tabs.openBeforeUnloaded", on);
+        }
+        this.syncPaneControls(prefDoc);
+      });
+
       const chkWsEnabled = prefDoc.getElementById("mozaika-pref-workspaces-enabled");
       bindEvt(chkWsEnabled, "change", () => {
         const on = Boolean(chkWsEnabled.checked);
@@ -8273,6 +8828,24 @@ ${m3VarDecls}
         this.getSpatial()?.setPrefBool("mozaika.floating_search.suggestions", Boolean(chkFloatSug.checked));
       });
 
+      const badgeModeBtns = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-pref-mode-tab[data-split-badge-mode]")
+        : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-pref-mode-tab[data-split-badge-mode]") || []);
+      Array.from(badgeModeBtns).forEach((btn) => {
+        const mode = btn.dataset?.splitBadgeMode;
+        if (!mode) return;
+        bindEvt(btn, "click", () => {
+          const cleanMode = mode === "compact" || mode === "off" ? mode : "on";
+          const spatial = this.getSpatial();
+          if (spatial?.setSplitBadgeMode) {
+            spatial.setSplitBadgeMode(cleanMode);
+          } else if (typeof Services !== "undefined" && Services.prefs) {
+            Services.prefs.setStringPref("mozaika.splitView.badgeMode", cleanMode);
+          }
+          this.syncPaneControls(prefDoc);
+        });
+      });
+
       bindEvt(prefDoc.getElementById("mozaika-pref-action-split"), "click", () => {
         this.getSpatial()?.addTabToSplitOrCreate();
       });
@@ -8285,10 +8858,14 @@ ${m3VarDecls}
         const spatial = this.getSpatial();
         const s = spatial?.getActiveSession();
         if (s) {
-          s.colSplit = 50;
-          s.rowSplit = 50;
-          s.isEqualized = true;
-          spatial.applySessionLayout(s, { animate: true });
+          if (typeof spatial.equalizeSession === "function") {
+            spatial.equalizeSession(s);
+          } else {
+            s.colSplit = 50;
+            s.rowSplit = 50;
+            s.isEqualized = true;
+            spatial.applySessionLayout(s, { animate: true });
+          }
         }
       });
 
@@ -8650,6 +9227,44 @@ ${m3VarDecls}
       return theme;
     }
 
+    syncDefaultBrowserControls(prefDoc) {
+      if (!prefDoc) return;
+      const status = this.win.gMozaikaDefaultBrowser?.getStatus?.() || {
+        supported: false,
+        registered: false,
+        isDefault: false,
+      };
+      const row = prefDoc.getElementById("mozaika-pref-default-browser-row");
+      const descEl = prefDoc.getElementById("mozaika-pref-default-browser-desc");
+      const btnEl = prefDoc.getElementById("mozaika-pref-make-default-btn");
+      if (row && status.supported === false && typeof this.win.gMozaikaDefaultBrowser?.getStatus === "function") {
+        row.style.display = "none";
+      } else if (row) {
+        row.style.display = "";
+      }
+      if (descEl) {
+        descEl.textContent = status.isDefault
+          ? "Mozaika Browser is set as your default browser"
+          : "Make Mozaika your default for web links, HTML files, and PDFs";
+      }
+      if (btnEl) {
+        btnEl.textContent = status.isDefault ? "Default ✓" : "Make default";
+        btnEl.classList?.toggle?.("primary", !status.isDefault);
+        btnEl.setAttribute?.("aria-pressed", status.isDefault ? "true" : "false");
+      }
+
+      if (status.supported) {
+        const isDefPane = prefDoc.getElementById("isDefaultPane");
+        const isNotDefPane = prefDoc.getElementById("isNotDefaultPane");
+        if (isDefPane) {
+          isDefPane.hidden = !status.isDefault;
+        }
+        if (isNotDefPane) {
+          isNotDefPane.hidden = Boolean(status.isDefault);
+        }
+      }
+    }
+
     syncPaneControls(prefDoc) {
       if (this._destroyed || !prefDoc) return;
       this.applyThemeToPreferencesDocument(prefDoc);
@@ -8755,6 +9370,7 @@ ${m3VarDecls}
             btn.style.color = "";
           }
         });
+        this.syncBrandIconPickers(prefDoc);
 
         // Translucent UI Toggle, Presets & Continuous Slider
         const isBlurOn = this.isBlurEnabled(viewTheme);
@@ -8780,11 +9396,13 @@ ${m3VarDecls}
         if (blurIntTabsWrap?.style) {
           blurIntTabsWrap.style.opacity = isBlurOn ? "1" : "0.45";
         }
-        const syncBlurBtns = prefDoc.querySelectorAll
+        const rawSyncBlurBtns = prefDoc.querySelectorAll
           ? prefDoc.querySelectorAll(".mozaika-pref-blur-intensity-btn")
           : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-pref-blur-intensity-btn") || []);
-        Array.from(syncBlurBtns).forEach((btn) => {
-          const isActive = btn.dataset?.intensity === currentBlurInt;
+        Array.from(rawSyncBlurBtns).forEach((btn) => {
+          const btnIntensity = btn?.dataset?.intensity || btn?.getAttribute?.("data-intensity");
+          if (!btnIntensity) return;
+          const isActive = btnIntensity === currentBlurInt;
           btn.disabled = !canAdjustBlur;
           btn.classList?.toggle?.("active", isActive);
           btn.setAttribute?.("aria-pressed", isActive ? "true" : "false");
@@ -8793,6 +9411,7 @@ ${m3VarDecls}
             btn.style.color = "";
           }
         });
+        this.syncBrandIconPickers(prefDoc);
 
         const prefBlurSlider = prefDoc.getElementById("mozaika-pref-blur-slider");
         if (prefBlurSlider) {
@@ -8807,6 +9426,8 @@ ${m3VarDecls}
         // Firefox theme selector visibility
         const fxBlock = prefDoc.getElementById("mozaika-pref-fx-block");
         if (fxBlock) fxBlock.style.display = isFx ? "flex" : "none";
+
+        this.syncDefaultBrowserControls(prefDoc);
 
         // Active Seed & Android 3-Segment Circular Color Palette Picker
         const currentSeed = String(
@@ -8925,6 +9546,7 @@ ${m3VarDecls}
             vibrant: "Vibrant",
             expressive: "Expressive",
             neutral: "Neutral",
+            lighter: "Lighter",
           };
           for (const v of theme.VARIANTS) {
             const active = viewTheme.variant === v.id;
@@ -9040,17 +9662,23 @@ ${m3VarDecls}
           }
         }
 
-        // Sync Live Wallpaper Effects controls
-        let wpEffect = "none";
-        let wpIntensity = "medium";
-        let wpSize = "medium";
-        let wpWind = "breeze";
-        try {
-          wpEffect = Services.prefs.getStringPref("mozaika.wallpaper.effect", "none").trim().toLowerCase();
-          wpIntensity = Services.prefs.getStringPref("mozaika.wallpaper.effectIntensity", "medium").trim().toLowerCase();
-          wpSize = Services.prefs.getStringPref("mozaika.wallpaper.effectSize", "medium").trim().toLowerCase();
-          wpWind = Services.prefs.getStringPref("mozaika.wallpaper.effectWind", "breeze").trim().toLowerCase();
-        } catch (_) {}
+        // Sync Live Wallpaper Effects controls (scoped per Space & always enabled independent of Translucent UI)
+        const scopedEffect =
+          typeof theme?.getWallpaperEffectForWorkspace === "function"
+            ? theme.getWallpaperEffectForWorkspace(selectedWsId)
+            : null;
+        let wpEffect = scopedEffect?.effect || "none";
+        let wpIntensity = scopedEffect?.intensity || "medium";
+        let wpSize = scopedEffect?.size || "medium";
+        let wpWind = scopedEffect?.wind || "breeze";
+        if (!scopedEffect) {
+          try {
+            wpEffect = Services.prefs.getStringPref("mozaika.wallpaper.effect", "none").trim().toLowerCase();
+            wpIntensity = Services.prefs.getStringPref("mozaika.wallpaper.effectIntensity", "medium").trim().toLowerCase();
+            wpSize = Services.prefs.getStringPref("mozaika.wallpaper.effectSize", "medium").trim().toLowerCase();
+            wpWind = Services.prefs.getStringPref("mozaika.wallpaper.effectWind", "breeze").trim().toLowerCase();
+          } catch (_) {}
+        }
         if (!["none", "snowfall"].includes(wpEffect)) wpEffect = "none";
         if (!["light", "medium", "heavy", "storm"].includes(wpIntensity)) wpIntensity = "medium";
         if (!["small", "medium", "large"].includes(wpSize)) wpSize = "medium";
@@ -9058,6 +9686,7 @@ ${m3VarDecls}
 
         Array.from(prefDoc.querySelectorAll?.(".mozaika-pref-wp-effect-btn") || []).forEach((btn) => {
           const isAct = btn.dataset?.wpEffect === wpEffect;
+          btn.disabled = false;
           btn.classList.toggle("active", isAct);
           btn.setAttribute("aria-pressed", isAct ? "true" : "false");
         });
@@ -9067,16 +9696,19 @@ ${m3VarDecls}
         }
         Array.from(prefDoc.querySelectorAll?.(".mozaika-pref-wp-intensity-btn") || []).forEach((btn) => {
           const isAct = btn.dataset?.wpIntensity === wpIntensity;
+          btn.disabled = false;
           btn.classList.toggle("active", isAct);
           btn.setAttribute("aria-pressed", isAct ? "true" : "false");
         });
         Array.from(prefDoc.querySelectorAll?.(".mozaika-pref-wp-size-btn") || []).forEach((btn) => {
           const isAct = btn.dataset?.wpSize === wpSize;
+          btn.disabled = false;
           btn.classList.toggle("active", isAct);
           btn.setAttribute("aria-pressed", isAct ? "true" : "false");
         });
         Array.from(prefDoc.querySelectorAll?.(".mozaika-pref-wp-wind-btn") || []).forEach((btn) => {
           const isAct = btn.dataset?.wpWind === wpWind;
+          btn.disabled = false;
           btn.classList.toggle("active", isAct);
           btn.setAttribute("aria-pressed", isAct ? "true" : "false");
         });
@@ -9239,8 +9871,7 @@ ${m3VarDecls}
       }
 
       const scaleRow = prefDoc.getElementById("mozaika-pref-tabbar-scale-row");
-      const showScaleRow =
-        activeSidebarMode === "rail" || (!isVerticalAxis && activeSidebarMode === "expanded");
+      const showScaleRow = true;
       if (scaleRow) {
         scaleRow.hidden = !showScaleRow;
         if (scaleRow.style) {
@@ -9249,27 +9880,38 @@ ${m3VarDecls}
       }
       if (showScaleRow) {
         const isRailScale = activeSidebarMode === "rail";
+        const isVertExpandedScale = !isRailScale && isVerticalAxis;
         const maxScale = isRailScale ? 135 : 130;
         const curScale = isRailScale
           ? spatial?.getRailScale
             ? spatial.getRailScale()
             : Math.max(75, Math.min(135, Math.round(this.getPrefInt("mozaika.tabbar.railScale", 100))))
-          : spatial?.getHorizontalTabbarScale
-            ? spatial.getHorizontalTabbarScale()
-            : Math.max(75, Math.min(130, Math.round(this.getPrefInt("mozaika.tabbar.horizontalScale", 100))));
+          : isVertExpandedScale
+            ? spatial?.getVerticalTabbarScale
+              ? spatial.getVerticalTabbarScale()
+              : Math.max(75, Math.min(130, Math.round(this.getPrefInt("mozaika.tabbar.verticalScale", 100))))
+            : spatial?.getHorizontalTabbarScale
+              ? spatial.getHorizontalTabbarScale()
+              : Math.max(75, Math.min(130, Math.round(this.getPrefInt("mozaika.tabbar.horizontalScale", 100))));
         const scaleTitle = prefDoc.getElementById("mozaika-pref-tabbar-scale-title");
         const scaleSub = prefDoc.getElementById("mozaika-pref-tabbar-scale-subtitle");
         const scaleSlider = prefDoc.getElementById("mozaika-pref-tabbar-scale-slider");
         const scaleBadge = prefDoc.getElementById("mozaika-pref-tabbar-scale-badge");
         if (scaleTitle) {
-          scaleTitle.textContent = isRailScale ? "Icon rail scale" : "Tab bar scale";
+          scaleTitle.textContent = isRailScale
+            ? "Icon rail scale"
+            : isVertExpandedScale
+              ? "Tab size"
+              : "Tab bar scale";
         }
         if (scaleSub) {
           scaleSub.textContent = isRailScale
             ? isVerticalAxis
               ? "Scale rail width, icon tiles, pinned apps, folders, and badges (75%–135%)"
               : "Scale rail icons, hover wave tabs, pinned apps, and bar height (75%–135%)"
-            : "Scale tab height, favicons, labels, pinned apps, and controls (75%–130%)";
+            : isVertExpandedScale
+              ? "Scale vertical tab height, favicons, folders, and Home/New Tab rows (75%–130%)"
+              : "Scale tab height, favicons, labels, pinned apps, and controls (75%–130%)";
         }
         if (scaleSlider) {
           scaleSlider.min = "75";
@@ -9309,6 +9951,12 @@ ${m3VarDecls}
         selEssSize.value = essentials
           ? essentials.tileSize
           : getEssStr("mozaika.essentials.tileSize", "balanced");
+      }
+      const chkEssShowLabels = prefDoc.getElementById("mozaika-pref-essentials-show-labels");
+      if (chkEssShowLabels) {
+        chkEssShowLabels.checked = essentials
+          ? Boolean(essentials.showLabels)
+          : getEssBool("mozaika.essentials.showLabels", true);
       }
       const selEssMax = prefDoc.getElementById("mozaika-pref-essentials-max");
       if (selEssMax) {
@@ -9426,6 +10074,25 @@ ${m3VarDecls}
         chkDownloadBadge.checked = this.getPrefBool("mozaika.sidebar.downloadBadge", true);
       }
 
+      const activeGlowStyle = spatial?.getActiveTabGlowStyle
+        ? spatial.getActiveTabGlowStyle()
+        : this.getPrefString("mozaika.tabbar.activeGlow", "favicon");
+      const activeGlowBtns = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-pref-active-glow-btn")
+        : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-pref-active-glow-btn") || []);
+      Array.from(activeGlowBtns).forEach((btn) => {
+        const isActive = btn.dataset?.glowStyle === activeGlowStyle;
+        btn.classList?.toggle?.("active", isActive);
+        btn.setAttribute?.("aria-pressed", isActive ? "true" : "false");
+      });
+
+      const chkOpenBeforeUnloaded = prefDoc.getElementById("mozaika-pref-open-before-unloaded");
+      if (chkOpenBeforeUnloaded) {
+        chkOpenBeforeUnloaded.checked = spatial?.isOpenNewTabsBeforeUnloadedEnabled
+          ? spatial.isOpenNewTabsBeforeUnloadedEnabled()
+          : this.getPrefBool("mozaika.tabs.openBeforeUnloaded", false);
+      }
+
       const activeTopbarStyle = spatial?.getCompactTopbarStyle
         ? spatial.getCompactTopbarStyle()
         : (typeof Services !== "undefined" && Services.prefs
@@ -9492,6 +10159,22 @@ ${m3VarDecls}
       if (chkFloatSug && spatial) {
         chkFloatSug.checked = spatial.getPrefBool("mozaika.floating_search.suggestions", true);
       }
+
+      const curBadgeMode = spatial?.getSplitBadgeMode
+        ? spatial.getSplitBadgeMode()
+        : (typeof Services !== "undefined" && Services.prefs
+            ? Services.prefs.getStringPref("mozaika.splitView.badgeMode", "on")
+            : "on");
+      const badgeModeBtns = prefDoc.querySelectorAll
+        ? prefDoc.querySelectorAll(".mozaika-pref-mode-tab[data-split-badge-mode]")
+        : (prefDoc.documentElement?.querySelectorAll?.(".mozaika-pref-mode-tab[data-split-badge-mode]") || []);
+      Array.from(badgeModeBtns).forEach((btn) => {
+        const mode = btn.dataset?.splitBadgeMode;
+        if (!mode) return;
+        const active = mode === curBadgeMode;
+        btn.classList?.toggle?.("active", active);
+        btn.setAttribute?.("aria-pressed", active ? "true" : "false");
+      });
 
       const chkDebloat = prefDoc.getElementById("mozaika-pref-debloat-enabled");
       if (chkDebloat && debloat) {

@@ -472,6 +472,7 @@ sidebar-main {
     transparent
   ) !important;
   border: 1px solid color-mix(in oklab, var(--mozaika-oklab-pill-border, var(--md-sys-color-outline-variant)) 38%, transparent) !important;
+  box-shadow: none !important;
 }
 
 /* Drag-to-group drop target: clean matte surface fill shift without outline or glow */
@@ -726,8 +727,36 @@ sidebar-main {
   order: 2 !important;
 }
 
+/* Vertical tab list scroll polish:
+   - Remove the top fade shade while keeping the bottom overflow fade when more tabs sit below.
+   - Hide the thin vertical scrollbar line unless the cursor is over the tab list. */
+#tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox::part(overflow-start-indicator) {
+  display: none !important;
+}
+
+#tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox::part(scrollbox) {
+  scrollbar-width: none !important;
+}
+
+#tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox:hover::part(scrollbox),
+#tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox::part(scrollbox):hover {
+  scrollbar-width: thin !important;
+  scrollbar-color: color-mix(in srgb, var(--md-sys-color-on-surface, #e4e1e9) 34%, transparent) transparent !important;
+}
+
+#tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox[overflowing]:not([scrolledtoend])::part(scrollbox),
+#tabbrowser-tabs[orient="vertical"][overflow] > #tabbrowser-arrowscrollbox:not([scrolledtoend])::part(scrollbox) {
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%) !important;
+}
+
+#tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox[overflowing][scrolledtoend]::part(scrollbox),
+#tabbrowser-tabs[orient="vertical"][overflow] > #tabbrowser-arrowscrollbox[scrolledtoend]::part(scrollbox) {
+  mask-image: none !important;
+}
+
 #tabbrowser-tabs[orient="vertical"]::after {
   order: 3 !important;
+  border-color: transparent !important;
 }
 
 #tabbrowser-tabs[orient="vertical"] > #tabbrowser-arrowscrollbox > #tabbrowser-arrowscrollbox-periphery > #tabs-newtab-button {
@@ -1674,7 +1703,8 @@ sidebar-main {
 }
 
 #tabbrowser-tabpanels[mozaika-opencanvas="true"] > .browserSidebarContainer:not([mozaika-split-tile="true"]),
-#tabbrowser-tabpanels[mozaika-opencanvas="true"] > .browserSidebarContainer[mozaika-split-hidden="true"] {
+#tabbrowser-tabpanels[mozaika-opencanvas="true"] > .browserSidebarContainer[mozaika-split-hidden="true"]:not([mozaika-split-exiting="true"]),
+#tabbrowser-tabpanels[mozaika-opencanvas="true"] > .browserSidebarContainer[mozaika-split-collapsed="true"] {
   display: none !important;
   visibility: hidden !important;
   opacity: 0 !important;
@@ -1767,24 +1797,33 @@ sidebar-main {
   z-index: 2 !important;
 }
 
+#tabbrowser-tabpanels[mozaika-opencanvas="true"] > .browserSidebarContainer[mozaika-ribbon-entering="true"] {
+  transition: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+#tabbrowser-tabpanels[mozaika-opencanvas="true"] > .browserSidebarContainer[mozaika-split-exiting="true"] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: 0 !important;
+}
+
 /* Hardware-Accelerated Spring Glide during Open Canvas Juggle */
 #tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-animating="true"] > .browserSidebarContainer[mozaika-split-tile="true"] {
-  transition: left 0.28s var(--mozaika-spring-curve),
-              top 0.28s var(--mozaika-spring-curve),
-              width 0.28s var(--mozaika-spring-curve),
-              height 0.28s var(--mozaika-spring-curve) !important;
+  transition: left 0.24s cubic-bezier(0.2, 0.9, 0.25, 1),
+              top 0.24s cubic-bezier(0.2, 0.9, 0.25, 1),
+              width 0.24s cubic-bezier(0.2, 0.9, 0.25, 1),
+              height 0.24s cubic-bezier(0.2, 0.9, 0.25, 1),
+              opacity 0.18s ease-out !important;
   will-change: left, top, width, height;
 }
 
-#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-animating="true"] > .browserSidebarContainer[mozaika-split-tile="true"] > .browserContainer {
-  contain: layout style;
-}
-
 #tabbrowser-tabbox[mozaika-opencanvas="true"][mozaika-animating="true"] .mozaika-splitter {
-  transition: left 0.28s var(--mozaika-spring-curve),
-              top 0.28s var(--mozaika-spring-curve),
-              width 0.28s var(--mozaika-spring-curve),
-              height 0.28s var(--mozaika-spring-curve) !important;
+  transition: left 0.24s cubic-bezier(0.2, 0.9, 0.25, 1),
+              top 0.24s cubic-bezier(0.2, 0.9, 0.25, 1),
+              width 0.24s cubic-bezier(0.2, 0.9, 0.25, 1),
+              height 0.24s cubic-bezier(0.2, 0.9, 0.25, 1) !important;
   will-change: left, top, width, height;
 }
 
@@ -2057,6 +2096,55 @@ sidebar-main {
   transform: scale(0.95) !important;
 }
 
+/* Split View Badge Display Modes: On (default), Compact (close X only), Off (native CSS border) */
+:root[mozaika-split-badge-mode="compact"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] split-view-footer,
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="compact"] split-view-footer {
+  width: 28px !important;
+  min-width: 28px !important;
+  padding: 0 4px !important;
+  gap: 0 !important;
+  justify-content: center !important;
+}
+
+:root[mozaika-split-badge-mode="compact"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] split-view-footer :is(.split-view-tab-image, .split-view-uri, .split-view-security-warning, > image, > img, > label, > span),
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="compact"] split-view-footer :is(.split-view-tab-image, .split-view-uri, .split-view-security-warning, > image, > img, > label, > span) {
+  display: none !important;
+}
+
+:root[mozaika-split-badge-mode="compact"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] .mozaika-footer-close-btn,
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="compact"] .mozaika-footer-close-btn {
+  margin: 0 !important;
+}
+
+:root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] split-view-footer,
+:root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] .mozaika-split-frame,
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="off"] split-view-footer,
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="off"] .mozaika-split-frame {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+:root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] > .browserSidebarContainer[mozaika-split-tile="true"] > .browserContainer,
+:root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] > .browserSidebarContainer.split-view-panel > .browserContainer,
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="off"] > .browserSidebarContainer[mozaika-split-tile="true"] > .browserContainer,
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="off"] > .browserSidebarContainer.split-view-panel > .browserContainer {
+  border: 1px solid var(--mozaika-badge-border) !important;
+  border-radius: 8.5px !important;
+  box-sizing: border-box !important;
+}
+
+:root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] scrollbar[orient="vertical"],
+:root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] .browserSidebarContainer scrollbar[orient="vertical"],
+:root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] .browserContainer scrollbar[orient="vertical"],
+:root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] browser scrollbar[orient="vertical"],
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="off"] scrollbar[orient="vertical"],
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="off"] .browserSidebarContainer scrollbar[orient="vertical"],
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="off"] .browserContainer scrollbar[orient="vertical"],
+#tabbrowser-tabpanels[mozaika-opencanvas="true"][mozaika-split-badge-mode="off"] browser scrollbar[orient="vertical"] {
+  margin-bottom: 0 !important;
+  max-height: none !important;
+}
+
 /* ============================================================================
    5. Ctrl-Hold Click-to-Juggle Shield (.mozaika-ctrl-shield)
    ============================================================================ */
@@ -2211,6 +2299,118 @@ sidebar-main {
   background-color: var(--mozaika-accent) !important;
 }
 
+/* Parked Edge Handles when a Split Pane is Dragged Completely Out of View */
+.mozaika-splitter-vertical[data-collapsed-edge] {
+  top: 50% !important;
+  height: 108px !important;
+  width: 14px !important;
+  transform: translateY(-50%) !important;
+  z-index: 10005 !important;
+}
+
+.mozaika-splitter-vertical[data-collapsed-edge="start"] {
+  margin-left: 0 !important;
+  cursor: e-resize !important;
+}
+
+.mozaika-splitter-vertical[data-collapsed-edge="end"] {
+  margin-left: -14px !important;
+  cursor: w-resize !important;
+}
+
+.mozaika-splitter-horizontal[data-collapsed-edge] {
+  z-index: 10005 !important;
+}
+
+.mozaika-splitter-horizontal[data-collapsed-edge="start"] {
+  height: 14px !important;
+  margin-top: 0 !important;
+  cursor: s-resize !important;
+}
+
+.mozaika-splitter-horizontal[data-collapsed-edge="end"] {
+  height: 14px !important;
+  margin-top: -14px !important;
+  cursor: n-resize !important;
+}
+
+.mozaika-splitter[data-collapsed-edge] .mozaika-splitter-line {
+  background-color: color-mix(in srgb, var(--mozaika-accent) 28%, transparent) !important;
+}
+
+.mozaika-splitter-vertical[data-collapsed-edge] .mozaika-splitter-line {
+  height: 92px !important;
+  transform: scaleX(1) !important;
+}
+
+.mozaika-splitter-horizontal[data-collapsed-edge] .mozaika-splitter-line {
+  transform: scaleY(1) !important;
+}
+
+.mozaika-splitter-vertical[data-collapsed-edge] .mozaika-splitter-pill {
+  width: 6px !important;
+  height: 56px !important;
+  background-color: color-mix(in srgb, var(--mozaika-accent) 78%, var(--mozaika-border-subtle)) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.42) !important;
+}
+
+.mozaika-splitter-horizontal[data-collapsed-edge] .mozaika-splitter-pill {
+  width: 56px !important;
+  height: 6px !important;
+  background-color: color-mix(in srgb, var(--mozaika-accent) 78%, var(--mozaika-border-subtle)) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.42) !important;
+}
+
+.mozaika-splitter[data-collapsed-edge]:hover .mozaika-splitter-line,
+.mozaika-splitter[data-collapsed-edge]:active .mozaika-splitter-line {
+  background-color: color-mix(in srgb, var(--mozaika-accent) 60%, transparent) !important;
+}
+
+.mozaika-splitter[data-collapsed-edge]:hover .mozaika-splitter-pill,
+.mozaika-splitter[data-collapsed-edge]:active .mozaika-splitter-pill {
+  background-color: var(--mozaika-accent) !important;
+}
+
+.mozaika-splitter-vertical[data-collapsed-edge]:hover .mozaika-splitter-pill,
+.mozaika-splitter-vertical[data-collapsed-edge]:active .mozaika-splitter-pill {
+  transform: translate(-50%, -50%) scale(1.2, 1.15) !important;
+}
+
+:root[mozaika-resizing="true"] #mozaika-opposite-dock-trigger,
+:root[mozaika-resizing="true"] #mozaika-edge-trigger-sidebar {
+  pointer-events: none !important;
+}
+
+/* Option 1: Carve out the centered pill band on side triggers so parked handles can be grabbed cleanly
+   while the upper & lower portions of both edges still summon Compact Sidebar and Split Controls Dock */
+:root[mozaika-collapsed-splitter-end="true"]:not([mozaika-sidebar-right="true"]) #mozaika-opposite-dock-trigger,
+:root[mozaika-collapsed-splitter-start="true"][mozaika-sidebar-right="true"] #mozaika-opposite-dock-trigger {
+  clip-path: polygon(
+    0px 0px,
+    100% 0px,
+    100% var(--mozaika-dock-cut-top, 38%),
+    0px var(--mozaika-dock-cut-top, 38%),
+    0px var(--mozaika-dock-cut-bottom, 62%),
+    100% var(--mozaika-dock-cut-bottom, 62%),
+    100% 100%,
+    0px 100%
+  ) !important;
+}
+
+:root[mozaika-collapsed-splitter-start="true"]:not([mozaika-sidebar-right="true"]) #mozaika-edge-trigger-sidebar,
+:root[mozaika-collapsed-splitter-end="true"][mozaika-sidebar-right="true"] #mozaika-edge-trigger-sidebar {
+  clip-path: polygon(
+    0px 0px,
+    100% 0px,
+    100% var(--mozaika-sb-cut-top, 42%),
+    0px var(--mozaika-sb-cut-top, 42%),
+    0px var(--mozaika-sb-cut-bottom, 58%),
+    100% var(--mozaika-sb-cut-bottom, 58%),
+    100% 100%,
+    0px 100%
+  ) !important;
+}
+
 /* Fullscreen Drag Shield so <browser> processes don't swallow mousemove during resize */
 #mozaika-drag-shield {
   display: none !important;
@@ -2261,20 +2461,20 @@ sidebar-main {
   display: flex !important;
   flex-direction: column !important;
   align-items: center !important;
-  gap: 5px !important;
-  padding: 8px 6px 8px 8px !important;
+  gap: 4px !important;
+  padding: 8px 7px 8px 8px !important;
 
-  border-top-left-radius: 14px !important;
-  border-bottom-left-radius: 14px !important;
+  border-top-left-radius: 18px !important;
+  border-bottom-left-radius: 18px !important;
   border-top-right-radius: 0 !important;
   border-bottom-right-radius: 0 !important;
   border-right: none !important;
-  border-left: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12)) !important;
-  border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12)) !important;
-  border-bottom: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12)) !important;
+  border-left: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
+  border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
 
   background-color: var(--md-sys-color-surface-container-high, #2a2a30) !important;
-  box-shadow: -6px 0 24px rgba(0, 0, 0, 0.32) !important;
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.34), inset 1px 0 0 rgba(255, 255, 255, 0.06) !important;
   color: var(--md-sys-color-on-surface, #e4e1e9) !important;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
 
@@ -2287,9 +2487,10 @@ sidebar-main {
   will-change: transform, opacity;
 }
 
-/* Shown ONLY when physically hovering the opposite border trigger or the dock itself */
+/* Shown when physically hovering the opposite border trigger, dock itself, or while switcher drawer is open */
 #mozaika-opposite-dock-trigger:hover ~ #mozaika-split-pill.visible,
 #mozaika-split-pill.visible.hovered,
+#mozaika-split-pill.visible.switcher-open,
 #mozaika-split-pill.visible:hover {
   opacity: 1 !important;
   pointer-events: auto !important;
@@ -2301,18 +2502,20 @@ sidebar-main {
 :root[mozaika-sidebar-right="true"] #mozaika-split-pill {
   left: 0 !important;
   right: auto !important;
-  border-top-right-radius: 14px !important;
-  border-bottom-right-radius: 14px !important;
+  padding: 8px 8px 8px 7px !important;
+  border-top-right-radius: 18px !important;
+  border-bottom-right-radius: 18px !important;
   border-top-left-radius: 0 !important;
   border-bottom-left-radius: 0 !important;
   border-left: none !important;
-  border-right: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12)) !important;
-  box-shadow: 6px 0 24px rgba(0, 0, 0, 0.32) !important;
+  border-right: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
+  box-shadow: 8px 0 28px rgba(0, 0, 0, 0.34), inset -1px 0 0 rgba(255, 255, 255, 0.06) !important;
   transform: translateY(-50%) translateX(-100%) !important;
 }
 
 :root[mozaika-sidebar-right="true"] #mozaika-opposite-dock-trigger:hover ~ #mozaika-split-pill.visible,
 :root[mozaika-sidebar-right="true"] #mozaika-split-pill.visible.hovered,
+:root[mozaika-sidebar-right="true"] #mozaika-split-pill.visible.switcher-open,
 :root[mozaika-sidebar-right="true"] #mozaika-split-pill.visible:hover {
   transform: translateY(-50%) translateX(0) !important;
 }
@@ -2321,23 +2524,24 @@ sidebar-main {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 18px;
-  border-radius: 6px;
-  background-color: var(--md-sys-color-surface-container-highest, #34343b);
-  color: var(--md-sys-color-primary, #818cf8);
-  font-size: 10px;
-  font-weight: 600;
+  min-width: 26px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background-color: var(--md-sys-color-secondary-container, rgba(129, 140, 248, 0.18));
+  color: var(--md-sys-color-on-secondary-container, var(--md-sys-color-primary, #9ec0ff));
+  font-size: 10.5px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   user-select: none;
   margin-bottom: 2px;
 }
 
 .mozaika-dock-divider {
-  width: 16px;
+  width: 18px;
   height: 1px;
-  background-color: var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
-  margin: 2px 0;
+  background-color: var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+  margin: 3px 0;
 }
 
 /* Native Firefox Toolbar-Styled Ghost Icon Buttons (Zero Idle Border) */
@@ -2347,61 +2551,325 @@ sidebar-main {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: 11px;
   border: none;
   background-color: transparent;
   color: var(--md-sys-color-on-surface-variant, #c8c5d0);
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
+  transition: background-color 140ms ease, color 140ms ease, transform 110ms ease;
 }
 
 .mozaika-icon-btn svg {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   stroke: currentColor;
   fill: none;
-  stroke-width: 1.75;
+  stroke-width: 1.65;
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
 }
 
 .mozaika-icon-btn:hover {
-  background-color: var(--md-sys-color-surface-container-highest, #34343b);
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 10%, transparent);
   color: var(--md-sys-color-on-surface, #e4e1e9);
 }
 
 .mozaika-icon-btn:active {
-  background-color: var(--md-sys-color-primary-container, #3c4279);
-  color: var(--md-sys-color-on-primary-container, #e0e0ff);
-  transform: scale(0.95);
+  background-color: var(--md-sys-color-secondary-container, #3c4279);
+  color: var(--md-sys-color-on-secondary-container, #e0e0ff);
+  transform: scale(0.93);
 }
 
 .mozaika-icon-btn.active {
   background-color: var(--md-sys-color-primary-container, #3c4279);
   color: var(--md-sys-color-on-primary-container, #e0e0ff);
-}
-
-.mozaika-icon-btn:active {
-  background-color: var(--mozaika-active-bg);
-  transform: scale(0.96);
-}
-
-.mozaika-icon-btn.active {
-  background-color: var(--mozaika-active-bg);
-  color: var(--mozaika-accent);
 }
 
 .mozaika-icon-btn.danger:hover {
-  background-color: rgba(239, 68, 68, 0.16);
+  background-color: rgba(239, 68, 68, 0.18);
   color: #f87171;
+}
+
+.mozaika-pill-tooltip {
+  position: absolute !important;
+  right: calc(100% + 10px) !important;
+  left: auto !important;
+  top: 50%;
+  transform: translateY(-50%) translateX(4px) scale(0.96);
+  padding: 5px 10px !important;
+  border-radius: 9px !important;
+  background-color: var(--md-sys-color-surface-container-highest, #32323a) !important;
+  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34) !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  white-space: nowrap !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 120ms ease, transform 120ms ease !important;
+}
+
+.mozaika-pill-tooltip.visible {
+  opacity: 1 !important;
+  transform: translateY(-50%) translateX(0) scale(1) !important;
+}
+
+:root[mozaika-sidebar-right="true"] .mozaika-pill-tooltip {
+  left: calc(100% + 10px) !important;
+  right: auto !important;
+  transform: translateY(-50%) translateX(-4px) scale(0.96);
+}
+
+:root[mozaika-sidebar-right="true"] .mozaika-pill-tooltip.visible {
+  transform: translateY(-50%) translateX(0) scale(1) !important;
 }
 
 #mozaika-pill-text {
   display: none;
+}
+
+/* Split Tabs Switcher & Reorder Drawer (#mozaika-split-switcher) */
+#mozaika-split-switcher {
+  position: fixed !important;
+  top: 50% !important;
+  right: 58px !important;
+  left: auto !important;
+  z-index: 2147483645 !important;
+  width: 268px !important;
+  max-height: min(68vh, 440px) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  border-radius: 16px !important;
+  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
+  background-color: var(--md-sys-color-surface-container-high, #2a2a30) !important;
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateY(-50%) translateX(10px) scale(0.96) !important;
+  transition: opacity 150ms ease, transform 190ms var(--mozaika-m3-spring-expand, cubic-bezier(0.2, 0.9, 0.25, 1)) !important;
+}
+
+#mozaika-split-switcher.open {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transform: translateY(-50%) translateX(0) scale(1) !important;
+}
+
+:root[mozaika-sidebar-right="true"] #mozaika-split-switcher {
+  left: 58px !important;
+  right: auto !important;
+  transform: translateY(-50%) translateX(-10px) scale(0.96) !important;
+}
+
+:root[mozaika-sidebar-right="true"] #mozaika-split-switcher.open {
+  transform: translateY(-50%) translateX(0) scale(1) !important;
+}
+
+.mozaika-split-switcher-header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  padding: 11px 12px 9px !important;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1)) !important;
+}
+
+.mozaika-split-switcher-title-wrap {
+  display: flex !important;
+  align-items: center !important;
+  gap: 7px !important;
+  min-width: 0 !important;
+}
+
+.mozaika-split-switcher-title {
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+}
+
+.mozaika-split-switcher-badge {
+  padding: 2px 7px !important;
+  border-radius: 999px !important;
+  background-color: var(--md-sys-color-secondary-container, rgba(129, 140, 248, 0.18)) !important;
+  color: var(--md-sys-color-on-secondary-container, var(--md-sys-color-primary, #9ec0ff)) !important;
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  white-space: nowrap !important;
+}
+
+.mozaika-split-switcher-hint {
+  font-size: 10.5px !important;
+  color: var(--md-sys-color-on-surface-variant, #9da3af) !important;
+  white-space: nowrap !important;
+}
+
+.mozaika-split-switcher-list {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+  padding: 8px !important;
+  overflow-y: auto !important;
+}
+
+.mozaika-split-switcher-item {
+  position: relative !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 7px 8px !important;
+  border-radius: 10px !important;
+  border: 1px solid transparent !important;
+  cursor: pointer !important;
+  user-select: none !important;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease !important;
+}
+
+.mozaika-split-switcher-item:hover {
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 7%, transparent) !important;
+}
+
+.mozaika-split-switcher-item.active {
+  background-color: var(--md-sys-color-secondary-container, rgba(129, 140, 248, 0.18)) !important;
+  border-color: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 38%, transparent) !important;
+}
+
+.mozaika-split-switcher-item.offscreen {
+  opacity: 0.72 !important;
+}
+
+.mozaika-split-switcher-item.dragging {
+  opacity: 0.42 !important;
+}
+
+.mozaika-split-switcher-item.drag-over-before::before,
+.mozaika-split-switcher-item.drag-over-after::after {
+  content: "" !important;
+  position: absolute !important;
+  left: 8px !important;
+  right: 8px !important;
+  height: 2px !important;
+  border-radius: 999px !important;
+  background-color: var(--md-sys-color-primary, #818cf8) !important;
+  pointer-events: none !important;
+}
+
+.mozaika-split-switcher-item.drag-over-before::before {
+  top: -3px !important;
+}
+
+.mozaika-split-switcher-item.drag-over-after::after {
+  bottom: -3px !important;
+}
+
+.mozaika-split-switcher-grip {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 12px !important;
+  height: 16px !important;
+  color: var(--md-sys-color-on-surface-variant, #9da3af) !important;
+  opacity: 0.55 !important;
+  cursor: grab !important;
+  flex-shrink: 0 !important;
+}
+
+.mozaika-split-switcher-grip svg {
+  width: 12px !important;
+  height: 16px !important;
+  fill: currentColor !important;
+}
+
+.mozaika-split-switcher-index {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 17px !important;
+  height: 17px !important;
+  border-radius: 5px !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 9%, transparent) !important;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums !important;
+  color: var(--md-sys-color-on-surface-variant, #c8c5d0) !important;
+  flex-shrink: 0 !important;
+}
+
+.mozaika-split-switcher-favicon {
+  width: 15px !important;
+  height: 15px !important;
+  border-radius: 4px !important;
+  object-fit: contain !important;
+  flex-shrink: 0 !important;
+}
+
+.mozaika-split-switcher-favicon-fallback {
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 12%, transparent) !important;
+}
+
+.mozaika-split-switcher-meta {
+  display: flex !important;
+  flex-direction: column !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}
+
+.mozaika-split-switcher-name {
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.mozaika-split-switcher-host {
+  font-size: 10.5px !important;
+  color: var(--md-sys-color-on-surface-variant, #9da3af) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.mozaika-split-switcher-hidden-tag {
+  padding: 2px 6px !important;
+  border-radius: 999px !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 9%, transparent) !important;
+  color: var(--md-sys-color-on-surface-variant, #9da3af) !important;
+  font-size: 9.5px !important;
+  font-weight: 600 !important;
+  flex-shrink: 0 !important;
+}
+
+.mozaika-split-switcher-close {
+  appearance: none !important;
+  -moz-appearance: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 20px !important;
+  height: 20px !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: var(--md-sys-color-on-surface-variant, #9da3af) !important;
+  font-size: 11px !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: background-color 110ms ease, color 110ms ease !important;
+}
+
+.mozaika-split-switcher-close:hover {
+  background-color: rgba(239, 68, 68, 0.2) !important;
+  color: #f87171 !important;
 }
 
 /* Subtle Bottom-Center Status Toast (Decoupled from Side Dock) */
@@ -5755,6 +6223,93 @@ toolbarseparator.proton-zap {
   -moz-window-dragging: no-drag;
 }
 
+/* Universal Native OS Window Dragging (Arc / Zen / Chrome / Edge Parity)
+   - Works in BOTH Windowed (`sizemode="normal"`) AND Maximized (`sizemode="maximized"`) modes
+     so users can drag to move, Aero-snap, drag down from maximized to restore, and double-click to maximize/restore.
+   - Covers empty space in Top Bar, Horizontal Tab Bar (Top & Bottom), and Vertical Sidebar (Expanded & Icon Rail).
+   - Explicitly marks all interactive controls, tabs, folders, buttons, inputs & resizers as `no-drag`
+     (with matching Shadow DOM `no-drag` rules inside <sidebar-main> and #tabbrowser-arrowscrollbox). */
+:root:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]) :is(
+  #navigator-toolbox,
+  #nav-bar,
+  #nav-bar-customization-target,
+  #urlbar-container,
+  toolbarspring,
+  .titlebar-spacer,
+  #TabsToolbar,
+  #TabsToolbar-customization-target,
+  #mozaika-bottom-dock,
+  #tabbrowser-tabs,
+  #tabbrowser-arrowscrollbox,
+  #sidebar-container,
+  #sidebar-main,
+  #vertical-tabs,
+  #mozaika-sidebar-footer
+) {
+  -moz-window-dragging: drag !important;
+}
+
+:root:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]) :is(
+  #navigator-toolbox,
+  #TabsToolbar,
+  #mozaika-bottom-dock,
+  #sidebar-container
+) :is(
+  #urlbar,
+  #searchbar,
+  .tabbrowser-tab,
+  tab-group,
+  .tab-group-label-container,
+  .tab-group-overflow-count-container,
+  tab-split-view-wrapper,
+  mozaika-folder,
+  .mozaika-folder-header,
+  mozaika-folder-toggle,
+  toolbarbutton,
+  moz-button,
+  splitter,
+  toolbaritem:not(#urlbar-container):not(toolbarspring):not(#tabbrowser-tabs),
+  button,
+  input,
+  textarea,
+  select,
+  menulist,
+  a,
+  [role="button"],
+  [role="tab"],
+  .titlebar-buttonbox-container,
+  .titlebar-button,
+  panel,
+  menupopup,
+  tooltip,
+  #mozaika-essentials-dock,
+  .mozaika-essential-tile,
+  #mozaika-essentials-drawer-btn,
+  #mozaika-essentials-pin-current-btn,
+  #mozaika-vertical-newtab-btn,
+  #vertical-tabs-newtab-button,
+  #tabs-newtab-button,
+  #new-tab-button,
+  #mozaika-horiz-home-btn,
+  #mozaika-horiz-newtab-btn,
+  #mozaika-horiz-nav-controls,
+  #mozaika-sidebar-resizer,
+  #mozaika-sidebar-download-badge,
+  #mozaika-workspaces-bar,
+  .mozaika-workspace-btn,
+  #mozaika-workspace-add-btn,
+  #mozaika-media-widget,
+  .mozaika-media-card,
+  .mozaika-native-toolbar-btn
+) {
+  -moz-window-dragging: no-drag !important;
+}
+
+/* Keep hidden Compact Auto-Hide Sidebar non-draggable until hovered/revealed */
+:root[mozaika-compact-sidebar="true"]:not([mozaika-sidebar-hovered="true"]):not([mozaika-sidebar-popup-open="true"]):not([mozaika-sidebar-resizing="true"]) #sidebar-container {
+  -moz-window-dragging: no-drag !important;
+}
+
 /* Fullscreen safety: disable card borders, padding, and rounding */
 :root[inDOMFullscreen="true"] #tabbrowser-tabpanels,
 :root[inFullscreen="true"] #tabbrowser-tabpanels {
@@ -6080,6 +6635,34 @@ toolbarseparator.proton-zap {
   display: block !important;
 }
 
+/* Option: Icon-Only Tab Bar Grid Apps (hides names on #mozaika-essentials-dock, keeps names inside Pins Drawer) */
+:root[mozaika-essentials-show-labels="false"] #mozaika-essentials-dock .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile) .mozaika-essential-label,
+#mozaika-essentials-dock[data-show-labels="false"] .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile) .mozaika-essential-label {
+  display: none !important;
+}
+
+:root[mozaika-essentials-show-labels="false"] #mozaika-essentials-dock .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile),
+#mozaika-essentials-dock[data-show-labels="false"] .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile) {
+  gap: 0 !important;
+  justify-content: center !important;
+  min-height: 54px !important;
+  padding: 8px 6px !important;
+}
+
+:root[mozaika-essentials-show-labels="false"][mozaika-essentials-size="compact"] #mozaika-essentials-dock .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile),
+#mozaika-essentials-dock[data-show-labels="false"][data-size="compact"] .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile),
+#mozaika-essentials-dock[data-show-labels="false"][data-tile-size="compact"] .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile) {
+  min-height: 46px !important;
+  padding: 6px 4px !important;
+}
+
+:root[mozaika-essentials-show-labels="false"][mozaika-essentials-size="large"] #mozaika-essentials-dock .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile),
+#mozaika-essentials-dock[data-show-labels="false"][data-size="large"] .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile),
+#mozaika-essentials-dock[data-show-labels="false"][data-tile-size="large"] .mozaika-essential-tile:not(.mozaika-essential-overflow-open-tile) {
+  min-height: 64px !important;
+  padding: 10px 6px !important;
+}
+
 /* Bottom indicator dots/pills removed for cleaner minimal pinned tiles */
 .mozaika-essential-status-dot,
 .mozaika-essential-dot {
@@ -6217,27 +6800,29 @@ toolbarseparator.proton-zap {
   position: fixed !important;
   top: 54px !important;
   left: calc(var(--mozaika-sidebar-live-width, 220px) + 8px) !important;
-  width: 396px !important;
-  max-height: min(650px, calc(100vh - 70px)) !important;
+  width: 376px !important;
+  max-height: min(580px, calc(100vh - 70px)) !important;
   z-index: 2147483645 !important;
   display: none;
   flex-direction: column !important;
-  gap: 12px !important;
-  padding: 15px !important;
+  gap: 10px !important;
+  padding: 12px !important;
   box-sizing: border-box !important;
-  border-radius: 24px !important;
+  border-radius: 22px !important;
   background-color: var(--md-sys-color-surface-container-high, #25252d) !important;
   color: var(--md-sys-color-on-surface, #e4e1e9) !important;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) 85%, transparent) !important;
   box-shadow:
-    0 24px 56px rgba(0, 0, 0, 0.56),
-    0 6px 18px rgba(0, 0, 0, 0.3) !important;
+    inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent),
+    0 22px 54px rgba(0, 0, 0, 0.52),
+    0 4px 14px rgba(0, 0, 0, 0.28) !important;
   outline: none !important;
   user-select: none !important;
 }
 
 #mozaika-essentials-editor-popover {
   width: 356px !important;
+  padding: 14px !important;
   border-radius: 20px !important;
 }
 
@@ -6254,17 +6839,39 @@ toolbarseparator.proton-zap {
   display: flex !important;
   transform-origin: var(--mozaika-pop-origin-x, 0%) var(--mozaika-pop-origin-y, 18%) !important;
   will-change: transform, opacity !important;
-  animation: mozaikaPopoverSlideIn 175ms cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+  animation: mozaikaPopoverSlideIn 195ms cubic-bezier(0.2, 0.9, 0.2, 1) forwards !important;
 }
 
 @keyframes mozaikaPopoverSlideIn {
   from {
     opacity: 0;
-    transform: translate3d(var(--mozaika-pop-shift-x, -6px), var(--mozaika-pop-shift-y, 0px), 0) scale(0.95);
+    transform: translate3d(var(--mozaika-pop-shift-x, -8px), var(--mozaika-pop-shift-y, 0px), 0) scale(0.94);
   }
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mozaikaPinsReveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mozaikaPinJumpPulse {
+  0% {
+    box-shadow: inset 0 0 0 2px var(--md-sys-color-primary, #818cf8), 0 0 0 0 color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 38%, transparent);
+    transform: scale(1.03);
+  }
+  100% {
+    box-shadow: inset 0 0 0 0 transparent, 0 0 0 6px transparent;
+    transform: scale(1);
   }
 }
 
@@ -6348,39 +6955,59 @@ toolbarseparator.proton-zap {
   color: var(--md-sys-color-on-surface, #ffffff) !important;
 }
 
-/* 1. Big Material You Expressive Search Capsule at Top of Pins Drawer */
+/* 1. Sleek Top Header Row: Search + View Switcher + Pop-Out A-Z Trigger */
+.mozaika-pins-drawer-header {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 6px !important;
+  width: 100% !important;
+}
+
 .mozaika-pins-search-capsule {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
   display: flex !important;
   align-items: center !important;
-  gap: 10px !important;
-  height: 46px !important;
-  min-height: 46px !important;
-  padding: 0 10px 0 14px !important;
+  gap: 8px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 8px 0 12px !important;
   border-radius: 9999px !important;
   background-color: color-mix(
     in srgb,
-    var(--md-sys-color-surface-container-highest, #34343b) 78%,
-    var(--md-sys-color-surface, #131318) 22%
+    var(--md-sys-color-surface-container, #1c1c23) 76%,
+    var(--md-sys-color-on-surface, #ffffff) 4%
   ) !important;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22) !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12)) 78%, transparent) !important;
+  box-shadow: none !important;
   box-sizing: border-box !important;
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease !important;
 }
 
 .mozaika-pins-search-capsule:focus-within {
+  background-color: color-mix(
+    in srgb,
+    var(--md-sys-color-surface-container, #1c1c23) 90%,
+    var(--md-sys-color-primary, #818cf8) 6%
+  ) !important;
   border-color: var(--md-sys-color-primary, #818cf8) !important;
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 28%, transparent),
-    inset 0 1px 2px rgba(0, 0, 0, 0.18) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 24%, transparent) !important;
 }
 
 .mozaika-pins-search-icon {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  color: var(--md-sys-color-primary, #818cf8) !important;
+  color: var(--md-sys-color-on-surface-variant, #c6c5d0) !important;
+  opacity: 0.78 !important;
   flex-shrink: 0 !important;
+  transition: color 150ms ease, opacity 150ms ease !important;
+}
+
+.mozaika-pins-search-capsule:focus-within .mozaika-pins-search-icon {
+  color: var(--md-sys-color-primary, #818cf8) !important;
+  opacity: 1 !important;
 }
 
 .mozaika-pins-search-input {
@@ -6393,7 +7020,7 @@ toolbarseparator.proton-zap {
   background: transparent !important;
   background-color: transparent !important;
   color: var(--md-sys-color-on-surface, #ffffff) !important;
-  font-size: 13.5px !important;
+  font-size: 12.5px !important;
   font-weight: 500 !important;
   letter-spacing: -0.01em !important;
 }
@@ -6422,43 +7049,37 @@ toolbarseparator.proton-zap {
   border-color: var(--md-sys-color-primary, #bac3ff) !important;
 }
 
-/* 2. View & Filter Bar Below Search Bar */
-.mozaika-pins-toolbar-row {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  gap: 8px !important;
-  width: 100% !important;
-}
-
+/* Compact Filter Pill Row (Tucked in Footer) + Header View Switcher & A-Z Trigger */
 .mozaika-pins-filter-tabs {
   display: inline-flex !important;
   align-items: center !important;
-  gap: 4px !important;
-  padding: 3px !important;
+  gap: 2px !important;
+  padding: 2px !important;
   border-radius: 999px !important;
-  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 82%, transparent) !important;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08)) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 76%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1)) 70%, transparent) !important;
+  flex-shrink: 0 !important;
 }
 
 .mozaika-pins-filter-btn {
   display: inline-flex !important;
   align-items: center !important;
-  gap: 5px !important;
-  padding: 5px 10px !important;
+  gap: 4px !important;
+  padding: 4px 8px !important;
   border-radius: 999px !important;
   border: none !important;
   background: transparent !important;
   color: var(--md-sys-color-on-surface-variant, #c6c5d0) !important;
-  font-size: 11px !important;
+  font-size: 10.5px !important;
   font-weight: 600 !important;
+  line-height: 1.1 !important;
   cursor: pointer !important;
-  transition: background-color 140ms ease, color 140ms ease !important;
+  transition: background-color 140ms ease, color 140ms ease, transform 100ms ease !important;
 }
 
 .mozaika-pins-filter-btn span {
-  font-size: 10px !important;
-  opacity: 0.72 !important;
+  font-size: 9.5px !important;
+  opacity: 0.68 !important;
   font-variant-numeric: tabular-nums !important;
 }
 
@@ -6467,26 +7088,31 @@ toolbarseparator.proton-zap {
   background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 8%, transparent) !important;
 }
 
+.mozaika-pins-filter-btn:active {
+  transform: scale(0.95) !important;
+}
+
 .mozaika-pins-filter-btn.active {
-  background-color: var(--md-sys-color-primary-container, color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 28%, #2a2a35)) !important;
-  color: var(--md-sys-color-on-primary-container, #ffffff) !important;
+  background-color: var(--md-sys-color-secondary-container, color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 26%, #2a2a35)) !important;
+  color: var(--md-sys-color-on-secondary-container, #ffffff) !important;
 }
 
 .mozaika-pins-view-switcher {
   display: inline-flex !important;
   align-items: center !important;
   gap: 2px !important;
-  padding: 3px !important;
-  border-radius: 11px !important;
-  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 82%, transparent) !important;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08)) !important;
+  padding: 2px !important;
+  border-radius: 12px !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 76%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1)) 70%, transparent) !important;
+  flex-shrink: 0 !important;
 }
 
 .mozaika-pins-view-btn {
   width: 28px !important;
-  height: 26px !important;
+  height: 28px !important;
   padding: 0 !important;
-  border-radius: 8px !important;
+  border-radius: 9px !important;
   border: none !important;
   background: transparent !important;
   color: var(--md-sys-color-on-surface-variant, #c6c5d0) !important;
@@ -6502,38 +7128,93 @@ toolbarseparator.proton-zap {
   background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 8%, transparent) !important;
 }
 
+.mozaika-pins-view-btn:active {
+  transform: scale(0.93) !important;
+}
+
 .mozaika-pins-view-btn.active {
   background-color: var(--md-sys-color-primary, #818cf8) !important;
   color: var(--md-sys-color-on-primary, #131318) !important;
 }
 
-/* 3. Center Body: Full-Width Alphabetical Pins + Right A-Z Letter Scrubber Bar */
+.mozaika-pins-letter-trigger {
+  height: 34px !important;
+  min-width: 38px !important;
+  padding: 0 9px !important;
+  border-radius: 12px !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1)) 70%, transparent) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 76%, transparent) !important;
+  color: var(--md-sys-color-on-surface-variant, #c6c5d0) !important;
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.03em !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  cursor: pointer !important;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 110ms ease !important;
+}
+
+.mozaika-pins-letter-trigger:hover {
+  color: var(--md-sys-color-on-surface, #ffffff) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 10%, transparent) !important;
+}
+
+.mozaika-pins-letter-trigger:active {
+  transform: scale(0.94) !important;
+}
+
+.mozaika-pins-letter-trigger.active {
+  background-color: var(--md-sys-color-primary, #818cf8) !important;
+  color: var(--md-sys-color-on-primary, #131318) !important;
+  border-color: transparent !important;
+}
+
+/* 2. Center Body: Full-Width Scrollable Pins + Windows-Style Pop-Out A-Z Overlay */
 .mozaika-pins-drawer-body {
+  position: relative !important;
   display: flex !important;
-  flex-direction: row !important;
+  flex-direction: column !important;
   align-items: stretch !important;
-  gap: 8px !important;
   min-height: 0 !important;
   flex: 1 1 auto !important;
+  overflow: hidden !important;
+  border-radius: 14px !important;
 }
 
 .mozaika-essentials-drawer-scroll {
   display: flex !important;
   flex-direction: column !important;
-  gap: 8px !important;
+  gap: 6px !important;
   flex: 1 1 auto !important;
   min-width: 0 !important;
-  max-height: 410px !important;
+  min-height: 150px !important;
+  max-height: 390px !important;
   overflow-y: auto !important;
-  padding-right: 4px !important;
+  scrollbar-width: thin !important;
+  padding: 2px 3px 2px 0 !important;
   scroll-behavior: smooth !important;
+  transform-origin: center center !important;
+  transition:
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 170ms ease,
+    filter 170ms ease !important;
+}
+
+#mozaika-essentials-drawer-popover[data-letter-picker="true"] .mozaika-essentials-drawer-scroll {
+  transform: scale(0.94) !important;
+  opacity: 0.12 !important;
+  filter: blur(3px) !important;
+  pointer-events: none !important;
 }
 
 .mozaika-pins-fullwidth-stack {
   display: flex !important;
   flex-direction: column !important;
-  gap: 6px !important;
+  gap: 5px !important;
   width: 100% !important;
+  animation: mozaikaPinsReveal 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
 #mozaika-essentials-drawer-popover .mozaika-pins-continuous-grid {
@@ -6541,30 +7222,17 @@ toolbarseparator.proton-zap {
   grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   gap: 6px !important;
   width: 100% !important;
+  animation: mozaikaPinsReveal 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
-/* Full-Width Card View (Default) */
-#mozaika-essentials-drawer-popover .mozaika-pin-fullwidth-card {
-  width: 100% !important;
-  min-height: 54px !important;
-  padding: 9px 11px !important;
-  border-radius: 16px !important;
-  display: flex !important;
-  flex-direction: row !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  gap: 11px !important;
-  background-color: var(--mozaika-recessed-surface) !important;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1)) 65%, transparent) !important;
-  box-sizing: border-box !important;
+#mozaika-essentials-drawer-popover .mozaika-drawer-tile {
+  transition:
+    background-color 140ms ease,
+    transform 120ms cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 150ms ease !important;
 }
 
-#mozaika-essentials-drawer-popover .mozaika-pin-fullwidth-card:hover {
-  background-color: var(--mozaika-recessed-surface-hover) !important;
-  border-color: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 38%, transparent) !important;
-}
-
-#mozaika-essentials-drawer-popover .mozaika-pin-fullwidth-card[data-state="active"] {
+#mozaika-essentials-drawer-popover .mozaika-drawer-tile[data-state="active"] {
   background-color: color-mix(
     in srgb,
     var(--md-sys-color-primary-container, #3c4279) 55%,
@@ -6575,45 +7243,12 @@ toolbarseparator.proton-zap {
   box-shadow: none !important;
 }
 
-.mozaika-pin-card-icon-badge {
-  position: relative !important;
-  width: 36px !important;
-  height: 36px !important;
-  border-radius: 11px !important;
-  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 78%, transparent) !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  flex-shrink: 0 !important;
+#mozaika-essentials-drawer-popover .mozaika-drawer-tile[data-jump-flash="true"] {
+  animation: mozaikaPinJumpPulse 500ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
-.mozaika-pin-card-status-dot,
-.mozaika-pin-row-state-dot {
-  display: none !important;
-}
-
-.mozaika-pin-card-meta {
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: flex-start !important;
-  justify-content: center !important;
-  gap: 2px !important;
-  flex: 1 1 auto !important;
-  min-width: 0 !important;
-  text-align: left !important;
-}
-
-.mozaika-pin-card-title-row {
-  display: flex !important;
-  align-items: center !important;
-  gap: 6px !important;
-  width: 100% !important;
-  min-width: 0 !important;
-}
-
-.mozaika-pin-card-title,
 .mozaika-pin-row-title {
-  font-size: 13px !important;
+  font-size: 12.5px !important;
   font-weight: 600 !important;
   color: var(--md-sys-color-on-surface, #ffffff) !important;
   white-space: nowrap !important;
@@ -6621,41 +7256,28 @@ toolbarseparator.proton-zap {
   text-overflow: ellipsis !important;
 }
 
-.mozaika-pin-card-dock-pill {
-  padding: 1px 6px !important;
-  border-radius: 999px !important;
-  font-size: 9.5px !important;
-  font-weight: 700 !important;
-  text-transform: uppercase !important;
-  letter-spacing: 0.04em !important;
-  background-color: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 20%, transparent) !important;
-  color: var(--md-sys-color-primary, #818cf8) !important;
-  flex-shrink: 0 !important;
-}
-
-.mozaika-pin-card-subtitle,
 .mozaika-pin-row-domain {
   font-size: 11px !important;
-  color: var(--md-sys-color-on-surface-variant, rgba(228, 225, 233, 0.65)) !important;
+  color: var(--md-sys-color-on-surface-variant, rgba(228, 225, 233, 0.6)) !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
-  max-width: 100% !important;
+  max-width: 118px !important;
 }
 
 .mozaika-pin-card-actions {
   display: inline-flex !important;
   align-items: center !important;
-  gap: 4px !important;
+  gap: 3px !important;
   flex-shrink: 0 !important;
 }
 
 .mozaika-pin-card-action-btn {
-  width: 28px !important;
-  height: 28px !important;
-  border-radius: 9px !important;
+  width: 24px !important;
+  height: 24px !important;
+  border-radius: 7px !important;
   border: none !important;
-  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 70%, transparent) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 72%, transparent) !important;
   color: var(--md-sys-color-on-surface-variant, #c6c5d0) !important;
   display: inline-flex !important;
   align-items: center !important;
@@ -6669,15 +7291,20 @@ toolbarseparator.proton-zap {
   color: var(--md-sys-color-on-primary, #131318) !important;
 }
 
-/* Compact Full-Width Row View ("compact") */
+.mozaika-pin-card-action-btn:active {
+  transform: scale(0.92) !important;
+}
+
+/* Compact List View ("compact") */
 #mozaika-essentials-drawer-popover .mozaika-pin-compact-row {
   width: 100% !important;
   min-height: 38px !important;
-  padding: 5px 10px !important;
+  padding: 5px 8px 5px 10px !important;
   border-radius: 12px !important;
   display: flex !important;
   flex-direction: row !important;
   align-items: center !important;
+  justify-content: flex-start !important;
   gap: 9px !important;
   box-sizing: border-box !important;
 }
@@ -6688,13 +7315,28 @@ toolbarseparator.proton-zap {
   text-align: left !important;
 }
 
-/* Grid Tile View inside Pins Drawer ("grid") */
-.mozaika-pin-grid-tile {
-  min-height: 56px !important;
-  padding: 7px 5px 5px 5px !important;
+#mozaika-essentials-drawer-popover .mozaika-pin-compact-row .mozaika-pin-card-actions {
+  opacity: 0 !important;
+  transition: opacity 130ms ease !important;
 }
 
-/* Keyboard Arrow Navigation Selection Highlight across all Pins Drawer views */
+#mozaika-essentials-drawer-popover .mozaika-pin-compact-row:is(:hover, :focus-within, [data-kb-selected="true"]) .mozaika-pin-card-actions {
+  opacity: 1 !important;
+}
+
+/* Bento Grid Tile View inside Pins Drawer ("grid") */
+#mozaika-essentials-drawer-popover .mozaika-pin-grid-tile {
+  min-height: 64px !important;
+  padding: 9px 6px 7px 6px !important;
+  gap: 5px !important;
+}
+
+#mozaika-essentials-drawer-popover .mozaika-pin-grid-tile:hover .mozaika-essential-icon,
+#mozaika-essentials-drawer-popover .mozaika-pin-grid-tile:hover .mozaika-essential-emoji {
+  transform: scale(1.08) !important;
+}
+
+/* Keyboard Arrow Navigation Selection Highlight across Pins Drawer views */
 #mozaika-essentials-drawer-popover .mozaika-drawer-tile[data-kb-selected="true"] {
   background-color: color-mix(
     in srgb,
@@ -6712,104 +7354,144 @@ toolbarseparator.proton-zap {
   transform: scale(1.06) !important;
 }
 
-/* Right-Side Alphabetical Letter Scrubber Bar (Populated Letters Only) */
-.mozaika-pins-letter-bar {
-  flex: 0 0 24px !important;
-  width: 24px !important;
-  align-self: flex-start !important;
-  max-height: 410px !important;
-  overflow-y: auto !important;
-  scrollbar-width: none !important;
+/* Windows Start Menu-Style Pop-Out A-Z Letter Jump Overlay */
+.mozaika-pins-letter-overlay {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 6 !important;
   display: flex !important;
-  flex-direction: column !important;
   align-items: center !important;
-  justify-content: flex-start !important;
-  gap: 3px !important;
-  padding: 5px 2px !important;
-  border-radius: 999px !important;
-  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 76%, transparent) !important;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08)) !important;
+  justify-content: center !important;
+  padding: 10px !important;
   box-sizing: border-box !important;
+  border-radius: 14px !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container-high, #25252d) 72%, transparent) !important;
+  opacity: 0 !important;
+  transform: scale(1.06) !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+  transition:
+    opacity 150ms ease,
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 190ms !important;
+}
+
+.mozaika-pins-letter-overlay[data-open="true"] {
+  opacity: 1 !important;
+  transform: scale(1) !important;
+  pointer-events: auto !important;
+  visibility: visible !important;
+  transition:
+    opacity 170ms ease,
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s !important;
+}
+
+.mozaika-pins-letter-grid {
+  display: grid !important;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+  gap: 6px !important;
+  width: 100% !important;
+  max-width: 300px !important;
   user-select: none !important;
 }
 
 .mozaika-pins-letter-btn {
-  width: 18px !important;
-  height: 18px !important;
+  width: 100% !important;
+  height: 36px !important;
   padding: 0 !important;
-  border: none !important;
-  border-radius: 999px !important;
-  background: transparent !important;
+  border: 1px solid transparent !important;
+  border-radius: 11px !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 76%, transparent) !important;
   color: var(--md-sys-color-on-surface, #e4e1e9) !important;
-  font-size: 10px !important;
+  font-size: 13px !important;
   font-weight: 700 !important;
   line-height: 1 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
   cursor: pointer !important;
-  transition: background-color 110ms ease, color 110ms ease, transform 100ms ease !important;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease,
+    transform 110ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
-.mozaika-pins-letter-btn.has-pins {
-  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
-}
-
-.mozaika-pins-letter-btn:hover {
+.mozaika-pins-letter-btn.has-pins:hover {
+  background-color: var(--mozaika-recessed-surface-hover, rgba(255, 255, 255, 0.12)) !important;
+  border-color: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 45%, transparent) !important;
   color: var(--md-sys-color-primary, #818cf8) !important;
-  transform: scale(1.2) !important;
+  transform: scale(1.06) !important;
+}
+
+.mozaika-pins-letter-btn.has-pins:active {
+  transform: scale(0.95) !important;
 }
 
 .mozaika-pins-letter-btn.active {
   background-color: var(--md-sys-color-primary, #818cf8) !important;
   color: var(--md-sys-color-on-primary, #131318) !important;
+  border-color: transparent !important;
 }
 
-/* 4. Bottom Settings & Pin Bar */
+.mozaika-pins-letter-btn.is-empty {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: var(--md-sys-color-on-surface-variant, #c6c5d0) !important;
+  opacity: 0.22 !important;
+  cursor: default !important;
+}
+
+/* 3. Compact Footer: Filter Pills Left + Icon-Only Gear & + Pin Right */
 .mozaika-pins-drawer-footer {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
   gap: 8px !important;
-  padding-top: 10px !important;
-  border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1)) !important;
+  padding-top: 8px !important;
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1)) 70%, transparent) !important;
 }
 
-.mozaika-pins-footer-btn {
-  flex: 1 1 0 !important;
-  min-height: 36px !important;
-  padding: 6px 12px !important;
-  border-radius: 12px !important;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12)) !important;
-  background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #32323d) 72%, transparent) !important;
-  color: var(--md-sys-color-on-surface, #ffffff) !important;
-  font-size: 12px !important;
-  font-weight: 600 !important;
+.mozaika-pins-footer-actions {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  flex-shrink: 0 !important;
+}
+
+.mozaika-pins-footer-icon-btn {
+  width: 30px !important;
+  height: 30px !important;
+  padding: 0 !important;
+  border-radius: 10px !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1)) 70%, transparent) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container, #1c1c23) 76%, transparent) !important;
+  color: var(--md-sys-color-on-surface-variant, #c6c5d0) !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 7px !important;
   cursor: pointer !important;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 110ms ease !important;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 110ms ease !important;
 }
 
-.mozaika-pins-footer-btn:hover {
-  background-color: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 18%, var(--md-sys-color-surface-container-highest, #32323d)) !important;
-  border-color: color-mix(in srgb, var(--md-sys-color-primary, #818cf8) 42%, transparent) !important;
+.mozaika-pins-footer-icon-btn:hover {
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 10%, transparent) !important;
+  color: var(--md-sys-color-on-surface, #ffffff) !important;
 }
 
-.mozaika-pins-footer-btn.primary {
+.mozaika-pins-footer-icon-btn.primary {
   background-color: var(--md-sys-color-primary, #818cf8) !important;
   color: var(--md-sys-color-on-primary, #131318) !important;
   border-color: transparent !important;
 }
 
-.mozaika-pins-footer-btn.primary:hover {
+.mozaika-pins-footer-icon-btn.primary:hover {
   filter: brightness(1.08) !important;
 }
 
-.mozaika-pins-footer-btn:active {
-  transform: scale(0.97) !important;
+.mozaika-pins-footer-icon-btn:active {
+  transform: scale(0.93) !important;
 }
 
 .mozaika-essentials-empty-hint {
@@ -7480,7 +8162,7 @@ tab[mozaika-sidebar-drop-target="true"] {
 :root[mozaika-blur-ui="true"] #mozaika-essentials-dock .mozaika-essentials-footer-seg,
 :root[mozaika-blur-ui="true"] #mozaika-essentials-dock .mozaika-essentials-drawer-trigger,
 :root[mozaika-blur-ui="true"] #mozaika-essentials-dock .mozaika-essentials-pin-btn,
-:root[mozaika-blur-ui="true"] #mozaika-essentials-drawer-popover .mozaika-pin-fullwidth-card:not([data-state="active"]),
+:root[mozaika-blur-ui="true"] #mozaika-essentials-drawer-popover .mozaika-drawer-tile:not([data-state="active"]):not([data-state="open"]),
 :root[mozaika-blur-ui="true"] #mozaika-essentials-drawer-popover .mozaika-essential-tile:not([data-state="active"]):not([data-state="open"]) {
   background-color: var(--mozaika-blur-recessed-bg) !important;
 }
@@ -7497,7 +8179,7 @@ tab[mozaika-sidebar-drop-target="true"] {
 :root[mozaika-blur-ui="true"] #mozaika-essentials-dock .mozaika-essentials-drawer-trigger:hover,
 :root[mozaika-blur-ui="true"] #mozaika-essentials-dock .mozaika-essentials-pin-btn:hover,
 :root[mozaika-blur-ui="true"] #mozaika-essentials-dock .mozaika-essentials-drawer-trigger.active,
-:root[mozaika-blur-ui="true"] #mozaika-essentials-drawer-popover .mozaika-pin-fullwidth-card:not([data-state="active"]):hover,
+:root[mozaika-blur-ui="true"] #mozaika-essentials-drawer-popover .mozaika-drawer-tile:not([data-state="active"]):hover,
 :root[mozaika-blur-ui="true"] #mozaika-essentials-drawer-popover .mozaika-essential-tile:not([data-state="active"]):hover {
   background-color: var(--mozaika-blur-recessed-hover-bg) !important;
 }
@@ -7525,6 +8207,8 @@ tab[mozaika-sidebar-drop-target="true"] {
 :root[mozaika-blur-ui="true"] #mozaika-newtab-context-menu,
 :root[mozaika-blur-ui="true"] .mozaika-search-outer-pill,
 :root[mozaika-blur-ui="true"] #mozaika-split-pill,
+:root[mozaika-blur-ui="true"] #mozaika-split-switcher,
+:root[mozaika-blur-ui="true"] .mozaika-pill-tooltip,
 :root[mozaika-blur-ui="true"] #mozaika-pin-drift-pill,
 :root[mozaika-blur-ui="true"] #mozaika-status-toast,
 :root[mozaika-blur-ui="true"] .mozaika-lens-toast-content,
@@ -9239,7 +9923,7 @@ panel.tab-group-editor-panel .tab-group-editor-swatch:hover {
   --tab-padding-block-start: 0px !important;
 }
 
-/* Directional Spatial Transition When Switching Workspaces (Dual-Layer Carousel + Smooth Fallback) */
+/* Directional GPU Glide Transition When Switching Workspaces (Zero-Readback Arc/Zen Pattern) */
 #tabbrowser-tabbox[mozaika-ws-carousel] {
   position: relative !important;
   overflow: hidden !important;
@@ -9247,16 +9931,6 @@ panel.tab-group-editor-panel .tab-group-editor-swatch:hover {
 
 #tabbrowser-tabbox[mozaika-ws-carousel] > #tabbrowser-tabpanels {
   position: relative !important;
-  z-index: 3 !important;
-  will-change: transform !important;
-}
-
-.mozaika-ws-snapshot-canvas {
-  position: absolute !important;
-  z-index: 2 !important;
-  pointer-events: none !important;
-  overflow: hidden !important;
-  transform-origin: center center !important;
   will-change: transform, opacity !important;
 }
 
@@ -9267,14 +9941,6 @@ panel.tab-group-editor-panel .tab-group-editor-swatch:hover {
 
 #vertical-tabs[mozaika-ws-tabs-clip="true"] > #tabbrowser-tabs {
   position: relative !important;
-  z-index: 2 !important;
-  will-change: transform, opacity !important;
-}
-
-.mozaika-ws-tabs-snapshot {
-  position: absolute !important;
-  z-index: 1 !important;
-  pointer-events: none !important;
   will-change: transform, opacity !important;
 }
 
@@ -9733,8 +10399,9 @@ panel.tab-group-editor-panel .tab-group-editor-swatch:hover {
 
 .mozaika-ws-color-grid {
   display: flex !important;
+  flex-wrap: wrap !important;
   align-items: center !important;
-  gap: 8px !important;
+  gap: 7px !important;
 }
 
 .mozaika-ws-color-chip {
@@ -9983,12 +10650,6 @@ panel.tab-group-editor-panel .tab-group-editor-swatch:hover {
 #tabbrowser-tabs[orient="vertical"][mozaika-folders-above-home="true"] > :is(#vertical-tabs-newtab-button, #mozaika-vertical-newtab-btn),
 :root[mozaika-vertical-tabs="true"] #tabbrowser-tabs[mozaika-folders-above-home="true"] > :is(#vertical-tabs-newtab-button, #mozaika-vertical-newtab-btn) {
   display: none !important;
-}
-
-#tabbrowser-tabs[orient="vertical"][mozaika-folders-above-home="true"] > #tabbrowser-arrowscrollbox::part(items-wrapper),
-:root[mozaika-vertical-tabs="true"] #tabbrowser-tabs[mozaika-folders-above-home="true"] > #tabbrowser-arrowscrollbox::part(items-wrapper),
-#tabbrowser-tabs[orient="horizontal"][mozaika-has-folders="true"] > #tabbrowser-arrowscrollbox::part(items-wrapper) {
-  display: contents !important;
 }
 
 #tabbrowser-tabs[orient="vertical"][mozaika-folders-above-home="true"] > #tabbrowser-arrowscrollbox mozaika-folder,
@@ -10857,6 +11518,10 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
   overflow: visible !important;
 }
 
+#mozaika-sidebar-media-card:has(.mozaika-smc-vol-anchor:is(:hover, :focus-within, [data-vol-open="true"])) {
+  z-index: 25 !important;
+}
+
 /* Horizontal Pixel Control Center stacked media carousel */
 .mozaika-smc-deck {
   display: flex !important;
@@ -10885,6 +11550,14 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
 .mozaika-smc-deck:not([data-morphing="true"]) > .mozaika-smc-card,
 .mozaika-smc-surface {
   border-radius: 20px !important;
+}
+
+.mozaika-smc-deck:not([data-morphing="true"]) > .mozaika-smc-card[data-active="true"] {
+  overflow: visible !important;
+}
+
+.mozaika-smc-deck:not([data-morphing="true"]) > .mozaika-smc-card[data-active="true"]:has(.mozaika-smc-vol-anchor:is(:hover, :focus-within, [data-vol-open="true"])) {
+  z-index: 8 !important;
 }
 
 .mozaika-smc-card,
@@ -11429,6 +12102,193 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
   pointer-events: none !important;
 }
 
+.mozaika-smc-vol-anchor {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  z-index: 8 !important;
+}
+
+.mozaika-smc-vol-anchor > .mozaika-smc-mute-btn {
+  position: relative !important;
+  z-index: 10 !important;
+}
+
+.mozaika-smc-vol-popout {
+  position: absolute !important;
+  left: 50% !important;
+  bottom: -4px !important;
+  z-index: 9 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 5px !important;
+  width: 34px !important;
+  padding: 7px 0 32px 0 !important;
+  box-sizing: border-box !important;
+  border-radius: 999px !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary, #ffffff) 22%, rgba(255, 255, 255, 0.16)) !important;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #23232c) 82%, rgba(12, 12, 18, 0.94)) !important;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+  backdrop-filter: blur(18px) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(150%) !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transform: translate3d(-50%, 10px, 0) scaleY(0.32) scaleX(0.84) !important;
+  transform-origin: center bottom !important;
+  filter: blur(2px) !important;
+  will-change: transform, opacity !important;
+  transition:
+    transform 180ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 135ms ease-in,
+    filter 135ms ease-in,
+    visibility 0s linear 180ms !important;
+}
+
+.mozaika-smc-vol-anchor:hover .mozaika-smc-vol-popout,
+.mozaika-smc-vol-anchor:focus-within .mozaika-smc-vol-popout,
+.mozaika-smc-vol-anchor[data-vol-open="true"] .mozaika-smc-vol-popout {
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  transform: translate3d(-50%, 0, 0) scaleY(1) scaleX(1) !important;
+  filter: blur(0px) !important;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 170ms ease-out,
+    visibility 0s linear 0s !important;
+}
+
+.mozaika-smc-vol-anchor:is(:hover, :focus-within, [data-vol-open="true"]) > .mozaika-smc-mute-btn {
+  background-color: rgba(255, 255, 255, 0.12) !important;
+  color: #ffffff !important;
+}
+
+.mozaika-smc-vol-track-wrap {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 26px !important;
+  height: 74px !important;
+  opacity: 0 !important;
+  transform: translate3d(0, 6px, 0) !important;
+  transition:
+    opacity 120ms ease-in,
+    transform 150ms cubic-bezier(0.4, 0, 1, 1) !important;
+}
+
+.mozaika-smc-vol-anchor:is(:hover, :focus-within, [data-vol-open="true"]) .mozaika-smc-vol-track-wrap {
+  opacity: 1 !important;
+  transform: translate3d(0, 0, 0) !important;
+  transition:
+    opacity 160ms ease-out 45ms,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 45ms !important;
+}
+
+.mozaika-smc-vol-slider {
+  --mozaika-smc-vol-pct: 100%;
+  writing-mode: vertical-lr !important;
+  direction: rtl !important;
+  appearance: none !important;
+  width: 24px !important;
+  height: 72px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  outline: none !important;
+  cursor: pointer !important;
+}
+
+.mozaika-smc-vol-slider::-moz-range-track {
+  width: 4px !important;
+  height: 100% !important;
+  border-radius: 999px !important;
+  background-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+.mozaika-smc-vol-slider::-moz-range-progress {
+  width: 4px !important;
+  border-radius: 999px !important;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 60%, #ffffff),
+    var(--md-sys-color-primary, #a8c7fa)
+  ) !important;
+}
+
+.mozaika-smc-vol-anchor[data-muted="true"] .mozaika-smc-vol-slider::-moz-range-progress {
+  background: rgba(255, 255, 255, 0.32) !important;
+}
+
+.mozaika-smc-vol-slider::-moz-range-thumb {
+  width: 12px !important;
+  height: 12px !important;
+  border-radius: 999px !important;
+  border: 2px solid rgba(16, 16, 22, 0.85) !important;
+  background-color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45) !important;
+  transition:
+    transform 140ms cubic-bezier(0.22, 1.3, 0.36, 1),
+    box-shadow 140ms ease !important;
+}
+
+.mozaika-smc-vol-slider:hover::-moz-range-thumb,
+.mozaika-smc-vol-slider:active::-moz-range-thumb {
+  transform: scale(1.22) !important;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 32%, transparent),
+    0 2px 8px rgba(0, 0, 0, 0.5) !important;
+}
+
+.mozaika-smc-vol-val {
+  appearance: none !important;
+  border: none !important;
+  background: transparent !important;
+  color: rgba(255, 255, 255, 0.92) !important;
+  border-radius: 999px !important;
+  padding: 2px 0 !important;
+  width: 28px !important;
+  text-align: center !important;
+  font-size: 8.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+  font-variant-numeric: tabular-nums !important;
+  line-height: 1.15 !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  opacity: 0 !important;
+  transform: translate3d(0, 5px, 0) !important;
+  transition:
+    background-color 120ms ease,
+    opacity 110ms ease-in,
+    transform 140ms cubic-bezier(0.4, 0, 1, 1) !important;
+}
+
+.mozaika-smc-vol-anchor:is(:hover, :focus-within, [data-vol-open="true"]) .mozaika-smc-vol-val {
+  opacity: 1 !important;
+  transform: translate3d(0, 0, 0) !important;
+  transition:
+    background-color 120ms ease,
+    opacity 160ms ease-out 65ms,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 65ms !important;
+}
+
+.mozaika-smc-vol-val:hover {
+  background: rgba(255, 255, 255, 0.16) !important;
+}
+
+.mozaika-smc-vol-anchor[data-muted="true"] .mozaika-smc-vol-val {
+  color: rgba(255, 255, 255, 0.58) !important;
+}
+
 /* ============================================================================
    Compact Mode (Standard Default): Show Main Controls at Rest, Expand Upward on Hover
    ============================================================================ */
@@ -11530,7 +12390,7 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
 #vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-media-card .mozaika-smc-scrub-slot,
 #vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-media-card .mozaika-smc-prev-btn,
 #vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-media-card .mozaika-smc-next-btn,
-#vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-media-card .mozaika-smc-mute-btn,
+#vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-media-card .mozaika-smc-vol-anchor,
 #vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-media-card .mozaika-smc-pip-btn {
   display: none !important;
 }
@@ -11555,6 +12415,7 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
   #tab-note-preview-panel,
   #tabgroup-preview-panel,
   #mozaika-toolbar-media-panel,
+  #mozaika-volume-mixer-panel,
   #customization-panelHolder,
   #customization-palette
 ) {
@@ -11582,8 +12443,9 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
   display: none !important;
 }
 
-/* Ensure Chrome Panels (Blur OFF: opaque Surface High, Blur ON: Mica/Frosted) cover #mozaika-toolbar-media-panel */
-:root[mozaika-theme-mode="materialYou"]:not([mozaika-blur-ui="true"]) #mozaika-toolbar-media-panel {
+/* Ensure Chrome Panels (Blur OFF: opaque Surface High, Blur ON: Mica/Frosted) cover #mozaika-toolbar-media-panel and #mozaika-volume-mixer-panel */
+:root[mozaika-theme-mode="materialYou"]:not([mozaika-blur-ui="true"]) #mozaika-toolbar-media-panel,
+:root[mozaika-theme-mode="materialYou"]:not([mozaika-blur-ui="true"]) #mozaika-volume-mixer-panel {
   appearance: none !important;
   -moz-default-appearance: none !important;
   background-color: transparent !important;
@@ -11596,7 +12458,8 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
   --panel-box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28) !important;
 }
 
-:root[mozaika-theme-mode="materialYou"]:not([mozaika-blur-ui="true"]) #mozaika-toolbar-media-panel::part(content) {
+:root[mozaika-theme-mode="materialYou"]:not([mozaika-blur-ui="true"]) #mozaika-toolbar-media-panel::part(content),
+:root[mozaika-theme-mode="materialYou"]:not([mozaika-blur-ui="true"]) #mozaika-volume-mixer-panel::part(content) {
   background: var(--md-sys-color-surface-container-high) !important;
   background-color: var(--md-sys-color-surface-container-high) !important;
   color: var(--md-sys-color-on-surface) !important;
@@ -11607,7 +12470,8 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
 }
 
 @media (-moz-windows-mica-popups) {
-  :root[mozaika-blur-ui="true"] #mozaika-toolbar-media-panel {
+  :root[mozaika-blur-ui="true"] #mozaika-toolbar-media-panel,
+  :root[mozaika-blur-ui="true"] #mozaika-volume-mixer-panel {
     appearance: auto !important;
     -moz-default-appearance: menupopup !important;
     background-color: transparent !important;
@@ -11620,7 +12484,8 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
     --panel-border-radius: 0px !important;
   }
 
-  :root[mozaika-blur-ui="true"] #mozaika-toolbar-media-panel::part(content) {
+  :root[mozaika-blur-ui="true"] #mozaika-toolbar-media-panel::part(content),
+  :root[mozaika-blur-ui="true"] #mozaika-volume-mixer-panel::part(content) {
     background: var(--mozaika-blur-floating-bg) !important;
     background-color: var(--mozaika-blur-floating-bg) !important;
     color: var(--md-sys-color-on-surface) !important;
@@ -11632,7 +12497,8 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
 }
 
 @media not (-moz-windows-mica-popups) {
-  :root[mozaika-blur-ui="true"] #mozaika-toolbar-media-panel {
+  :root[mozaika-blur-ui="true"] #mozaika-toolbar-media-panel,
+  :root[mozaika-blur-ui="true"] #mozaika-volume-mixer-panel {
     appearance: none !important;
     -moz-default-appearance: none !important;
     --panel-background-color: var(--mozaika-blur-floating-bg) !important;
@@ -11642,7 +12508,8 @@ panel.tab-group-editor-panel .tab-group-edit-actions > .subviewbutton {
     --panel-border-radius: 20px !important;
   }
 
-  :root[mozaika-blur-ui="true"] #mozaika-toolbar-media-panel::part(content) {
+  :root[mozaika-blur-ui="true"] #mozaika-toolbar-media-panel::part(content),
+  :root[mozaika-blur-ui="true"] #mozaika-volume-mixer-panel::part(content) {
     background: var(--mozaika-blur-floating-bg) !important;
     background-color: var(--mozaika-blur-floating-bg) !important;
     color: var(--md-sys-color-on-surface) !important;
@@ -11728,6 +12595,354 @@ toolbarpaletteitem[place="palette"] > #mozaika-media-toolbar-btn::after {
 .mozaika-toolbar-media-shell[data-has-media="true"] .mozaika-toolbar-media-count {
   background-color: var(--md-sys-color-primary-container, #3b4468) !important;
   color: var(--md-sys-color-on-primary-container, #e0e6ff) !important;
+}
+
+.mozaika-toolbar-media-header-right {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+.mozaika-toolbar-media-mixer-btn {
+  appearance: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  height: 22px !important;
+  padding: 0 8px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #2d2d35) 75%, transparent) !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  cursor: pointer !important;
+  transition: background-color 120ms ease, border-color 120ms ease !important;
+}
+
+.mozaika-toolbar-media-mixer-btn:hover {
+  background-color: var(--md-sys-color-secondary-container, rgba(255, 255, 255, 0.16)) !important;
+  color: var(--md-sys-color-on-secondary-container, #ffffff) !important;
+}
+
+.mozaika-toolbar-media-mixer-svg {
+  width: 12px !important;
+  height: 12px !important;
+  display: block !important;
+}
+
+/* ============================================================================
+   37b. Volume Mixer Toolbar Button & Separate Tab Volume Mixer Menu
+   ============================================================================ */
+
+#mozaika-volume-mixer-toolbar-btn,
+#mozaika-volume-mixer-toolbar-btn > .toolbarbutton-icon {
+  list-style-image: url("resource://mozaika/src/browser/themes/shared/icons/volume-mixer.svg") !important;
+  -moz-context-properties: fill, fill-opacity !important;
+  fill: currentColor !important;
+  color: var(--toolbarbutton-icon-fill, currentColor) !important;
+}
+
+#mozaika-volume-mixer-toolbar-btn {
+  position: relative !important;
+}
+
+#mozaika-volume-mixer-toolbar-btn[data-has-custom-volume="true"] {
+  color: var(--md-sys-color-primary, currentColor) !important;
+}
+
+.mozaika-vmx-shell {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  width: 316px !important;
+  max-width: 340px !important;
+  padding: 12px !important;
+  box-sizing: border-box !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+}
+
+.mozaika-vmx-header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  padding-inline: 2px !important;
+}
+
+.mozaika-vmx-title-group {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 1px !important;
+  min-width: 0 !important;
+}
+
+.mozaika-vmx-heading {
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+}
+
+.mozaika-vmx-summary {
+  font-size: 11px !important;
+  color: var(--md-sys-color-on-surface-variant, #b8b6c2) !important;
+}
+
+.mozaika-vmx-reset-all {
+  appearance: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  height: 24px !important;
+  padding: 0 9px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #2d2d35) 70%, transparent) !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: background-color 120ms ease, opacity 120ms ease !important;
+}
+
+.mozaika-vmx-reset-all:hover:not(:disabled) {
+  background-color: var(--md-sys-color-secondary-container, rgba(255, 255, 255, 0.16)) !important;
+}
+
+.mozaika-vmx-reset-all:disabled {
+  opacity: 0.42 !important;
+  cursor: default !important;
+}
+
+.mozaika-vmx-reset-svg {
+  width: 12px !important;
+  height: 12px !important;
+  display: block !important;
+}
+
+.mozaika-vmx-list {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+  max-height: 360px !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding-right: 2px !important;
+}
+
+.mozaika-vmx-list[hidden],
+.mozaika-vmx-empty[hidden] {
+  display: none !important;
+}
+
+.mozaika-vmx-row {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 5px !important;
+  padding: 8px 10px !important;
+  border-radius: 14px !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14)) 65%, transparent) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest, rgba(255, 255, 255, 0.06)) 60%, transparent) !important;
+  transition: border-color 120ms ease, background-color 120ms ease !important;
+}
+
+.mozaika-vmx-row[data-playing="true"] {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary, #82b8ff) 42%, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16))) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-primary-container, #37436b) 28%, var(--md-sys-color-surface-container-highest, rgba(255, 255, 255, 0.08))) !important;
+}
+
+.mozaika-vmx-row-top {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+}
+
+.mozaika-vmx-tab-btn {
+  appearance: none !important;
+  border: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex: 1 1 0px !important;
+  min-width: 0 !important;
+  text-align: left !important;
+  cursor: pointer !important;
+  color: inherit !important;
+}
+
+.mozaika-vmx-favicon {
+  width: 16px !important;
+  height: 16px !important;
+  border-radius: 4px !important;
+  object-fit: cover !important;
+  flex-shrink: 0 !important;
+}
+
+.mozaika-vmx-favicon-fallback {
+  width: 16px !important;
+  height: 16px !important;
+  border-radius: 4px !important;
+  flex-shrink: 0 !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 14%, transparent) !important;
+}
+
+.mozaika-vmx-tab-meta {
+  display: flex !important;
+  flex-direction: column !important;
+  min-width: 0 !important;
+  flex: 1 1 0px !important;
+}
+
+.mozaika-vmx-title {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.mozaika-vmx-tab-btn:hover .mozaika-vmx-title {
+  color: var(--md-sys-color-primary, #a8c7fa) !important;
+}
+
+.mozaika-vmx-host {
+  font-size: 10px !important;
+  color: var(--md-sys-color-on-surface-variant, #b8b6c2) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.mozaika-vmx-badge {
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  padding: 2px 6px !important;
+  border-radius: 999px !important;
+  background-color: var(--md-sys-color-primary-container, #3b4468) !important;
+  color: var(--md-sys-color-on-primary-container, #e0e6ff) !important;
+  flex-shrink: 0 !important;
+}
+
+.mozaika-vmx-badge.is-paused {
+  background-color: color-mix(in srgb, var(--md-sys-color-secondary-container, #383e54) 70%, transparent) !important;
+  color: var(--md-sys-color-on-secondary-container, #c9c7d3) !important;
+}
+
+.mozaika-vmx-pct {
+  appearance: none !important;
+  border: none !important;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-low, rgba(255, 255, 255, 0.08)) 70%, transparent) !important;
+  color: var(--md-sys-color-on-surface-variant, #c9c7d3) !important;
+  border-radius: 999px !important;
+  padding: 2px 7px !important;
+  min-width: 40px !important;
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+}
+
+.mozaika-vmx-pct:hover {
+  background: var(--md-sys-color-secondary-container, rgba(255, 255, 255, 0.16)) !important;
+  color: var(--md-sys-color-on-surface, #ffffff) !important;
+}
+
+.mozaika-vmx-row-controls {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  min-width: 0 !important;
+}
+
+.mozaika-vmx-mute-btn {
+  appearance: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 24px !important;
+  height: 24px !important;
+  border-radius: 999px !important;
+  border: none !important;
+  background-color: transparent !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: background-color 120ms ease, color 120ms ease !important;
+}
+
+.mozaika-vmx-mute-btn:hover {
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 12%, transparent) !important;
+}
+
+.mozaika-vmx-mute-btn[data-muted="true"] {
+  background-color: var(--md-sys-color-secondary-container, #383e54) !important;
+  color: var(--md-sys-color-primary, #a8c7fa) !important;
+}
+
+.mozaika-vmx-mute-svg {
+  width: 14px !important;
+  height: 14px !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+.mozaika-vmx-slider {
+  --mozaika-vmx-pct: 100%;
+  appearance: none !important;
+  flex: 1 1 0px !important;
+  min-width: 0 !important;
+  height: 20px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  outline: none !important;
+  cursor: pointer !important;
+}
+
+.mozaika-vmx-slider::-moz-range-track {
+  height: 4px !important;
+  border-radius: 999px !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 18%, transparent) !important;
+}
+
+.mozaika-vmx-slider::-moz-range-progress {
+  height: 4px !important;
+  border-radius: 999px !important;
+  background-color: var(--md-sys-color-primary, #a8c7fa) !important;
+}
+
+.mozaika-vmx-slider::-moz-range-thumb {
+  width: 12px !important;
+  height: 12px !important;
+  border-radius: 999px !important;
+  border: 2px solid var(--md-sys-color-surface, #131318) !important;
+  background-color: var(--md-sys-color-primary, #a8c7fa) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35) !important;
+  transition: transform 110ms ease !important;
+}
+
+.mozaika-vmx-slider:hover::-moz-range-thumb,
+.mozaika-vmx-slider:active::-moz-range-thumb {
+  transform: scale(1.16) !important;
+}
+
+.mozaika-vmx-row[data-muted="true"] .mozaika-vmx-slider::-moz-range-progress {
+  background-color: var(--md-sys-color-on-surface-variant, #8e8c99) !important;
+}
+
+.mozaika-vmx-empty {
+  padding: 20px 12px !important;
+  text-align: center !important;
+  font-size: 12px !important;
+  color: var(--md-sys-color-on-surface-variant, #b8b6c2) !important;
 }
 
 .mozaika-toolbar-media-deck[hidden],
@@ -12635,7 +13850,8 @@ toolbarpaletteitem[place="palette"] > #mozaika-media-toolbar-btn::after {
 }
 
 /* 38D–38F. Zero-Shift Icon Alignment (Locked symmetrically across BOTH Collapsed and Expanded Rail at any scale!) */
-:root[mozaika-sidebar-rail="true"]:not([mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] {
+:root[mozaika-sidebar-rail="true"]:not([mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"],
+:root[uidensity][mozaika-sidebar-rail="true"]:not([mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] {
   --tab-min-height: var(--mozaika-rail-tab-h, 36px) !important;
 }
 
@@ -13463,6 +14679,51 @@ toolbarpaletteitem[place="palette"] > #mozaika-media-toolbar-btn::after {
 :root[mozaika-sidebar-rail="true"]:not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]) #tabbrowser-tabpanels:not([mozaika-opencanvas="true"]) > .browserSidebarContainer > .browserContainer,
 :root[mozaika-sidebar-rail="true"]:not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]) #tabbrowser-tabpanels:not([mozaika-opencanvas="true"]) > .browserSidebarContainer .browserStack,
 :root[mozaika-sidebar-rail="true"]:not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]) #tabbrowser-tabpanels:not([mozaika-opencanvas="true"]) > .browserSidebarContainer browser {
+  border-radius: 9px !important;
+  overflow: hidden !important;
+}
+
+/* 38I-B. Normal Expanded Side Tab Bar (Maximized) — Rounded Browser Content Viewport Edges
+   Matches Icon Rail (38I) & Horizontal (40G) 10px/9px rounded viewport framing when maximized
+   (Windowed mode `sizemode="normal"` is already framed by Section 26B). */
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]) {
+  --content-area-start-radius: 10px !important;
+  --content-area-end-radius: 10px !important;
+  --content-area-bottom-start-radius: 10px !important;
+  --content-area-bottom-end-radius: 10px !important;
+}
+
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([mozaika-sidebar-right="true"]) #tabbrowser-tabbox:not([mozaika-opencanvas="true"]) {
+  padding: 0 6px 6px 0 !important;
+  box-sizing: border-box !important;
+}
+
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"])[mozaika-sidebar-right="true"] #tabbrowser-tabbox:not([mozaika-opencanvas="true"]) {
+  padding: 0 0 6px 6px !important;
+  box-sizing: border-box !important;
+}
+
+/* Preserve a 6px top gutter when Compact Top Bar (Pushdown tucked away or Floating) starts #browser at y=0 */
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"])[mozaika-compact-topbar="true"]:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]):not([mozaika-sidebar-right="true"]):not([mozaika-compact-topbar-style="floating"]):not([mozaika-topbar-hovered="true"]):not([mozaika-topbar-focused="true"]):not([mozaika-topbar-popup-open="true"]):not(:has(#navigator-toolbox :is(#urlbar[open], #urlbar[focused], #searchbar:focus-within, panel[panelopen], menupopup[open]))) #tabbrowser-tabbox:not([mozaika-opencanvas="true"]),
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"])[mozaika-compact-topbar="true"][mozaika-compact-topbar-style="floating"]:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]):not([mozaika-sidebar-right="true"]) #tabbrowser-tabbox:not([mozaika-opencanvas="true"]) {
+  padding: 6px 6px 6px 0 !important;
+}
+
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"])[mozaika-compact-topbar="true"][mozaika-sidebar-right="true"]:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]):not([mozaika-compact-topbar-style="floating"]):not([mozaika-topbar-hovered="true"]):not([mozaika-topbar-focused="true"]):not([mozaika-topbar-popup-open="true"]):not(:has(#navigator-toolbox :is(#urlbar[open], #urlbar[focused], #searchbar:focus-within, panel[panelopen], menupopup[open]))) #tabbrowser-tabbox:not([mozaika-opencanvas="true"]),
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"])[mozaika-compact-topbar="true"][mozaika-compact-topbar-style="floating"][mozaika-sidebar-right="true"]:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]) #tabbrowser-tabbox:not([mozaika-opencanvas="true"]) {
+  padding: 6px 0 6px 6px !important;
+}
+
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]) #tabbrowser-tabpanels:not([mozaika-opencanvas="true"]) {
+  border-radius: 10px !important;
+  overflow: hidden !important;
+  border: 1px solid var(--mozaika-border-subtle, rgba(255, 255, 255, 0.1)) !important;
+  box-sizing: border-box !important;
+}
+
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]) #tabbrowser-tabpanels:not([mozaika-opencanvas="true"]) > .browserSidebarContainer > .browserContainer,
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]) #tabbrowser-tabpanels:not([mozaika-opencanvas="true"]) > .browserSidebarContainer .browserStack,
+:root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]) #tabbrowser-tabpanels:not([mozaika-opencanvas="true"]) > .browserSidebarContainer browser {
   border-radius: 9px !important;
   overflow: hidden !important;
 }
@@ -15767,6 +17028,62 @@ findbar .findbar-find-status {
   opacity: 1 !important;
 }
 
+/* Drop-to-Reorder Visual Overlay (Same Split Group) */
+#mozaika-birdseye-overlay .mozaika-birdseye-reorder-hint {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 4 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 7px !important;
+  background-color: color-mix(in oklab, var(--md-sys-color-secondary-container, #3c4279) 48%, rgba(16, 16, 22, 0.68)) !important;
+  backdrop-filter: blur(6px) !important;
+  color: #ffffff !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 110ms ease !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-card.drag-reorder-target {
+  border-color: var(--md-sys-color-primary, #9ec0ff) !important;
+  box-shadow:
+    0 0 0 2px var(--md-sys-color-primary, #9ec0ff),
+    0 14px 32px rgba(0, 0, 0, 0.34) !important;
+  transform: scale(1.02) !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-card.drag-reorder-target .mozaika-birdseye-drop-hint {
+  opacity: 0 !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-card.drag-reorder-target .mozaika-birdseye-reorder-hint {
+  opacity: 1 !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-card.drag-reorder-before::before,
+#mozaika-birdseye-overlay .mozaika-birdseye-card.drag-reorder-after::after {
+  content: "" !important;
+  position: absolute !important;
+  top: 8px !important;
+  bottom: 8px !important;
+  width: 3px !important;
+  border-radius: 999px !important;
+  background-color: var(--md-sys-color-primary, #9ec0ff) !important;
+  z-index: 6 !important;
+  pointer-events: none !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-card.drag-reorder-before::before {
+  left: -6px !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-card.drag-reorder-after::after {
+  right: -6px !important;
+}
+
 /* Hover Floating Action Pills (Split / Sleep / Close) */
 #mozaika-birdseye-overlay .mozaika-birdseye-card-actions {
   position: absolute !important;
@@ -16331,23 +17648,52 @@ findbar .findbar-find-status {
 
 #mozaika-birdseye-overlay .mozaika-birdseye-space-thumb {
   position: relative !important;
-  width: 164px !important;
-  height: 94px !important;
-  border-radius: 12px !important;
+  width: 172px !important;
+  height: 98px !important;
+  border-radius: 13px !important;
   overflow: hidden !important;
-  padding: 6px !important;
+  padding: 9px 11px !important;
   box-sizing: border-box !important;
-  background: linear-gradient(
-    145deg,
-    color-mix(in oklab, var(--ws-icon-color, var(--md-sys-color-primary, #9ec0ff)) 20%, var(--md-sys-color-surface-container-high, #22232c)),
-    color-mix(in srgb, var(--md-sys-color-surface-container-lowest, #111218) 92%, transparent)
-  ) !important;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 14%, transparent) !important;
+  background: radial-gradient(
+      circle at 22% 18%,
+      color-mix(in oklab, var(--ws-preview-color, var(--ws-icon-color, var(--md-sys-color-primary, #9ec0ff))) 64%, transparent) 0%,
+      transparent 66%
+    ),
+    linear-gradient(
+      145deg,
+      color-mix(in oklab, var(--ws-preview-color, var(--ws-icon-color, var(--md-sys-color-primary, #9ec0ff))) 46%, var(--md-sys-color-surface-container-high, #22232c)),
+      color-mix(in oklab, var(--ws-preview-color, var(--ws-icon-color, var(--md-sys-color-primary, #9ec0ff))) 22%, var(--md-sys-color-surface-container-lowest, #111218))
+    ) !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 16%, transparent) !important;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24) !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
   transition: border-color 110ms ease, box-shadow 120ms ease !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-space-thumb[data-wallpaper-kind="image"] {
+  background-color: var(--md-sys-color-surface-container-lowest, #111218) !important;
+  background-image: var(--ws-thumb-wallpaper) !important;
+  background-size: cover !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-space-thumb[data-wallpaper-kind="solid"] {
+  background: var(--ws-thumb-solid, var(--ws-preview-color, #22232c)) !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-space-thumb-scrim {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 0 !important;
+  pointer-events: none !important;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.24) 100%) !important;
+}
+
+#mozaika-birdseye-overlay .mozaika-birdseye-space-thumb[data-wallpaper-kind="color"] .mozaika-birdseye-space-thumb-scrim {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(0, 0, 0, 0.16) 100%) !important;
 }
 
 #mozaika-birdseye-overlay .mozaika-birdseye-space-desktop:hover .mozaika-birdseye-space-thumb {
@@ -16356,27 +17702,33 @@ findbar .findbar-find-status {
 }
 
 #mozaika-birdseye-overlay .mozaika-birdseye-space-desktop.active .mozaika-birdseye-space-thumb {
-  border-color: var(--md-sys-color-primary, #9ec0ff) !important;
+  border-color: var(--ws-preview-color, var(--md-sys-color-primary, #9ec0ff)) !important;
   box-shadow:
-    0 0 0 2px var(--md-sys-color-primary, #9ec0ff),
+    0 0 0 2px var(--ws-preview-color, var(--md-sys-color-primary, #9ec0ff)),
     0 12px 26px rgba(0, 0, 0, 0.38) !important;
 }
 
 #mozaika-birdseye-overlay .mozaika-birdseye-space-mini-grid {
+  position: relative !important;
+  z-index: 1 !important;
   width: 100% !important;
   height: 100% !important;
   display: grid !important;
-  gap: 4px !important;
+  gap: 5px !important;
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   grid-template-rows: repeat(2, minmax(0, 1fr)) !important;
 }
 
 #mozaika-birdseye-overlay .mozaika-birdseye-space-mini-grid[data-mini-count="1"] {
+  width: 78% !important;
+  height: 78% !important;
   grid-template-columns: 1fr !important;
   grid-template-rows: 1fr !important;
 }
 
 #mozaika-birdseye-overlay .mozaika-birdseye-space-mini-grid[data-mini-count="2"] {
+  width: 88% !important;
+  height: 82% !important;
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   grid-template-rows: 1fr !important;
 }
@@ -16389,8 +17741,9 @@ findbar .findbar-find-status {
   position: relative !important;
   border-radius: 6px !important;
   overflow: hidden !important;
-  background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #2a2b34) 80%, transparent) !important;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 10%, transparent) !important;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #2a2b34) 86%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 18%, transparent) !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.34) !important;
 }
 
 #mozaika-birdseye-overlay .mozaika-birdseye-space-mini-canvas {
@@ -16401,16 +17754,24 @@ findbar .findbar-find-status {
 }
 
 #mozaika-birdseye-overlay .mozaika-birdseye-space-thumb-empty {
+  position: relative !important;
+  z-index: 1 !important;
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 999px !important;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #1e1f28) 64%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-on-surface, #ffffff) 18%, transparent) !important;
+  backdrop-filter: blur(10px) !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  color: var(--ws-icon-color, var(--md-sys-color-on-surface-variant, #c8c5d0)) !important;
-  opacity: 0.45 !important;
+  color: var(--ws-icon-color, var(--md-sys-color-on-surface, #ffffff)) !important;
+  opacity: 0.92 !important;
 }
 
 #mozaika-birdseye-overlay .mozaika-birdseye-space-thumb-empty svg {
-  width: 24px !important;
-  height: 24px !important;
+  width: 18px !important;
+  height: 18px !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -16479,10 +17840,32 @@ findbar .findbar-find-status {
   overflow: visible !important;
 }
 
+@property --mozaika-sdb-progress {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 0%;
+}
+
+@property --mozaika-sdb-spin {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes mozaikaSdbRingSpin {
+  from {
+    --mozaika-sdb-spin: 0deg;
+  }
+  to {
+    --mozaika-sdb-spin: 360deg;
+  }
+}
+
 .mozaika-sdb-card {
   position: relative !important;
   display: flex !important;
   flex-direction: column !important;
+  justify-content: center !important;
   width: 100% !important;
   min-width: 0 !important;
   padding: 6px 8px !important;
@@ -16502,7 +17885,77 @@ findbar .findbar-find-status {
     box-shadow 220ms ease,
     transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
     filter 180ms ease-out,
-    border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+    border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    --mozaika-sdb-progress 240ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* Perimeter download progress ring hugging the card border in Material You theme palette */
+.mozaika-sdb-card::after {
+  content: "" !important;
+  position: absolute !important;
+  inset: 0 !important;
+  border-radius: inherit !important;
+  padding: 2.5px !important;
+  background: conic-gradient(
+    from var(--mozaika-sdb-spin, 0deg),
+    var(--md-sys-color-primary, #a8c7fa) 0%,
+    var(--md-sys-color-primary, #a8c7fa) var(--mozaika-sdb-progress, 0%),
+    color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 18%, transparent) var(--mozaika-sdb-progress, 0%),
+    color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 18%, transparent) 100%
+  ) !important;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0) !important;
+  -webkit-mask-composite: xor !important;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0) !important;
+  mask-composite: exclude !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: 4 !important;
+  transition: opacity 200ms ease !important;
+}
+
+#mozaika-sidebar-download-badge[data-state="downloading"] .mozaika-sdb-card,
+.mozaika-sdb-card[data-state="downloading"],
+#mozaika-sidebar-download-badge[data-state="paused"] .mozaika-sdb-card,
+.mozaika-sdb-card[data-state="paused"] {
+  border-color: transparent !important;
+}
+
+#mozaika-sidebar-download-badge[data-state="downloading"] .mozaika-sdb-card::after,
+.mozaika-sdb-card[data-state="downloading"]::after {
+  opacity: 1 !important;
+}
+
+#mozaika-sidebar-download-badge[data-state="downloading"][data-indeterminate="true"] .mozaika-sdb-card::after,
+.mozaika-sdb-card[data-state="downloading"][data-indeterminate="true"]::after {
+  background: conic-gradient(
+    from var(--mozaika-sdb-spin, 0deg),
+    var(--md-sys-color-primary, #a8c7fa) 0%,
+    var(--md-sys-color-primary, #a8c7fa) 28%,
+    color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 16%, transparent) 34%,
+    color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 16%, transparent) 100%
+  ) !important;
+  animation: mozaikaSdbRingSpin 1.15s linear infinite !important;
+}
+
+#mozaika-sidebar-download-badge[data-state="paused"] .mozaika-sdb-card::after,
+.mozaika-sdb-card[data-state="paused"]::after {
+  opacity: 0.9 !important;
+  background: conic-gradient(
+    from 0deg,
+    var(--md-sys-color-tertiary, var(--md-sys-color-secondary, #d0bcff)) 0%,
+    var(--md-sys-color-tertiary, var(--md-sys-color-secondary, #d0bcff)) var(--mozaika-sdb-progress, 0%),
+    color-mix(in srgb, var(--md-sys-color-tertiary, var(--md-sys-color-secondary, #d0bcff)) 18%, transparent) var(--mozaika-sdb-progress, 0%),
+    color-mix(in srgb, var(--md-sys-color-tertiary, var(--md-sys-color-secondary, #d0bcff)) 18%, transparent) 100%
+  ) !important;
+}
+
+#mozaika-sidebar-download-badge[data-just-completed="true"] .mozaika-sdb-card::after {
+  opacity: 0.95 !important;
+  background: conic-gradient(from 0deg, #22c55e 0%, #22c55e 100%) !important;
 }
 
 #mozaika-sidebar-download-badge:not([data-visible="true"]) .mozaika-sdb-card {
@@ -16716,6 +18169,7 @@ findbar .findbar-find-status {
 }
 
 .mozaika-sdb-progress-track {
+  display: none !important;
   width: 100% !important;
   height: 0 !important;
   margin-top: 0 !important;
@@ -16731,9 +18185,7 @@ findbar .findbar-find-status {
 
 #mozaika-sidebar-download-badge[data-state="downloading"] .mozaika-sdb-progress-track,
 #mozaika-sidebar-download-badge[data-state="paused"] .mozaika-sdb-progress-track {
-  height: 3px !important;
-  margin-top: 5px !important;
-  opacity: 1 !important;
+  display: none !important;
 }
 
 .mozaika-sdb-progress-fill {
@@ -16765,6 +18217,13 @@ findbar .findbar-find-status {
   margin: 4px var(--mozaika-rail-pad, 8px) !important;
 }
 
+:root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"]) #mozaika-sidebar-download-badge .mozaika-sdb-inner,
+#vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-download-badge .mozaika-sdb-inner {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
 :root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"]) #mozaika-sidebar-download-badge .mozaika-sdb-card,
 #vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-download-badge .mozaika-sdb-card {
   width: var(--mozaika-rail-tile, 40px) !important;
@@ -16772,7 +18231,7 @@ findbar .findbar-find-status {
   max-width: var(--mozaika-rail-tile, 40px) !important;
   height: var(--mozaika-rail-tile, 40px) !important;
   min-height: var(--mozaika-rail-tile, 40px) !important;
-  padding: 5px !important;
+  padding: 0 !important;
   border-radius: var(--mozaika-rail-radius, 12px) !important;
   align-items: center !important;
   justify-content: center !important;
@@ -16781,23 +18240,15 @@ findbar .findbar-find-status {
 :root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"]) #mozaika-sidebar-download-badge .mozaika-sdb-row,
 #vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-download-badge .mozaika-sdb-row {
   justify-content: center !important;
+  align-items: center !important;
   gap: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
 }
 
 :root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"]) #mozaika-sidebar-download-badge :is(.mozaika-sdb-info, .mozaika-sdb-actions),
 #vertical-tabs:has(#tabbrowser-tabs:not([expanded])) #mozaika-sidebar-download-badge :is(.mozaika-sdb-info, .mozaika-sdb-actions) {
   display: none !important;
-}
-
-:root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"]) #mozaika-sidebar-download-badge[data-state="downloading"] .mozaika-sdb-progress-track,
-:root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"]) #mozaika-sidebar-download-badge[data-state="paused"] .mozaika-sdb-progress-track {
-  position: absolute !important;
-  left: 5px !important;
-  right: 5px !important;
-  bottom: 3px !important;
-  width: auto !important;
-  margin-top: 0 !important;
-  height: 2.5px !important;
 }
 
 .mozaika-rail-download-popover {
@@ -16998,6 +18449,14 @@ findbar .findbar-find-status {
   -webkit-backdrop-filter: none !important;
 }
 
+:root[mozaika-blur-ui="true"][mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"]):not([mozaika-tabbar-autohide="true"])[mozaika-compact-topbar="true"][mozaika-compact-topbar-style="floating"]:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]) #navigator-toolbox {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 :root[mozaika-blur-ui="true"][mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"]):not([mozaika-tabbar-autohide="true"])[mozaika-compact-topbar="true"][mozaika-compact-topbar-style="floating"]:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]) #toolbar-menubar,
 :root[mozaika-blur-ui="true"][mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"]):not([mozaika-tabbar-autohide="true"])[mozaika-compact-topbar="true"][mozaika-compact-topbar-style="floating"]:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]) #nav-bar {
   background-color: var(--mozaika-blur-floating-bg, var(--toolbar-bgcolor, #1f1f25)) !important;
@@ -17057,7 +18516,8 @@ findbar .findbar-find-status {
 }
 
 /* 40B. Re-homed Top/Bottom #TabsToolbar Baseline Layout & Full-Size Unclipped Tab Ergonomics */
-:root[mozaika-tabbar-axis="horizontal"] #TabsToolbar {
+:root[mozaika-tabbar-axis="horizontal"] #TabsToolbar,
+:root[uidensity][mozaika-tabbar-axis="horizontal"] #TabsToolbar {
   --tab-min-height: var(--mozaika-hbar-item, 38px) !important;
   --tab-block-margin: 0px !important;
   min-height: var(--mozaika-hbar-min-h, 52px) !important;
@@ -17291,7 +18751,8 @@ findbar .findbar-find-status {
   mask: url("chrome://browser/skin/forward.svg") center / contain no-repeat !important;
 }
 
-:root[mozaika-tabbar-axis="horizontal"] #tabbrowser-tabs[orient="horizontal"] {
+:root[mozaika-tabbar-axis="horizontal"] #tabbrowser-tabs[orient="horizontal"],
+:root[uidensity][mozaika-tabbar-axis="horizontal"] #tabbrowser-tabs[orient="horizontal"] {
   --tab-min-height: var(--mozaika-hbar-item, 38px) !important;
   --tab-block-margin: 0px !important;
   flex: 1 1 0px !important;
@@ -17772,13 +19233,20 @@ findbar .findbar-find-status {
   align-items: center !important;
 }
 
+#mozaika-sidebar-download-badge[data-axis="horizontal"] .mozaika-sdb-inner {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
 #mozaika-sidebar-download-badge[data-axis="horizontal"] .mozaika-sdb-card {
   width: auto !important;
   max-width: var(--mozaika-hbar-dl-max-w, 184px) !important;
   height: var(--mozaika-hbar-item, 38px) !important;
   min-height: var(--mozaika-hbar-item, 38px) !important;
-  padding: 3px 10px !important;
+  padding: 0 10px !important;
   border-radius: var(--mozaika-hbar-radius, 12px) !important;
+  justify-content: center !important;
 }
 
 #mozaika-sidebar-download-badge[data-axis="horizontal"] .mozaika-sdb-meta,
@@ -17791,7 +19259,16 @@ findbar .findbar-find-status {
   min-width: var(--mozaika-hbar-item, 38px) !important;
   max-width: var(--mozaika-hbar-item, 38px) !important;
   padding: 0 !important;
+  align-items: center !important;
   justify-content: center !important;
+}
+
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #mozaika-sidebar-download-badge[data-axis="horizontal"] .mozaika-sdb-row {
+  justify-content: center !important;
+  align-items: center !important;
+  gap: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
 }
 
 :root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #mozaika-sidebar-download-badge[data-axis="horizontal"] :is(.mozaika-sdb-info, .mozaika-sdb-actions) {
@@ -18024,20 +19501,22 @@ findbar .findbar-find-status {
 :root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab:not([mozaika-waapi-anim="true"]) {
   width: var(--mozaika-hrail-tab-w, 40px) !important;
   min-width: 0 !important;
-  max-width: none !important;
+  max-width: var(--mozaika-hrail-tab-w, 40px) !important;
   padding: 0 !important;
   margin-inline: 2px !important;
   flex: 0 0 auto !important;
   contain: layout style !important;
 }
 
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"]:not([movingtab]):not([mozaika-drag-uniform="true"]) .tabbrowser-tab:not([mozaika-waapi-anim="true"]) {
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"]:not([movingtab]):not([mozaika-drag-uniform="true"]) .tabbrowser-tab:not([mozaika-waapi-anim="true"]),
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[closing] {
   transition:
     width 145ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    max-width 145ms cubic-bezier(0.2, 0.9, 0.25, 1),
     opacity 115ms ease-out !important;
 }
 
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"][mozaika-drag-uniform="true"]:not([movingtab]) .tabbrowser-tab {
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"][mozaika-drag-uniform="true"]:not([movingtab]) .tabbrowser-tab:not([closing]) {
   transition: none !important;
 }
 
@@ -18095,6 +19574,12 @@ findbar .findbar-find-status {
   pointer-events: none !important;
 }
 
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[fadein]:not([closing]):is([selected], [visuallyselected]) {
+  width: var(--mozaika-hrail-tab-w, 40px) !important;
+  min-width: var(--mozaika-hrail-tab-w, 40px) !important;
+  max-width: var(--mozaika-hrail-tab-w, 40px) !important;
+}
+
 :root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab:is(:not([fadein]), [closing]) {
   width: 0 !important;
   min-width: 0 !important;
@@ -18102,12 +19587,6 @@ findbar .findbar-find-status {
   margin-inline: 0 !important;
   opacity: 0 !important;
   pointer-events: none !important;
-}
-
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab:is([selected], [visuallyselected]) {
-  width: var(--mozaika-hrail-tab-w, 40px) !important;
-  min-width: var(--mozaika-hrail-tab-w, 40px) !important;
-  max-width: var(--mozaika-hrail-tab-w, 40px) !important;
 }
 
 /* Horizontal Icon Rail (Top/Bottom): resting visible pill container behind single tab icons (matching Left/Right Icon Rail) */
@@ -18342,22 +19821,22 @@ findbar .findbar-find-status {
 /* Cursor-Proximity Wave Expansion for Horizontal Rail Hover-Expand Mode:
    Only tabs right around the cursor smoothly expand (focal=172px, immediate neighbors=114px, outer shoulder=76px, scaled by railScale),
    keeping all other tabs compact icons so the strip stays fast, calm, and effortless to click. */
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[mozaika-rail-prox="0"]:not([mozaika-waapi-anim="true"]) {
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[fadein]:not([closing])[mozaika-rail-prox="0"]:not([mozaika-waapi-anim="true"]) {
   width: var(--mozaika-hrail-prox-0, 172px) !important;
   min-width: 0 !important;
-  max-width: none !important;
+  max-width: var(--mozaika-hrail-prox-0, 172px) !important;
 }
 
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[mozaika-rail-prox="1"]:not([mozaika-waapi-anim="true"]) {
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[fadein]:not([closing])[mozaika-rail-prox="1"]:not([mozaika-waapi-anim="true"]) {
   width: var(--mozaika-hrail-prox-1, 114px) !important;
   min-width: 0 !important;
-  max-width: none !important;
+  max-width: var(--mozaika-hrail-prox-1, 114px) !important;
 }
 
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[mozaika-rail-prox="2"]:not([mozaika-waapi-anim="true"]) {
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[fadein]:not([closing])[mozaika-rail-prox="2"]:not([mozaika-waapi-anim="true"]) {
   width: var(--mozaika-hrail-prox-2, 76px) !important;
   min-width: 0 !important;
-  max-width: none !important;
+  max-width: var(--mozaika-hrail-prox-2, 76px) !important;
 }
 
 :root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[mozaika-rail-prox] > .tab-stack > .tab-content {
@@ -18451,7 +19930,7 @@ findbar .findbar-find-status {
   align-self: center !important;
 }
 
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[mozaika-folder-id]:not(tab-split-view-wrapper > .tabbrowser-tab):not([mozaika-waapi-anim="true"]):not([mozaika-rail-prox]) {
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[fadein]:not([closing])[mozaika-folder-id]:not(tab-split-view-wrapper > .tabbrowser-tab):not([mozaika-waapi-anim="true"]):not([mozaika-rail-prox]) {
   width: var(--mozaika-hrail-tab-w, 40px) !important;
   min-width: var(--mozaika-hrail-tab-w, 40px) !important;
   max-width: var(--mozaika-hrail-tab-w, 40px) !important;
@@ -18462,19 +19941,19 @@ findbar .findbar-find-status {
   margin: 0 4px 0 0 !important;
 }
 
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[mozaika-folder-id][mozaika-rail-prox="0"]:not(tab-split-view-wrapper > .tabbrowser-tab):not([mozaika-waapi-anim="true"]) {
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[fadein]:not([closing])[mozaika-folder-id][mozaika-rail-prox="0"]:not(tab-split-view-wrapper > .tabbrowser-tab):not([mozaika-waapi-anim="true"]) {
   width: var(--mozaika-hrail-prox-0, 172px) !important;
   min-width: var(--mozaika-hrail-prox-0, 172px) !important;
   max-width: var(--mozaika-hrail-prox-0, 172px) !important;
 }
 
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[mozaika-folder-id][mozaika-rail-prox="1"]:not(tab-split-view-wrapper > .tabbrowser-tab):not([mozaika-waapi-anim="true"]) {
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[fadein]:not([closing])[mozaika-folder-id][mozaika-rail-prox="1"]:not(tab-split-view-wrapper > .tabbrowser-tab):not([mozaika-waapi-anim="true"]) {
   width: var(--mozaika-hrail-prox-1, 114px) !important;
   min-width: var(--mozaika-hrail-prox-1, 114px) !important;
   max-width: var(--mozaika-hrail-prox-1, 114px) !important;
 }
 
-:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[mozaika-folder-id][mozaika-rail-prox="2"]:not(tab-split-view-wrapper > .tabbrowser-tab):not([mozaika-waapi-anim="true"]) {
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"][mozaika-tabbar-rail-hover="true"][mozaika-tabbar-rail-expanded="true"] #tabbrowser-tabs[orient="horizontal"] .tabbrowser-tab[fadein]:not([closing])[mozaika-folder-id][mozaika-rail-prox="2"]:not(tab-split-view-wrapper > .tabbrowser-tab):not([mozaika-waapi-anim="true"]) {
   width: var(--mozaika-hrail-prox-2, 76px) !important;
   min-width: var(--mozaika-hrail-prox-2, 76px) !important;
   max-width: var(--mozaika-hrail-prox-2, 76px) !important;
@@ -18934,6 +20413,10 @@ findbar .findbar-find-status {
   -moz-window-dragging: no-drag !important;
 }
 
+:root[mozaika-compact-topbar="true"]:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]):not([mozaika-topbar-hovered="true"]):not([mozaika-topbar-focused="true"]):not([mozaika-topbar-popup-open="true"]):not([mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"])[mozaika-tabbar-autohide="true"]:is([mozaika-tabbar-hovered="true"], [mozaika-tabbar-popup-open="true"])):not(:not([mozaika-downloads-from-sidebar="true"]):has(#downloadsPanel[panelopen])):not(:has(#nav-bar:focus-within, #toolbar-menubar:focus-within, #urlbar[focused], #urlbar[open], #urlbar[breakout-extend], #urlbar-input:focus, #searchbar:focus-within, #trustpanel-popup[panelopen], #identity-popup[panelopen], #permission-popup[panelopen], #protections-popup[panelopen], #notification-popup[panelopen], #full-page-translations-panel[panelopen], #select-translations-panel[panelopen], #editBookmarkPanel[panelopen], #appMenu-popup[panelopen], #unified-extensions-panel[panelopen])) :is(#urlbar-container, toolbarspring, .titlebar-spacer) {
+  -moz-window-dragging: no-drag !important;
+}
+
 /* 40I. Horizontal Popover Direction & Customize Sidebar Anchoring (Downward on Top, Upward on Bottom) */
 .mozaika-rail-floating-popover[data-dock-axis="horizontal"],
 .mozaika-rail-spaces-popover[data-dock-axis="horizontal"],
@@ -18989,14 +20472,44 @@ findbar .findbar-find-status {
   --mozaika-cust-shift-y: 8px;
 }
 
-/* Tool Panels (Bookmarks, History, Passwords, Extensions) open cleanly at side edge in Horizontal mode */
+/* Tool Panels (Bookmarks, History, Passwords, Extensions) open cleanly below Top Tab Bar / above Bottom Tab Bar in all Horizontal modes */
 :root[mozaika-tabbar-axis="horizontal"] #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"]) {
   left: 8px !important;
   right: auto !important;
 }
 
+:root[mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"]) #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"]) {
+  top: calc(var(--mozaika-topbar-height, 52px) + var(--mozaika-tabbar-height, 54px) + 6px) !important;
+  bottom: 6px !important;
+}
+
+:root[mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"])[mozaika-tabbar-autohide="true"]:not([mozaika-compact-topbar="true"]):not([mozaika-tabbar-hovered="true"]):not([mozaika-tabbar-popup-open="true"]) #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"]) {
+  top: calc(var(--mozaika-topbar-height, 52px) + 6px) !important;
+}
+
+:root[mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"])[mozaika-compact-topbar="true"]:not([mozaika-tabbar-autohide="true"]):not([mozaika-topbar-hovered="true"]):not([mozaika-topbar-popup-open="true"]) #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"]) {
+  top: calc(var(--mozaika-tabbar-height, 54px) + 6px) !important;
+}
+
+:root[mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"])[mozaika-compact-topbar="true"][mozaika-tabbar-autohide="true"] #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"]) {
+  top: calc(var(--mozaika-topbar-height, 106px) + 6px) !important;
+}
+
+:root[mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"])[mozaika-compact-topbar="true"][mozaika-tabbar-autohide="true"]:not([mozaika-topbar-hovered="true"]):not([mozaika-topbar-popup-open="true"]) #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"]) {
+  top: 6px !important;
+}
+
 :root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-bottom="true"] #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"]) {
-  bottom: 58px !important;
+  top: calc(var(--mozaika-topbar-height, 46px) + 6px) !important;
+  bottom: calc(var(--mozaika-bottom-dock-height, 54px) + 6px) !important;
+}
+
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-bottom="true"][mozaika-compact-topbar="true"]:not([mozaika-topbar-hovered="true"]):not([mozaika-topbar-popup-open="true"]) #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"]) {
+  top: 6px !important;
+}
+
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-bottom="true"][mozaika-tabbar-autohide="true"]:not([mozaika-tabbar-hovered="true"]):not([mozaika-tabbar-popup-open="true"]) #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"]) {
+  bottom: 6px !important;
 }
 
 /* ============================================================================
@@ -19154,12 +20667,81 @@ mozaika-folder:active:not([dragtarget]):not([dragover-folder-target="true"]),
   animation: mozaikaSetupFadeIn 150ms cubic-bezier(0.2, 0, 0, 1) !important;
 }
 
+#mozaika-setup-overlay .mozaika-setup-windowbar {
+  width: 100% !important;
+  height: 36px !important;
+  flex-shrink: 0 !important;
+  display: flex !important;
+  align-items: stretch !important;
+  justify-content: flex-end !important;
+  app-region: drag !important;
+  -webkit-app-region: drag !important;
+  -moz-window-dragging: drag !important;
+  box-sizing: border-box !important;
+}
+
+#mozaika-setup-overlay .mozaika-setup-window-drag {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  app-region: drag !important;
+  -webkit-app-region: drag !important;
+  -moz-window-dragging: drag !important;
+}
+
+#mozaika-setup-overlay .mozaika-setup-window-controls {
+  display: inline-flex !important;
+  align-items: stretch !important;
+  flex-shrink: 0 !important;
+  app-region: no-drag !important;
+  -webkit-app-region: no-drag !important;
+  -moz-window-dragging: no-drag !important;
+}
+
+#mozaika-setup-overlay .mozaika-setup-win-btn {
+  width: 46px !important;
+  height: 36px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: default !important;
+  box-shadow: none !important;
+  app-region: no-drag !important;
+  -webkit-app-region: no-drag !important;
+  -moz-window-dragging: no-drag !important;
+  transition: background-color 120ms ease, color 120ms ease !important;
+}
+
+#mozaika-setup-overlay .mozaika-setup-win-btn:hover {
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #e4e1e9) 10%, transparent) !important;
+}
+
+#mozaika-setup-overlay .mozaika-setup-win-btn:active {
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #e4e1e9) 16%, transparent) !important;
+}
+
+#mozaika-setup-overlay .mozaika-setup-win-close:hover {
+  background-color: #c42b1c !important;
+  color: #ffffff !important;
+}
+
+#mozaika-setup-overlay .mozaika-setup-win-close:active {
+  background-color: #a92316 !important;
+  color: #ffffff !important;
+}
+
 #mozaika-setup-overlay .mozaika-setup-frame {
   width: 100% !important;
-  height: 100% !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
   max-width: 1060px !important;
   margin: 0 auto !important;
-  padding: 24px 36px 28px !important;
+  padding: 8px 36px 28px !important;
   display: flex !important;
   flex-direction: column !important;
   box-sizing: border-box !important;
@@ -19172,6 +20754,17 @@ mozaika-folder:active:not([dragtarget]):not([dragover-folder-target="true"]),
   align-items: center !important;
   gap: 16px !important;
   flex-shrink: 0 !important;
+  app-region: drag !important;
+  -webkit-app-region: drag !important;
+  -moz-window-dragging: drag !important;
+}
+
+#mozaika-setup-overlay .mozaika-setup-stepper,
+#mozaika-setup-overlay .mozaika-setup-step-pill,
+#mozaika-setup-overlay .mozaika-setup-tonal-pill {
+  app-region: no-drag !important;
+  -webkit-app-region: no-drag !important;
+  -moz-window-dragging: no-drag !important;
 }
 
 #mozaika-setup-overlay .mozaika-setup-brand {
@@ -20456,4 +22049,840 @@ mozaika-folder:active:not([dragtarget]):not([dragover-folder-target="true"]),
 #mozaika-setup-overlay .mozaika-setup-btn[hidden] {
   visibility: hidden !important;
   pointer-events: none !important;
+}
+
+/* ============================================================================
+   Vertical Expanded & Auto-Hide Tab Size Scaling + Firefox uidensity Decoupling
+   (Keeps Firefox Customize Toolbar Density scoped strictly to #nav-bar/#urlbar)
+   ============================================================================ */
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"],
+:root[uidensity]:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] {
+  --tab-min-height: var(--mozaika-vtab-h, 36px) !important;
+}
+
+:root[uidensity]:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #pinned-tabs-container[orient="vertical"][hascontainertab] {
+  --tab-padding-block-start: 0px !important;
+}
+
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab,
+:root[uidensity]:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab {
+  min-height: var(--mozaika-vtab-h, 36px) !important;
+}
+
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab > .tab-stack,
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab > .tab-stack > .tab-background,
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab > .tab-stack > .tab-content {
+  min-height: var(--mozaika-vtab-h, 36px) !important;
+}
+
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab:not([mozaika-folder-id]):not(tab-split-view-wrapper > .tabbrowser-tab) > .tab-stack > .tab-background {
+  border-radius: var(--mozaika-vtab-radius, 12px) !important;
+}
+
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab :is(.tab-icon-image, .tab-throbber, .tab-icon-pending) {
+  width: var(--mozaika-vtab-icon, 16px) !important;
+  height: var(--mozaika-vtab-icon, 16px) !important;
+}
+
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab .tab-label {
+  font-size: var(--mozaika-vtab-label, 13px) !important;
+}
+
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab .tab-close-button {
+  width: var(--mozaika-vtab-close, 20px) !important;
+  height: var(--mozaika-vtab-close, 20px) !important;
+}
+
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] tab-group > .tab-group-label-container > .tab-group-label-hover-highlight {
+  min-height: var(--mozaika-vtab-group-h, 30px) !important;
+}
+
+:root:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"] tab-group > .tab-group-label-container .tab-group-label {
+  height: var(--mozaika-vtab-group-h, 30px) !important;
+  min-height: var(--mozaika-vtab-group-h, 30px) !important;
+  font-size: var(--mozaika-vtab-group-label, 12px) !important;
+}
+
+/* ============================================================================
+   Tab Awareness: Active Tab Glow, Split-View Hierarchy & Unloaded Dimming
+   ============================================================================ */
+
+/* 1. Unloaded Normal, Split, Folder & Group Tabs (Matches Dormant Essentials) */
+:root:not([mozaika-essentials-dormant="tinted"])
+  :is(#tabbrowser-tabs, #tabbrowser-tabs[orient="vertical"], #tabbrowser-tabs[orient="horizontal"])
+  :is(.tabbrowser-tab, tab-split-view-wrapper > .tabbrowser-tab, tab-group > .tabbrowser-tab, tab-group > tab-split-view-wrapper > .tabbrowser-tab):is([pending]:not([pending="false"]), [discarded]:not([discarded="false"]), [mozaika-tab-state="dormant"], [mozaika-tab-unloaded="true"]):not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"])
+  :is(.tab-icon-image, .tab-icon-pending) {
+  filter: grayscale(100%) opacity(0.52) contrast(1.05) !important;
+  transition: filter 160ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms ease !important;
+}
+
+:root[mozaika-essentials-dormant="tinted"]
+  :is(#tabbrowser-tabs, #tabbrowser-tabs[orient="vertical"], #tabbrowser-tabs[orient="horizontal"])
+  :is(.tabbrowser-tab, tab-split-view-wrapper > .tabbrowser-tab, tab-group > .tabbrowser-tab, tab-group > tab-split-view-wrapper > .tabbrowser-tab):is([pending]:not([pending="false"]), [discarded]:not([discarded="false"]), [mozaika-tab-state="dormant"], [mozaika-tab-unloaded="true"]):not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"])
+  :is(.tab-icon-image, .tab-icon-pending) {
+  filter: grayscale(100%) sepia(55%) hue-rotate(190deg) saturate(160%) opacity(0.66) !important;
+  transition: filter 160ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms ease !important;
+}
+
+:is(#tabbrowser-tabs, #tabbrowser-tabs[orient="vertical"], #tabbrowser-tabs[orient="horizontal"])
+  :is(.tabbrowser-tab, tab-split-view-wrapper > .tabbrowser-tab, tab-group > .tabbrowser-tab, tab-group > tab-split-view-wrapper > .tabbrowser-tab):is([pending]:not([pending="false"]), [discarded]:not([discarded="false"]), [mozaika-tab-state="dormant"], [mozaika-tab-unloaded="true"]):not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"])
+  :is(.tab-label-container, .tab-label) {
+  opacity: 0.52 !important;
+  transition: opacity 160ms ease !important;
+}
+
+:is(#tabbrowser-tabs, #tabbrowser-tabs[orient="vertical"], #tabbrowser-tabs[orient="horizontal"])
+  :is(.tabbrowser-tab, tab-split-view-wrapper > .tabbrowser-tab, tab-group > .tabbrowser-tab, tab-group > tab-split-view-wrapper > .tabbrowser-tab):is([pending]:not([pending="false"]), [discarded]:not([discarded="false"]), [mozaika-tab-state="dormant"], [mozaika-tab-unloaded="true"]):not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):hover
+  :is(.tab-icon-image, .tab-icon-pending) {
+  filter: grayscale(30%) opacity(0.86) !important;
+}
+
+:is(#tabbrowser-tabs, #tabbrowser-tabs[orient="vertical"], #tabbrowser-tabs[orient="horizontal"])
+  :is(.tabbrowser-tab, tab-split-view-wrapper > .tabbrowser-tab, tab-group > .tabbrowser-tab, tab-group > tab-split-view-wrapper > .tabbrowser-tab):is([pending]:not([pending="false"]), [discarded]:not([discarded="false"]), [mozaika-tab-state="dormant"], [mozaika-tab-unloaded="true"]):not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):hover
+  :is(.tab-label-container, .tab-label) {
+  opacity: 0.88 !important;
+}
+
+/* Soften resting rail pill containers on unloaded tabs so loaded & active tabs pop */
+:root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"])
+  #tabbrowser-tabs[orient="vertical"]
+  .tabbrowser-tab:not([mozaika-folder-id]):not(tab-split-view-wrapper > .tabbrowser-tab):not(tab-group > .tabbrowser-tab):is([pending]:not([pending="false"]), [discarded]:not([discarded="false"]), [mozaika-tab-state="dormant"], [mozaika-tab-unloaded="true"]):not([selected], [visuallyselected], :hover)
+  > .tab-stack > .tab-background,
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"]
+  #tabbrowser-tabs[orient="horizontal"]
+  .tabbrowser-tab:not([mozaika-folder-id]):not(tab-split-view-wrapper > .tabbrowser-tab):not(tab-group > .tabbrowser-tab):is([pending]:not([pending="false"]), [discarded]:not([discarded="false"]), [mozaika-tab-state="dormant"], [mozaika-tab-unloaded="true"]):not([selected], [visuallyselected], :hover)
+  > .tab-stack > .tab-background {
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface, #e4e1e9) 4%, transparent) !important;
+}
+
+/* Crisp contrast on loaded tabs & active bold label */
+#tabbrowser-tabs
+  .tabbrowser-tab:not([pending]:not([pending="false"]), [discarded]:not([discarded="false"]), [mozaika-tab-state="dormant"], [mozaika-tab-unloaded="true"]):not([selected], [visuallyselected])
+  :is(.tab-label-container, .tab-label) {
+  opacity: 0.94 !important;
+}
+
+#tabbrowser-tabs
+  .tabbrowser-tab:is([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"])
+  :is(.tab-label-container, .tab-label) {
+  font-weight: 600 !important;
+  opacity: 1 !important;
+}
+
+/* 2. Split-View Hierarchy: Inactive Split Groups Calm Down, Visible Partner Panes Tinted */
+#tabbrowser-tabs
+  tab-split-view-wrapper:not([mozaika-split-wrapper-active="true"]):not([mozaika-folder-id]):not(tab-group > tab-split-view-wrapper)
+  > .tabbrowser-tab:not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):not(:hover)
+  > .tab-stack > .tab-background {
+  background-color: color-mix(
+    in srgb,
+    var(--md-sys-color-on-surface, #e4e1e9) 5%,
+    var(--md-sys-color-surface-container, #1c1c22)
+  ) !important;
+}
+
+:root[mozaika-blur-ui="true"]
+  #tabbrowser-tabs
+  tab-split-view-wrapper:not([mozaika-split-wrapper-active="true"]):not([mozaika-folder-id]):not(tab-group > tab-split-view-wrapper)
+  > .tabbrowser-tab:not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):not(:hover)
+  > .tab-stack > .tab-background {
+  background-color: color-mix(in srgb, var(--mozaika-blur-recessed-bg, rgba(255, 255, 255, 0.06)) 80%, transparent) !important;
+}
+
+#tabbrowser-tabs
+  tab-split-view-wrapper[mozaika-split-wrapper-active="true"]
+  > .tabbrowser-tab[mozaika-split-tab-partner="true"]:not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"])
+  > .tab-stack > .tab-background {
+  background-color: color-mix(
+    in oklab,
+    var(--md-sys-color-primary, #818cf8) 15%,
+    var(--md-sys-color-surface-container-high, #2a2a30)
+  ) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--mozaika-oklab-pill-border, var(--md-sys-color-primary, #818cf8)) 32%, transparent) !important;
+}
+
+:root[mozaika-blur-ui="true"]
+  #tabbrowser-tabs
+  tab-split-view-wrapper[mozaika-split-wrapper-active="true"]
+  > .tabbrowser-tab[mozaika-split-tab-partner="true"]:not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"])
+  > .tab-stack > .tab-background {
+  background-color: color-mix(
+    in oklab,
+    var(--md-sys-color-primary, #818cf8) 16%,
+    var(--mozaika-blur-recessed-open-bg, rgba(255, 255, 255, 0.1))
+  ) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--mozaika-oklab-pill-border, var(--md-sys-color-primary, #818cf8)) 36%, transparent) !important;
+}
+
+#tabbrowser-tabs
+  tab-split-view-wrapper[mozaika-split-wrapper-active="true"]
+  > .tabbrowser-tab[mozaika-split-tab-partner="true"]:not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"])
+  > .tab-stack > .tab-content {
+  color: var(--md-sys-color-on-surface, #e4e1e9) !important;
+  opacity: 0.96 !important;
+}
+
+/* Essential tiles in background vs active visible split partner */
+#mozaika-essentials-dock .mozaika-essential-tile[data-in-split="true"]:not([data-state="active"]):not([data-split-focused="true"]):not([data-split-partner="true"]) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.22)) 48%, transparent) !important;
+}
+
+#mozaika-essentials-dock .mozaika-essential-tile[data-in-split="true"][data-split-partner="true"]:not([data-state="active"]):not([data-split-focused="true"]) {
+  background-color: color-mix(
+    in oklab,
+    var(--md-sys-color-primary, #818cf8) 16%,
+    var(--mozaika-recessed-surface-open, rgba(255, 255, 255, 0.1))
+  ) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--md-sys-color-primary, #bac3ff) 44%, transparent) !important;
+}
+
+/* 3. Ambient Active Tab Light (Tab Icon / Theme Accent / Glass / Off) & Smooth Contained Reflections */
+:root[mozaika-active-tab-glow="favicon"] {
+  --mozaika-glow-color: var(--mozaika-tab-icon-glow, var(--md-sys-color-primary, #818cf8));
+}
+
+:root[mozaika-active-tab-glow="accent"] {
+  --mozaika-glow-color: var(--md-sys-color-primary, #818cf8);
+}
+
+:root[mozaika-active-tab-glow="neutral"] {
+  --mozaika-glow-color: rgba(255, 255, 255, 0.82);
+}
+
+:root[mozaika-theme-dark="false"][mozaika-active-tab-glow="neutral"] {
+  --mozaika-glow-color: rgba(15, 23, 42, 0.3);
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"]) {
+  --mozaika-active-glow-sheen: radial-gradient(
+    ellipse 72% 145% at 14% 50%,
+    color-mix(in srgb, var(--mozaika-glow-color) 20%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 8%, transparent) 44%,
+    transparent 78%
+  );
+  --mozaika-active-glow-center-sheen: radial-gradient(
+    ellipse 80% 80% at 50% 48%,
+    color-mix(in srgb, var(--mozaika-glow-color) 22%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 8%, transparent) 48%,
+    transparent 82%
+  );
+  --mozaika-active-glow-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--mozaika-glow-color) 22%, rgba(255, 255, 255, 0.08)),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.13),
+    inset 0 0 12px -4px color-mix(in srgb, var(--mozaika-glow-color) 20%, transparent),
+    0 1px 6px -1px color-mix(in srgb, var(--mozaika-glow-color) 18%, transparent);
+  --mozaika-active-glow-contained-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--mozaika-glow-color) 28%, rgba(255, 255, 255, 0.1)),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 14px -3px color-mix(in srgb, var(--mozaika-glow-color) 26%, transparent);
+  --mozaika-orb-c0: color-mix(in srgb, var(--mozaika-glow-color) 13%, transparent);
+  --mozaika-orb-c1: color-mix(in srgb, var(--mozaika-glow-color) 7%, transparent);
+  --mozaika-orb-c2: color-mix(in srgb, var(--mozaika-glow-color) 2.8%, transparent);
+  --mozaika-orb-c3: color-mix(in srgb, var(--mozaika-glow-color) 0.8%, transparent);
+}
+
+:root[mozaika-theme-dark="false"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"]) {
+  --mozaika-active-glow-sheen: radial-gradient(
+    ellipse 72% 145% at 14% 50%,
+    color-mix(in srgb, var(--mozaika-glow-color) 16%, rgba(255, 255, 255, 0.56)) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 6%, transparent) 46%,
+    transparent 78%
+  );
+  --mozaika-active-glow-center-sheen: radial-gradient(
+    ellipse 80% 80% at 50% 48%,
+    color-mix(in srgb, var(--mozaika-glow-color) 16%, rgba(255, 255, 255, 0.52)) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 6%, transparent) 48%,
+    transparent 82%
+  );
+  --mozaika-active-glow-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--mozaika-glow-color) 20%, rgba(255, 255, 255, 0.65)),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.72),
+    inset 0 0 10px -4px color-mix(in srgb, var(--mozaika-glow-color) 18%, transparent),
+    0 1px 6px -1px color-mix(in srgb, var(--mozaika-glow-color) 16%, transparent);
+  --mozaika-active-glow-contained-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--mozaika-glow-color) 24%, rgba(255, 255, 255, 0.7)),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.76),
+    inset 0 0 12px -3px color-mix(in srgb, var(--mozaika-glow-color) 20%, transparent);
+  --mozaika-orb-c0: color-mix(in srgb, var(--mozaika-glow-color) 10%, transparent);
+  --mozaika-orb-c1: color-mix(in srgb, var(--mozaika-glow-color) 5%, transparent);
+  --mozaika-orb-c2: color-mix(in srgb, var(--mozaika-glow-color) 2%, transparent);
+  --mozaika-orb-c3: color-mix(in srgb, var(--mozaika-glow-color) 0.5%, transparent);
+}
+
+:root[mozaika-blur-ui="true"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"]) {
+  --mozaika-orb-c0: color-mix(in srgb, var(--mozaika-glow-color) 16%, transparent);
+  --mozaika-orb-c1: color-mix(in srgb, var(--mozaika-glow-color) 9%, transparent);
+  --mozaika-orb-c2: color-mix(in srgb, var(--mozaika-glow-color) 3.5%, transparent);
+  --mozaika-orb-c3: color-mix(in srgb, var(--mozaika-glow-color) 1%, transparent);
+}
+
+/* Stacking context for GPU ambient orb below tab & dock chrome */
+:is(#vertical-tabs, #TabsToolbar) > :is(#mozaika-essentials-dock, #tabbrowser-tabs, #tabbrowser-arrowscrollbox, #mozaika-workspaces-bar, #mozaika-sidebar-media-card) {
+  position: relative;
+  z-index: 1;
+}
+
+.mozaika-ambient-orb {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  pointer-events: none !important;
+  z-index: 0 !important;
+  opacity: 0 !important;
+  will-change: transform, opacity !important;
+  contain: strict !important;
+  transition: transform 240ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 180ms ease !important;
+}
+
+#mozaika-vertical-ambient-orb {
+  width: 180px !important;
+  height: 96px !important;
+}
+
+#mozaika-horizontal-ambient-orb {
+  width: 156px !important;
+  height: 60px !important;
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  .mozaika-ambient-orb[data-active="true"] {
+  opacity: 1 !important;
+  background: radial-gradient(
+    ellipse 50% 50% at 50% 50%,
+    var(--mozaika-orb-c0) 0%,
+    var(--mozaika-orb-c1) 28%,
+    var(--mozaika-orb-c2) 55%,
+    var(--mozaika-orb-c3) 78%,
+    transparent 100%
+  ) !important;
+}
+
+/* Loose normal & home tabs: tightly bounded <= 6px soft outer halo + subtle inner sheen */
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs
+  .tabbrowser-tab:not(tab-split-view-wrapper > .tabbrowser-tab, tab-group > .tabbrowser-tab):is([selected], [visuallyselected]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root[mozaika-tabbar-axis="horizontal"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="horizontal"]
+  .tabbrowser-tab:not(tab-split-view-wrapper > .tabbrowser-tab, tab-group > .tabbrowser-tab):is([selected], [visuallyselected]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-drawer-popover
+  .mozaika-drawer-tile[data-state="active"],
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs
+  #vertical-tabs-newtab-button[mozaika-home-nav-button="true"][mozaika-home-active="true"]:is(*, :hover, :focus, :focus-visible, :active),
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabs-newtab-button[mozaika-home-nav-button="true"][mozaika-home-active="true"]:is(*, :hover, :focus, :focus-visible, :active),
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-horiz-home-btn[data-axis="horizontal"][mozaika-home-active="true"] {
+  position: relative !important;
+  border: none !important;
+  background-image: var(--mozaika-active-glow-sheen) !important;
+  box-shadow: var(--mozaika-active-glow-shadow) !important;
+  transition:
+    box-shadow 220ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 180ms ease,
+    transform 120ms cubic-bezier(0.2, 0, 0, 1) !important;
+}
+
+/* Split, Folder, TabGroup & Icon Rail active tabs: 100% inset bloom — zero container clipping */
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs
+  tab-split-view-wrapper
+  > .tabbrowser-tab:is([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="vertical"]
+  .tabbrowser-tab[mozaika-folder-id]:is([selected], [visuallyselected])
+  > .tab-stack > .tab-background,
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="vertical"]
+  tab-split-view-wrapper[mozaika-folder-id]
+  > .tabbrowser-tab:is([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"])
+  > .tab-stack > .tab-background,
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs
+  tab-group
+  > .tabbrowser-tab:is([selected], [visuallyselected]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs
+  tab-group
+  > tab-split-view-wrapper
+  > .tabbrowser-tab:is([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"]):is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="vertical"]
+  .tabbrowser-tab:is([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="horizontal"]
+  .tabbrowser-tab:is([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background {
+  position: relative !important;
+  border: none !important;
+  background-image: var(--mozaika-active-glow-sheen) !important;
+  box-shadow: var(--mozaika-active-glow-contained-shadow) !important;
+  transition:
+    box-shadow 220ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 180ms ease !important;
+}
+
+/* Rail Icon Tabs keep centered radial pool */
+:root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"]):is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="vertical"]
+  .tabbrowser-tab:is([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="horizontal"]
+  .tabbrowser-tab:is([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background {
+  background-image: var(--mozaika-active-glow-center-sheen) !important;
+}
+
+/* Cleaner, Simpler Translucent Glass Pill When Blur UI Is Active */
+:root[mozaika-blur-ui="true"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs
+  .tabbrowser-tab:not(tab-split-view-wrapper > .tabbrowser-tab, tab-group > .tabbrowser-tab):is([selected], [visuallyselected]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root[mozaika-blur-ui="true"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs
+  tab-split-view-wrapper
+  > .tabbrowser-tab:is([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root[mozaika-blur-ui="true"][mozaika-tabbar-axis="horizontal"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="horizontal"]
+  .tabbrowser-tab:is([selected], [visuallyselected]):not([dragover-groupTarget])
+  > .tab-stack > .tab-background,
+:root[mozaika-blur-ui="true"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs
+  #vertical-tabs-newtab-button[mozaika-home-nav-button="true"][mozaika-home-active="true"]:is(*, :hover, :focus, :focus-visible, :active),
+:root[mozaika-blur-ui="true"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-horiz-home-btn[data-axis="horizontal"][mozaika-home-active="true"] {
+  background-color: color-mix(
+    in oklab,
+    var(--mozaika-oklab-pill-bg, var(--md-sys-color-primary-container, #3c4279)) 68%,
+    color-mix(in srgb, var(--mozaika-glow-color) 12%, transparent)
+  ) !important;
+  border: none !important;
+}
+
+/* Active Essential Bento Tile: Rich Color Bleed Over Theme Surface + Tight Containment */
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-dock
+  .mozaika-essential-tile:is([data-state="active"], [data-in-split="true"][data-split-focused="true"]) {
+  position: relative !important;
+  border: none !important;
+  background-color: color-mix(
+    in oklab,
+    var(--mozaika-glow-color) 16%,
+    var(--mozaika-recessed-surface-open, #1a1a22)
+  ) !important;
+  background-image: radial-gradient(
+    ellipse 80% 80% at 50% 48%,
+    color-mix(in srgb, var(--mozaika-glow-color) 18%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 6%, transparent) 48%,
+    transparent 82%
+  ) !important;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--mozaika-glow-color) 24%, rgba(255, 255, 255, 0.08)),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 0 10px -4px color-mix(in srgb, var(--mozaika-glow-color) 16%, transparent) !important;
+  transition:
+    box-shadow 220ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 180ms ease,
+    transform 120ms cubic-bezier(0.2, 0, 0, 1) !important;
+}
+
+:root[mozaika-theme-dark="false"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-dock
+  .mozaika-essential-tile:is([data-state="active"], [data-in-split="true"][data-split-focused="true"]) {
+  background-color: color-mix(
+    in oklab,
+    var(--mozaika-glow-color) 14%,
+    var(--md-sys-color-surface-container-highest, #ffffff)
+  ) !important;
+  background-image: radial-gradient(
+    ellipse 80% 80% at 50% 48%,
+    color-mix(in srgb, var(--mozaika-glow-color) 15%, rgba(255, 255, 255, 0.5)) 0%,
+    transparent 80%
+  ) !important;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--mozaika-glow-color) 20%, rgba(255, 255, 255, 0.68)),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.78),
+    inset 0 0 10px -4px color-mix(in srgb, var(--mozaika-glow-color) 14%, transparent) !important;
+}
+
+/* 4. Zero-:has() Smooth Radial Reflections on Exact Touching Sides */
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-dock
+  :is(.mozaika-essential-tile, .mozaika-essentials-footer-seg)[data-glow-reflect-left="true"]:not([data-state="active"], [data-split-focused="true"]) {
+  background-image: radial-gradient(
+    28% 72% at 0% 50%,
+    color-mix(in srgb, var(--mozaika-glow-color) 10%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 3.5%, transparent) 44%,
+    transparent 74%
+  ) !important;
+  box-shadow: inset 3px 0 6px -4px color-mix(in srgb, var(--mozaika-glow-color) 20%, transparent) !important;
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-dock
+  :is(.mozaika-essential-tile, .mozaika-essentials-footer-seg)[data-glow-reflect-right="true"]:not([data-state="active"], [data-split-focused="true"]) {
+  background-image: radial-gradient(
+    28% 72% at 100% 50%,
+    color-mix(in srgb, var(--mozaika-glow-color) 10%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 3.5%, transparent) 44%,
+    transparent 74%
+  ) !important;
+  box-shadow: inset -3px 0 6px -4px color-mix(in srgb, var(--mozaika-glow-color) 20%, transparent) !important;
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-dock
+  :is(.mozaika-essential-tile, .mozaika-essentials-footer-seg)[data-glow-reflect-top="true"]:not([data-state="active"], [data-split-focused="true"]) {
+  background-image: radial-gradient(
+    72% 28% at 50% 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 10%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 3.5%, transparent) 44%,
+    transparent 74%
+  ) !important;
+  box-shadow: inset 0 3px 6px -4px color-mix(in srgb, var(--mozaika-glow-color) 20%, transparent) !important;
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-dock
+  :is(.mozaika-essential-tile, .mozaika-essentials-footer-seg)[data-glow-reflect-bottom="true"]:not([data-state="active"], [data-split-focused="true"]) {
+  background-image: radial-gradient(
+    72% 28% at 50% 100%,
+    color-mix(in srgb, var(--mozaika-glow-color) 10%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 3.5%, transparent) 44%,
+    transparent 74%
+  ) !important;
+  box-shadow: inset 0 -3px 6px -4px color-mix(in srgb, var(--mozaika-glow-color) 20%, transparent) !important;
+}
+
+/* Smooth Feathered Neighbor Bounce Light — Vertical Tab Bar */
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="vertical"]
+  .tabbrowser-tab[mozaika-glow-neighbor="before"]:not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"], :hover)
+  > .tab-stack > .tab-background {
+  background-image: radial-gradient(
+    78% 68% at 50% 100%,
+    color-mix(in srgb, var(--mozaika-glow-color) 11%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 4%, transparent) 48%,
+    transparent 84%
+  ) !important;
+  box-shadow: inset 0 -4px 8px -5px color-mix(in srgb, var(--mozaika-glow-color) 24%, transparent) !important;
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="vertical"]
+  .tabbrowser-tab[mozaika-glow-neighbor="after"]:not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"], :hover)
+  > .tab-stack > .tab-background {
+  background-image: radial-gradient(
+    78% 68% at 50% 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 11%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 4%, transparent) 48%,
+    transparent 84%
+  ) !important;
+  box-shadow: inset 0 4px 8px -5px color-mix(in srgb, var(--mozaika-glow-color) 24%, transparent) !important;
+}
+
+/* Smooth Feathered Neighbor Bounce Light — Horizontal Tab Bar */
+:root[mozaika-tabbar-axis="horizontal"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="horizontal"]
+  .tabbrowser-tab[mozaika-glow-neighbor="before"]:not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"], :hover)
+  > .tab-stack > .tab-background {
+  background-image: radial-gradient(
+    68% 78% at 100% 50%,
+    color-mix(in srgb, var(--mozaika-glow-color) 11%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 4%, transparent) 48%,
+    transparent 84%
+  ) !important;
+  box-shadow: inset -4px 0 8px -5px color-mix(in srgb, var(--mozaika-glow-color) 24%, transparent) !important;
+}
+
+:root[mozaika-tabbar-axis="horizontal"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="horizontal"]
+  .tabbrowser-tab[mozaika-glow-neighbor="after"]:not([selected], [visuallyselected], [mozaika-mirror-focused="true"], [mozaika-split-tab-focused="true"], :hover)
+  > .tab-stack > .tab-background {
+  background-image: radial-gradient(
+    68% 78% at 0% 50%,
+    color-mix(in srgb, var(--mozaika-glow-color) 11%, transparent) 0%,
+    color-mix(in srgb, var(--mozaika-glow-color) 4%, transparent) 48%,
+    transparent 84%
+  ) !important;
+  box-shadow: inset 4px 0 8px -5px color-mix(in srgb, var(--mozaika-glow-color) 24%, transparent) !important;
+}
+
+/* -------------------------------------------------------------------------
+ * 5. Clipped Per-Tab Cursor Spotlight + Subtle GPU Hover Micro-Animations
+ * ------------------------------------------------------------------------- */
+:root[mozaika-active-tab-glow="favicon"]
+  :is(.tabbrowser-tab, .mozaika-essential-tile, #vertical-tabs-newtab-button, #tabs-newtab-button, #mozaika-horiz-home-btn)[mozaika-hover-glow="true"] {
+  --mozaika-hover-spot-color: var(--mozaika-tab-hover-glow, var(--md-sys-color-primary, #818cf8));
+}
+
+:root[mozaika-active-tab-glow="accent"]
+  :is(.tabbrowser-tab, .mozaika-essential-tile, #vertical-tabs-newtab-button, #tabs-newtab-button, #mozaika-horiz-home-btn)[mozaika-hover-glow="true"] {
+  --mozaika-hover-spot-color: var(--md-sys-color-primary, #818cf8);
+}
+
+:root[mozaika-active-tab-glow="neutral"]
+  :is(.tabbrowser-tab, .mozaika-essential-tile, #vertical-tabs-newtab-button, #tabs-newtab-button, #mozaika-horiz-home-btn)[mozaika-hover-glow="true"] {
+  --mozaika-hover-spot-color: rgba(255, 255, 255, 0.85);
+}
+
+:root[mozaika-theme-dark="false"][mozaika-active-tab-glow="neutral"]
+  :is(.tabbrowser-tab, .mozaika-essential-tile, #vertical-tabs-newtab-button, #tabs-newtab-button, #mozaika-horiz-home-btn)[mozaika-hover-glow="true"] {
+  --mozaika-hover-spot-color: rgba(15, 23, 42, 0.28);
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  :is(
+    #tabbrowser-tabs .tabbrowser-tab > .tab-stack > .tab-background,
+    #vertical-tabs-newtab-button[mozaika-home-nav-button="true"],
+    #tabs-newtab-button[mozaika-home-nav-button="true"],
+    #mozaika-horiz-home-btn[data-axis="horizontal"]
+  ) {
+  position: relative !important;
+  overflow: hidden !important;
+}
+
+#mozaika-essentials-dock .mozaika-essential-tile > :is(.mozaika-essential-icon-wrap, .mozaika-essential-label) {
+  position: relative;
+  z-index: 1;
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  :is(
+    #tabbrowser-tabs .tabbrowser-tab > .tab-stack > .tab-background,
+    #mozaika-essentials-dock .mozaika-essential-tile,
+    #vertical-tabs-newtab-button[mozaika-home-nav-button="true"],
+    #tabs-newtab-button[mozaika-home-nav-button="true"],
+    #mozaika-horiz-home-btn[data-axis="horizontal"]
+  )::after {
+  content: "" !important;
+  position: absolute !important;
+  inset: 0 !important;
+  border-radius: inherit !important;
+  pointer-events: none !important;
+  z-index: 0 !important;
+  opacity: 0 !important;
+  contain: paint !important;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  :is(
+    #tabbrowser-tabs .tabbrowser-tab[mozaika-hover-glow="true"]:not([movingtab], [dragtarget]) > .tab-stack > .tab-background,
+    #vertical-tabs-newtab-button[mozaika-home-nav-button="true"][mozaika-hover-glow="true"],
+    #tabs-newtab-button[mozaika-home-nav-button="true"][mozaika-hover-glow="true"],
+    #mozaika-horiz-home-btn[data-axis="horizontal"][mozaika-hover-glow="true"]
+  )::after {
+  opacity: 1 !important;
+  background-image:
+    radial-gradient(
+      96px 56px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 30%, rgba(255, 255, 255, 0.14)) 0%,
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 16%, transparent) 42%,
+      transparent 76%
+    ),
+    radial-gradient(
+      172px 88px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 14%, transparent) 0%,
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 5%, transparent) 55%,
+      transparent 90%
+    ) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mozaika-hover-spot-color) 22%, rgba(255, 255, 255, 0.08)) !important;
+}
+
+:root[mozaika-theme-dark="false"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  :is(
+    #tabbrowser-tabs .tabbrowser-tab[mozaika-hover-glow="true"]:not([movingtab], [dragtarget]) > .tab-stack > .tab-background,
+    #vertical-tabs-newtab-button[mozaika-home-nav-button="true"][mozaika-hover-glow="true"],
+    #tabs-newtab-button[mozaika-home-nav-button="true"][mozaika-hover-glow="true"],
+    #mozaika-horiz-home-btn[data-axis="horizontal"][mozaika-hover-glow="true"]
+  )::after {
+  background-image:
+    radial-gradient(
+      96px 56px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 22%, rgba(255, 255, 255, 0.42)) 0%,
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 11%, transparent) 42%,
+      transparent 76%
+    ),
+    radial-gradient(
+      172px 88px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 11%, transparent) 0%,
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 4%, transparent) 55%,
+      transparent 90%
+    ) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mozaika-hover-spot-color) 20%, rgba(255, 255, 255, 0.6)) !important;
+}
+
+/* Softened spotlight for unloaded background tabs & dormant tiles */
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs
+  .tabbrowser-tab[mozaika-tab-unloaded="true"][mozaika-hover-glow="true"]:not([movingtab], [dragtarget])
+  > .tab-stack > .tab-background::after {
+  opacity: 0.68 !important;
+}
+
+/* Compact Rail & Horizontal Rail icon tabs: tighter responsive cursor pool */
+:root[mozaika-sidebar-rail="true"]:not([mozaika-sidebar-rail-expanded="true"]):not([mozaika-sidebar-rail-closing="true"]):not([mozaika-compact-sidebar="true"]):is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="vertical"]
+  .tabbrowser-tab[mozaika-hover-glow="true"]:not([movingtab], [dragtarget])
+  > .tab-stack > .tab-background::after,
+:root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #tabbrowser-tabs[orient="horizontal"]
+  .tabbrowser-tab[mozaika-hover-glow="true"]:not([movingtab], [dragtarget])
+  > .tab-stack > .tab-background::after {
+  background-image:
+    radial-gradient(
+      44px 44px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 32%, rgba(255, 255, 255, 0.14)) 0%,
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 16%, transparent) 44%,
+      transparent 76%
+    ),
+    radial-gradient(
+      72px 72px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 14%, transparent) 0%,
+      transparent 88%
+    ) !important;
+}
+
+/* Essential Bento Tiles: strictly contained spotlight inside each tile without blowing out */
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-dock
+  .mozaika-essential-tile[mozaika-hover-glow="true"]::after {
+  opacity: 0.85 !important;
+  background-image:
+    radial-gradient(
+      64px 46px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 22%, rgba(255, 255, 255, 0.1)) 0%,
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 12%, transparent) 44%,
+      transparent 78%
+    ),
+    radial-gradient(
+      110px 76px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 10%, transparent) 0%,
+      transparent 88%
+    ) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mozaika-hover-spot-color) 18%, rgba(255, 255, 255, 0.08)) !important;
+}
+
+:root[mozaika-theme-dark="false"]:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-dock
+  .mozaika-essential-tile[mozaika-hover-glow="true"]::after {
+  background-image:
+    radial-gradient(
+      64px 46px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 18%, rgba(255, 255, 255, 0.36)) 0%,
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 9%, transparent) 44%,
+      transparent 78%
+    ),
+    radial-gradient(
+      110px 76px at var(--mozaika-hover-x, 50%) var(--mozaika-hover-y, 50%),
+      color-mix(in srgb, var(--mozaika-hover-spot-color) 8%, transparent) 0%,
+      transparent 88%
+    ) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mozaika-hover-spot-color) 16%, rgba(255, 255, 255, 0.56)) !important;
+}
+
+:root:is([mozaika-active-tab-glow="favicon"], [mozaika-active-tab-glow="accent"], [mozaika-active-tab-glow="neutral"])
+  #mozaika-essentials-dock
+  .mozaika-essential-tile[data-state="dormant"][mozaika-hover-glow="true"]::after {
+  opacity: 0.68 !important;
+}
+
+:root[mozaika-tabbar-axis="vertical"]:not([mozaika-sidebar-compact="true"])
+  .tabbrowser-tab:not([movingtab], [dragtarget])
+  > .tab-stack
+  > .tab-background {
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    box-shadow 180ms ease !important;
+}
+
+:root[mozaika-tabbar-axis="vertical"]:not([mozaika-sidebar-compact="true"])
+  .tabbrowser-tab:not([movingtab], [dragtarget]):hover
+  > .tab-stack
+  > .tab-background {
+  transform: translate3d(2px, 0, 0) !important;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 12%, transparent) !important;
+}
+
+:root[mozaika-tabbar-axis="vertical"]:not([mozaika-sidebar-compact="true"])
+  .tabbrowser-tab:not([movingtab], [dragtarget]):active
+  > .tab-stack
+  > .tab-background {
+  transform: translate3d(1px, 0, 0) scale(0.985) !important;
+}
+
+:root[mozaika-tabbar-axis="vertical"]:not([mozaika-sidebar-compact="true"])
+  .tabbrowser-tab:not([movingtab], [dragtarget])
+  .tab-icon-image {
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+:root[mozaika-tabbar-axis="vertical"]:not([mozaika-sidebar-compact="true"])
+  .tabbrowser-tab:not([movingtab], [dragtarget]):hover
+  .tab-icon-image {
+  transform: scale(1.06) translateZ(0) !important;
+}
+
+:root[mozaika-sidebar-compact="true"] .tabbrowser-tab:not([movingtab], [dragtarget]) .tab-icon-image,
+:root[mozaika-tabbar-axis="horizontal"] .tabbrowser-tab:not([movingtab], [dragtarget], [mozaika-rail-prox]) .tab-icon-image {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+:root[mozaika-sidebar-compact="true"] .tabbrowser-tab:not([movingtab], [dragtarget]):hover .tab-icon-image,
+:root[mozaika-tabbar-axis="horizontal"] .tabbrowser-tab:not([movingtab], [dragtarget], [mozaika-rail-prox]):hover .tab-icon-image {
+  transform: scale(1.08) translateZ(0) !important;
+}
+
+:root[mozaika-sidebar-compact="true"] .tabbrowser-tab:not([movingtab], [dragtarget]):active .tab-icon-image,
+:root[mozaika-tabbar-axis="horizontal"] .tabbrowser-tab:not([movingtab], [dragtarget], [mozaika-rail-prox]):active .tab-icon-image {
+  transform: scale(0.96) translateZ(0) !important;
+}
+
+.mozaika-essential-tile[data-state="open"] .mozaika-essential-icon,
+.mozaika-essential-tile:not([data-state="active"]) .mozaika-essential-icon {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.mozaika-essential-tile[data-state="open"]:hover .mozaika-essential-icon,
+.mozaika-essential-tile:not([data-state="active"]):hover .mozaika-essential-icon {
+  transform: scale(1.06) translateZ(0) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mozaika-ambient-orb,
+  .tabbrowser-tab > .tab-stack > .tab-background,
+  .tabbrowser-tab > .tab-stack > .tab-background::after,
+  .mozaika-essential-tile::after,
+  #vertical-tabs-newtab-button::after,
+  #tabs-newtab-button::after,
+  #mozaika-horiz-home-btn::after,
+  .tabbrowser-tab .tab-icon-image,
+  .mozaika-essential-tile .mozaika-essential-icon {
+    transition-duration: 0ms !important;
+  }
+
+  :root[mozaika-tabbar-axis="vertical"]:not([mozaika-sidebar-compact="true"])
+    .tabbrowser-tab:hover
+    > .tab-stack
+    > .tab-background,
+  :root[mozaika-tabbar-axis="vertical"]:not([mozaika-sidebar-compact="true"])
+    .tabbrowser-tab:active
+    > .tab-stack
+    > .tab-background,
+  .tabbrowser-tab:hover .tab-icon-image,
+  .tabbrowser-tab:active .tab-icon-image,
+  .mozaika-essential-tile:hover .mozaika-essential-icon {
+    transform: none !important;
+  }
 }

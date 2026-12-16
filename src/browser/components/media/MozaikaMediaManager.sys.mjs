@@ -36,6 +36,8 @@ export const PREF_SIDEBAR_MEDIA_COMPACT = "mozaika.media.sidebarCompact";
 const SIDEBAR_MEDIA_CARD_ID = "mozaika-sidebar-media-card";
 const TOOLBAR_MEDIA_BTN_ID = "mozaika-media-toolbar-btn";
 const TOOLBAR_MEDIA_PANEL_ID = "mozaika-toolbar-media-panel";
+const TOOLBAR_VOLUME_BTN_ID = "mozaika-volume-mixer-toolbar-btn";
+const VOLUME_MIXER_PANEL_ID = "mozaika-volume-mixer-panel";
 const RAIL_MEDIA_POPOVER_ID = "mozaika-rail-media-popover";
 const SIDEBAR_PROGRESS_TICK_MS = 250;
 const HTML_NS = "http://www.w3.org/1999/xhtml";
@@ -44,6 +46,8 @@ const XUL_NS = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
 
 const TOOLBAR_MEDIA_ICON_URI =
   "resource://mozaika/src/browser/themes/shared/icons/media-player.svg";
+const TOOLBAR_VOLUME_ICON_URI =
+  "resource://mozaika/src/browser/themes/shared/icons/volume-mixer.svg";
 
 const SIDEBAR_MEDIA_SVG_PATHS = Object.freeze({
   play: "M8 5.14v14l11-7-11-7z",
@@ -59,7 +63,17 @@ const SIDEBAR_MEDIA_SVG_PATHS = Object.freeze({
     "M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42L17.59 5H14V3zM5 5h6v2H7v10h10v-4h2v6H5V5z",
   music:
     "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z",
+  mixer:
+    "M4 4h2v5H4V4zm0 9h2v7H4v-7zm-1.5-4h5v3h-5V9zM11 4h2v9h-2V4zm0 13h2v3h-2v-3zm-1.5-4h5v3h-5v-3zM18 4h2v3h-2V4zm0 7h2v9h-2v-9zm-1.5-4h5v3h-5V7z",
+  reset:
+    "M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z",
 });
+
+function clampVolumeRatio(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(0, Math.min(1, n));
+}
 
 const gArtworkCache = new Map();
 const gPendingArtworkFetches = new Set();
@@ -117,6 +131,27 @@ function extractDomainLabel(rawUrl) {
   } catch (_) {
     return "";
   }
+}
+
+function isTabLoaded(tab) {
+  if (!tab || tab.closing || tab._mozaikaIsMirrorTab) return false;
+  const browser = tab.linkedBrowser;
+  if (!browser) return false;
+  if (tab.linkedPanel === null) return false;
+  if (browser.isConnected === false) return false;
+  if (browser.__SS_lazyData) return false;
+  if (browser.getAttribute?.("pending") === "true" || browser.hasAttribute?.("pending")) {
+    return false;
+  }
+  if (
+    tab.hasAttribute?.("discarded") ||
+    tab.getAttribute?.("discarded") === "true" ||
+    tab.hasAttribute?.("pending") ||
+    tab.getAttribute?.("pending") === "true"
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function pickBestArtworkUrl(artworkList) {
@@ -546,8 +581,12 @@ export const MozaikaMediaManager = {
   _sidebarCardStates: new WeakMap(),
   _toolbarPanelStates: new WeakMap(),
   _railMediaPopoverStates: new WeakMap(),
+  _volumeMixerPanelStates: new WeakMap(),
+  _tabVolumes: new Map(),
+  _lastNonZeroVolumes: new Map(),
   _trackedWindows: new Set(),
   _cuiWidgetRegistered: false,
+  _volumeCuiWidgetRegistered: false,
   _selectedSourceId: null,
   _lastActiveId: null,
   _lastSnapshotKey: "",
@@ -657,6 +696,9 @@ export const MozaikaMediaManager = {
     this._observedControllers = new WeakSet();
     this._sidebarCardStates = new WeakMap();
     this._sourceLookup.clear();
+    this._tabVolumes.clear();
+    this._lastNonZeroVolumes.clear();
+    this._syncSharedTabVolumes();
     this._subscribers.clear();
     this._lastSnapshot = null;
     this._lastSnapshotKey = "";
@@ -725,6 +767,14 @@ export const MozaikaMediaManager = {
 
     const onWindowActivity = (event) => {
       if (this._destroyed) return;
+      if (event?.type === "TabClose" && event.target) {
+        const key = this._getTabVolumeKey(event.target);
+        if (key) {
+          this._tabVolumes.delete(key);
+          this._lastNonZeroVolumes.delete(key);
+          this._syncSharedTabVolumes();
+        }
+      }
       if (event?.type === "TabSelect") {
         this.refreshNow({ forceBroadcast: true });
         return;
@@ -743,7 +793,14 @@ export const MozaikaMediaManager = {
     };
 
     const tabContainer = win.gBrowser.tabContainer;
-    const tabEvents = ["TabOpen", "TabClose", "TabSelect", "TabAttrModified"];
+    const tabEvents = [
+      "TabOpen",
+      "TabClose",
+      "TabSelect",
+      "TabAttrModified",
+      "TabBrowserDiscarded",
+      "TabBrowserInserted",
+    ];
     const winEvents = ["DOMAudioPlaybackStarted", "DOMAudioPlaybackStopped", "activate"];
 
     for (const ev of tabEvents) {
@@ -790,6 +847,179 @@ export const MozaikaMediaManager = {
     this._windowCleanupMap.set(win, cleanup);
     this._ensureSidebarCard(win);
     this._ensureToolbarMediaButton(win);
+    this._ensureToolbarVolumeMixerButton(win);
+  },
+
+  _getTabVolumeKey(tab) {
+    if (!tab) return "";
+    const browserId = tab?.linkedBrowser?.browserId;
+    if (browserId !== undefined && browserId !== null && String(browserId) !== "") {
+      return `browser-${browserId}`;
+    }
+    return this._getTabStableId(null, tab, null);
+  },
+
+  _getSharedDataMap() {
+    const mapObj = {};
+    for (const win of this._trackedWindows) {
+      const tabs = Array.from(win.gBrowser?.tabs || []);
+      for (const tab of tabs) {
+        const vol = this.getTabVolume(tab);
+        if (vol >= 0.995) continue;
+        const bId = tab?.linkedBrowser?.browserId;
+        if (bId !== undefined && bId !== null) {
+          mapObj[String(bId)] = vol;
+        }
+        const key = this._getTabVolumeKey(tab);
+        if (key) {
+          mapObj[key] = vol;
+        }
+      }
+    }
+    return mapObj;
+  },
+
+  _syncSharedTabVolumes() {
+    const srv = getServices(this._testDeps);
+    const shared = srv?.ppmm?.sharedData;
+    if (!shared || typeof shared.set !== "function") return;
+    try {
+      shared.set("mozaika:tabVolumes", this._getSharedDataMap());
+      if (typeof shared.flush === "function") {
+        shared.flush();
+      }
+    } catch (_) {}
+  },
+
+  _broadcastVolumeToTab(tab, volumeRatio) {
+    const ratio = clampVolumeRatio(volumeRatio);
+    const browser = tab?.linkedBrowser;
+    if (!browser) return;
+
+    const visitBc = (bc) => {
+      if (!bc) return;
+      try {
+        const wg = bc.currentWindowGlobal;
+        const actor = wg?.getActor?.("MozaikaVolume");
+        actor?.sendAsyncMessage?.("MozaikaVolume:Set", { volume: ratio });
+      } catch (_) {}
+      try {
+        const cWin = bc.window || bc.currentWindowGlobal?.window;
+        cWin?.__mozaikaVolumeController?.setMultiplier?.(ratio);
+      } catch (_) {}
+      let children = [];
+      try {
+        children =
+          (typeof bc.getChildren === "function" ? bc.getChildren() : bc.children) || [];
+      } catch (_) {
+        children = [];
+      }
+      for (const child of children) {
+        visitBc(child);
+      }
+    };
+
+    if (browser.browsingContext) {
+      visitBc(browser.browsingContext);
+    }
+    try {
+      const directWin = browser.contentWindow;
+      directWin?.__mozaikaVolumeController?.setMultiplier?.(ratio);
+    } catch (_) {}
+  },
+
+  getTabVolume(tab) {
+    const key = this._getTabVolumeKey(tab);
+    if (!key) return 1;
+    return this._tabVolumes.has(key) ? clampVolumeRatio(this._tabVolumes.get(key)) : 1;
+  },
+
+  _applyMuteStateToTab(tab, shouldMute) {
+    if (!tab) return;
+    const browser = tab.linkedBrowser;
+    const ctrl = browser?.browsingContext?.mediaController || null;
+    const isMuted = Boolean(ctrl?.isMuted || tab.muted || browser?.audioMuted);
+    if (isMuted === Boolean(shouldMute)) return;
+
+    if (typeof tab.toggleMuteAudio === "function") {
+      const curBrowserMuted = Boolean(browser?.audioMuted);
+      if (curBrowserMuted === isMuted) {
+        tab.toggleMuteAudio();
+        return;
+      }
+    }
+    if (shouldMute) {
+      ctrl?.mute?.();
+      tab.setAttribute?.("muted", "true");
+      if (tab && "muted" in tab && !tab.toggleMuteAudio) tab.muted = true;
+    } else {
+      ctrl?.unmute?.();
+      tab.removeAttribute?.("muted");
+      if (tab && "muted" in tab && !tab.toggleMuteAudio) tab.muted = false;
+    }
+  },
+
+  setTabVolume(tab, volumeRatio, { syncMute = true, refresh = true } = {}) {
+    if (!tab) return 1;
+    const key = this._getTabVolumeKey(tab);
+    const ratio = clampVolumeRatio(volumeRatio);
+    if (key) {
+      if (ratio >= 0.995) {
+        this._tabVolumes.delete(key);
+        this._lastNonZeroVolumes.set(key, 1);
+      } else {
+        this._tabVolumes.set(key, ratio);
+        if (ratio > 0.005) {
+          this._lastNonZeroVolumes.set(key, ratio);
+        }
+      }
+    }
+    if (syncMute) {
+      if (ratio <= 0.005) {
+        this._applyMuteStateToTab(tab, true);
+      } else {
+        this._applyMuteStateToTab(tab, false);
+      }
+    }
+    this._syncSharedTabVolumes();
+    this._broadcastVolumeToTab(tab, ratio);
+    if (refresh) {
+      this.refreshNow({ forceBroadcast: true });
+    }
+    return ratio;
+  },
+
+  toggleTabMute(tab, { refresh = true } = {}) {
+    if (!tab) return false;
+    const browser = tab.linkedBrowser;
+    const ctrl = browser?.browsingContext?.mediaController || null;
+    const wasMuted = Boolean(ctrl?.isMuted || tab.muted || browser?.audioMuted);
+    this._applyMuteStateToTab(tab, !wasMuted);
+    const key = this._getTabVolumeKey(tab);
+    if (wasMuted && this.getTabVolume(tab) <= 0.005) {
+      const restoreVol = Math.max(0.25, this._lastNonZeroVolumes.get(key) || 1);
+      this.setTabVolume(tab, restoreVol, { syncMute: false, refresh: false });
+    }
+    if (refresh) {
+      this.refreshNow({ forceBroadcast: true });
+    }
+    return !wasMuted;
+  },
+
+  resetTabVolume(tab, { refresh = true } = {}) {
+    return this.setTabVolume(tab, 1, { syncMute: true, refresh });
+  },
+
+  resetAllTabVolumes(win = null) {
+    const wins = win ? [win] : Array.from(this._trackedWindows);
+    for (const w of wins) {
+      const tabs = Array.from(w.gBrowser?.tabs || []);
+      for (const tab of tabs) {
+        if (!tab || tab.closing || tab._mozaikaIsMirrorTab) continue;
+        this.setTabVolume(tab, 1, { syncMute: true, refresh: false });
+      }
+    }
+    this.refreshNow({ forceBroadcast: true });
   },
 
   _getTabStableId(win, tab, ctrl) {
@@ -963,6 +1193,7 @@ export const MozaikaMediaManager = {
         isPlaying,
         isAudible: Boolean(ctrl.isAudible),
         isMuted,
+        volume: this.getTabVolume(tab),
         isPipActive,
         canPip,
         isSelectedTab,
@@ -1101,6 +1332,7 @@ export const MozaikaMediaManager = {
         isPlaying: s.isPlaying,
         isAudible: s.isAudible,
         isMuted: s.isMuted,
+        volume: Math.round((s.volume ?? 1) * 100),
         isPipActive: Boolean(s.isPipActive),
         isSelectedTab: s.isSelectedTab,
         artworkLen: s.artworkDataUri?.length || 0,
@@ -1271,28 +1503,15 @@ export const MozaikaMediaManager = {
           break;
         }
         case "toggleMute": {
-          const browser = tab?.linkedBrowser;
-          const wasMuted = Boolean(ctrl.isMuted || tab?.muted || browser?.audioMuted);
-          if (typeof tab?.toggleMuteAudio === "function") {
-            const curBrowserMuted = Boolean(browser?.audioMuted);
-            if (curBrowserMuted === wasMuted) {
-              tab.toggleMuteAudio();
-            } else if (wasMuted) {
-              ctrl.unmute?.();
-              tab.removeAttribute?.("muted");
-            } else {
-              ctrl.mute?.();
-              tab.setAttribute?.("muted", "true");
-            }
-          } else {
-            if (wasMuted) {
-              ctrl.unmute?.();
-              if (tab && "muted" in tab && !tab.toggleMuteAudio) tab.muted = false;
-            } else {
-              ctrl.mute?.();
-              if (tab && "muted" in tab && !tab.toggleMuteAudio) tab.muted = true;
-            }
-          }
+          this.toggleTabMute(tab, { refresh: false });
+          break;
+        }
+        case "setVolume": {
+          this.setTabVolume(tab, Number(command?.volume), { syncMute: true, refresh: false });
+          break;
+        }
+        case "resetVolume": {
+          this.resetTabVolume(tab, { refresh: false });
           break;
         }
         case "togglePip": {
@@ -1551,9 +1770,47 @@ export const MozaikaMediaManager = {
         type: "button",
         className: "mozaika-smc-btn mozaika-smc-mute-btn",
         "aria-label": "Mute tab",
-        title: "Mute / Unmute",
+        title: "Mute / Unmute · Hover for volume",
       },
       [muteIcon.svg]
+    );
+
+    const volSliderEl = createHtmlEl(doc, "input", {
+      type: "range",
+      className: "mozaika-smc-vol-slider",
+      min: "0",
+      max: "100",
+      step: "1",
+      value: "100",
+      "aria-label": "Tab volume",
+    });
+    const volTrackWrap = createHtmlEl(doc, "div", { className: "mozaika-smc-vol-track-wrap" }, [
+      volSliderEl,
+    ]);
+    const volValEl = createHtmlEl(doc, "button", {
+      type: "button",
+      className: "mozaika-smc-vol-val",
+      textContent: "100%",
+      title: "Click to reset volume to 100%",
+    });
+    const volPopout = createHtmlEl(
+      doc,
+      "div",
+      {
+        className: "mozaika-smc-vol-popout",
+        role: "group",
+        "aria-label": "Tab volume",
+      },
+      [volValEl, volTrackWrap]
+    );
+    const volAnchor = createHtmlEl(
+      doc,
+      "div",
+      {
+        className: "mozaika-smc-vol-anchor",
+        "data-vol-open": "false",
+      },
+      [volPopout, muteBtn]
     );
 
     const pipIcon = createMediaSvg(doc, "pip");
@@ -1573,7 +1830,7 @@ export const MozaikaMediaManager = {
       prevBtn,
       scrubSlot,
       nextBtn,
-      muteBtn,
+      volAnchor,
       pipBtn,
     ]);
 
@@ -1622,6 +1879,10 @@ export const MozaikaMediaManager = {
         muteBtn,
         muteIcon,
         pipBtn,
+        volAnchor,
+        volPopout,
+        volSliderEl,
+        volValEl,
       },
     };
 
@@ -1645,6 +1906,7 @@ export const MozaikaMediaManager = {
       nextBtn,
       muteBtn,
       pipBtn,
+      volValEl,
     ];
     for (const interactive of buttonControls) {
       stopBubble(interactive, false);
@@ -1652,7 +1914,9 @@ export const MozaikaMediaManager = {
         interactive.blur?.();
       });
     }
+    stopBubble(volPopout, false);
     stopBubble(scrubEl, true);
+    stopBubble(volSliderEl, true);
 
     // Clicking a collapsed sliver expands that media source smoothly in the Pixel stack
     surfaceEl?.addEventListener?.("click", (e) => {
@@ -1700,10 +1964,70 @@ export const MozaikaMediaManager = {
       if (!item.sourceId) return;
       this.executeCommand({ id: item.sourceId, action: "toggleMute" });
     });
+    muteBtn?.addEventListener?.("dblclick", () => {
+      if (!item.sourceId) return;
+      this.executeCommand({ id: item.sourceId, action: "resetVolume" });
+    });
     pipBtn?.addEventListener?.("click", () => {
       if (!item.sourceId) return;
       this.executeCommand({ id: item.sourceId, action: "togglePip" });
     });
+    volValEl?.addEventListener?.("click", () => {
+      if (!item.sourceId) return;
+      this.executeCommand({ id: item.sourceId, action: "resetVolume" });
+    });
+
+    const endVolDrag = () => {
+      item.isVolDragging = false;
+      volAnchor?.setAttribute?.("data-vol-open", "false");
+      cardState.isScrubbing = false;
+      cardState.cardEl?.setAttribute?.("data-scrubbing", "false");
+      win?.gMozaikaSpatial?.setSidebarMediaScrubbing?.(false);
+      volSliderEl?.blur?.();
+    };
+    volSliderEl?.addEventListener?.("pointerdown", () => {
+      item.isVolDragging = true;
+      volAnchor?.setAttribute?.("data-vol-open", "true");
+      cardState.isScrubbing = true;
+      cardState.cardEl?.setAttribute?.("data-scrubbing", "true");
+      win?.gMozaikaSpatial?.setSidebarMediaScrubbing?.(true);
+    });
+    volSliderEl?.addEventListener?.("mousedown", () => {
+      item.isVolDragging = true;
+      volAnchor?.setAttribute?.("data-vol-open", "true");
+      cardState.isScrubbing = true;
+      cardState.cardEl?.setAttribute?.("data-scrubbing", "true");
+      win?.gMozaikaSpatial?.setSidebarMediaScrubbing?.(true);
+    });
+    volSliderEl?.addEventListener?.("input", () => {
+      item.isVolDragging = true;
+      cardState.isScrubbing = true;
+      cardState.cardEl?.setAttribute?.("data-scrubbing", "true");
+      win?.gMozaikaSpatial?.setSidebarMediaScrubbing?.(true);
+      const val = Math.max(0, Math.min(100, Math.round(Number(volSliderEl.value) || 0)));
+      volSliderEl.style?.setProperty?.("--mozaika-smc-vol-pct", `${val}%`);
+      if (volValEl) volValEl.textContent = `${val}%`;
+      if (item.sourceId) {
+        this.executeCommand({ id: item.sourceId, action: "setVolume", volume: val / 100 });
+      }
+    });
+    volSliderEl?.addEventListener?.("change", endVolDrag);
+    volSliderEl?.addEventListener?.("pointerup", endVolDrag);
+    volSliderEl?.addEventListener?.("mouseup", endVolDrag);
+    volAnchor?.addEventListener?.("wheel", (e) => {
+      if (!item.sourceId) return;
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      const curPct = Math.max(0, Math.min(100, Math.round(Number(volSliderEl?.value) || 0)));
+      const delta = (Number(e?.deltaY) || 0) < 0 ? 5 : -5;
+      const nextPct = Math.max(0, Math.min(100, curPct + delta));
+      if (volSliderEl) {
+        volSliderEl.value = String(nextPct);
+        volSliderEl.style?.setProperty?.("--mozaika-smc-vol-pct", `${nextPct}%`);
+      }
+      if (volValEl) volValEl.textContent = `${nextPct}%`;
+      this.executeCommand({ id: item.sourceId, action: "setVolume", volume: nextPct / 100 });
+    }, { passive: false });
 
     const computeSeekSecondsFromSlider = () => {
       const dur = Number(item.currentSource?.positionState?.duration) || 0;
@@ -2124,10 +2448,12 @@ export const MozaikaMediaManager = {
       els.playPauseBtn.setAttribute?.("aria-label", playing ? "Pause" : "Play");
       els.playPauseBtn.setAttribute?.("title", playing ? "Pause" : "Play");
     }
+    const volRatio = clampVolumeRatio(source.volume ?? 1);
+    const displayVolPct = muted ? 0 : Math.round(volRatio * 100);
     if (els.muteIcon?.path) {
       els.muteIcon.path.setAttribute?.(
         "d",
-        muted ? SIDEBAR_MEDIA_SVG_PATHS.muteOn : SIDEBAR_MEDIA_SVG_PATHS.muteOff
+        muted || displayVolPct === 0 ? SIDEBAR_MEDIA_SVG_PATHS.muteOn : SIDEBAR_MEDIA_SVG_PATHS.muteOff
       );
       if (mutedChanged && typeof els.muteIcon.svg?.animate === "function") {
         try {
@@ -2143,9 +2469,13 @@ export const MozaikaMediaManager = {
       }
     }
     if (els.muteBtn) {
-      els.muteBtn.setAttribute?.("data-muted", muted ? "true" : "false");
-      els.muteBtn.setAttribute?.("aria-label", muted ? "Unmute tab" : "Mute tab");
-      els.muteBtn.setAttribute?.("title", muted ? "Unmute" : "Mute");
+      const effectiveMuted = muted || displayVolPct === 0;
+      els.muteBtn.setAttribute?.("data-muted", effectiveMuted ? "true" : "false");
+      els.muteBtn.setAttribute?.("aria-label", effectiveMuted ? "Unmute tab" : "Mute tab");
+      els.muteBtn.setAttribute?.(
+        "title",
+        effectiveMuted ? "Unmute · Hover for volume" : `Mute (${displayVolPct}%) · Hover for volume`
+      );
     }
     if (els.pipBtn) {
       els.pipBtn.setAttribute?.("data-pip-active", pipActive ? "true" : "false");
@@ -2154,6 +2484,18 @@ export const MozaikaMediaManager = {
         "title",
         pipActive ? "Close Picture-in-Picture" : "Open Picture-in-Picture"
       );
+    }
+
+    if (els.volSliderEl && !item.isVolDragging) {
+      els.volSliderEl.value = String(displayVolPct);
+      els.volSliderEl.style?.setProperty?.("--mozaika-smc-vol-pct", `${displayVolPct}%`);
+      els.volSliderEl.setAttribute?.("title", `Tab volume: ${displayVolPct}%`);
+    }
+    if (els.volValEl && !item.isVolDragging) {
+      els.volValEl.textContent = `${displayVolPct}%`;
+    }
+    if (els.volAnchor) {
+      els.volAnchor.setAttribute?.("data-muted", muted || displayVolPct === 0 ? "true" : "false");
     }
   },
 
@@ -2558,7 +2900,6 @@ export const MozaikaMediaManager = {
           cui.createWidget({
             id: TOOLBAR_MEDIA_BTN_ID,
             type: "custom",
-            defaultArea: cui.AREA_NAVBAR || "nav-bar",
             removable: true,
             label: "Media Player",
             tooltiptext: "Media Player Controls",
@@ -2567,11 +2908,7 @@ export const MozaikaMediaManager = {
           this._cuiWidgetRegistered = true;
         }
         const srv = getServices(this._testDeps);
-        if (
-          !cui.getPlacementOfWidget?.(TOOLBAR_MEDIA_BTN_ID) &&
-          !srv?.prefs?.getBoolPref?.("mozaika.toolbar.mediaWidgetPlaced", false)
-        ) {
-          cui.addWidgetToArea?.(TOOLBAR_MEDIA_BTN_ID, cui.AREA_NAVBAR || "nav-bar");
+        if (!srv?.prefs?.getBoolPref?.("mozaika.toolbar.mediaWidgetPlaced", false)) {
           try {
             srv?.prefs?.setBoolPref?.("mozaika.toolbar.mediaWidgetPlaced", true);
           } catch (_) {}
@@ -2653,13 +2990,33 @@ export const MozaikaMediaManager = {
       className: "mozaika-toolbar-media-heading",
       textContent: "Media Player",
     });
+    const mixerBtnIcon = createMediaSvg(doc, "mixer", "mozaika-toolbar-media-mixer-svg");
+    const mixerBtnLabel = createHtmlEl(doc, "span", { textContent: "Mixer" });
+    const openMixerBtn = createHtmlEl(
+      doc,
+      "button",
+      {
+        id: "mozaika-media-open-mixer-btn",
+        type: "button",
+        className: "mozaika-toolbar-media-mixer-btn",
+        title: "Open Per-Tab Volume Mixer",
+        "aria-label": "Open Per-Tab Volume Mixer",
+      },
+      [mixerBtnIcon.svg, mixerBtnLabel]
+    );
     const countEl = createHtmlEl(doc, "span", {
       className: "mozaika-toolbar-media-count",
       textContent: "Idle",
     });
+    const headerRightEl = createHtmlEl(
+      doc,
+      "div",
+      { className: "mozaika-toolbar-media-header-right" },
+      [countEl, openMixerBtn]
+    );
     const headerEl = createHtmlEl(doc, "div", { className: "mozaika-toolbar-media-header" }, [
       headingEl,
-      countEl,
+      headerRightEl,
     ]);
 
     const deckEl = createHtmlEl(
@@ -2739,6 +3096,17 @@ export const MozaikaMediaManager = {
       panelState.visible = false;
       this._stopSidebarProgressTimer(panelState);
       this._cancelDeckMorphAnimations(panelState);
+    });
+
+    openMixerBtn?.addEventListener?.("click", (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      panelEl.hidePopup?.();
+      const anchor =
+        doc.getElementById?.(TOOLBAR_VOLUME_BTN_ID) ||
+        doc.getElementById?.(TOOLBAR_MEDIA_BTN_ID) ||
+        doc.getElementById?.("nav-bar");
+      this.openVolumeMixerPanel(win, anchor);
     });
 
     deckEl?.addEventListener?.(
@@ -2829,6 +3197,7 @@ export const MozaikaMediaManager = {
     if (railPopState && railPopState.visible) {
       this._renderRailMediaPopover(win, snapshot);
     }
+    this._syncVolumeMixerControls(win, snapshot);
   },
 
   _ensureRailMediaPopover(win) {
@@ -2845,13 +3214,32 @@ export const MozaikaMediaManager = {
       className: "mozaika-toolbar-media-heading",
       textContent: "Media Player",
     });
+    const railMixerIcon = createMediaSvg(doc, "mixer", "mozaika-toolbar-media-mixer-svg");
+    const railMixerLabel = createHtmlEl(doc, "span", { textContent: "Mixer" });
+    const railMixerBtn = createHtmlEl(
+      doc,
+      "button",
+      {
+        type: "button",
+        className: "mozaika-toolbar-media-mixer-btn mozaika-rail-media-open-mixer-btn",
+        title: "Open Per-Tab Volume Mixer",
+        "aria-label": "Open Per-Tab Volume Mixer",
+      },
+      [railMixerIcon.svg, railMixerLabel]
+    );
     const countEl = createHtmlEl(doc, "span", {
       className: "mozaika-toolbar-media-count",
       textContent: "Idle",
     });
+    const headerRightEl = createHtmlEl(
+      doc,
+      "div",
+      { className: "mozaika-toolbar-media-header-right" },
+      [countEl, railMixerBtn]
+    );
     const headerEl = createHtmlEl(doc, "div", { className: "mozaika-toolbar-media-header" }, [
       headingEl,
-      countEl,
+      headerRightEl,
     ]);
 
     const deckEl = createHtmlEl(
@@ -2938,6 +3326,16 @@ export const MozaikaMediaManager = {
       if (!popState.pinned) {
         this._scheduleRailMediaPopoverClose(win, 220);
       }
+    });
+    railMixerBtn?.addEventListener?.("click", (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      const anchor =
+        doc.getElementById?.("mozaika-tool-btn-mozaika-volume-mixer") ||
+        doc.getElementById?.("mozaika-tools-trigger-btn") ||
+        doc.getElementById?.(SIDEBAR_MEDIA_CARD_ID);
+      this.closeRailMediaPopover(win, { force: true });
+      this.openVolumeMixerPanel(win, anchor);
     });
 
     deckEl?.addEventListener?.(
@@ -3203,6 +3601,7 @@ export const MozaikaMediaManager = {
   },
 
   _destroyToolbarPanel(win) {
+    this._destroyVolumeMixerPanel(win);
     const panelState = this._toolbarPanelStates.get(win);
     if (panelState) {
       this._stopSidebarProgressTimer(panelState);
@@ -3227,12 +3626,634 @@ export const MozaikaMediaManager = {
       this._destroyRailMediaPopover(win);
     }
     try {
-      if (this._cuiWidgetRegistered) {
+      if (this._cuiWidgetRegistered || this._volumeCuiWidgetRegistered) {
         const srv = getServices(this._testDeps);
         const anyWin = collectBrowserWindows(srv)[0] || null;
         const cui = getCustomizableUI(anyWin, this._testDeps);
-        cui?.destroyWidget?.(TOOLBAR_MEDIA_BTN_ID);
-        this._cuiWidgetRegistered = false;
+        if (this._cuiWidgetRegistered) {
+          cui?.destroyWidget?.(TOOLBAR_MEDIA_BTN_ID);
+          this._cuiWidgetRegistered = false;
+        }
+        if (this._volumeCuiWidgetRegistered) {
+          cui?.destroyWidget?.(TOOLBAR_VOLUME_BTN_ID);
+          this._volumeCuiWidgetRegistered = false;
+        }
+      }
+    } catch (_) {}
+  },
+
+  /* ==========================================================================
+   * Dedicated Per-Tab Volume Mixer Tool Button & Floating Menu Panel
+   * ========================================================================== */
+
+  _buildToolbarVolumeMixerButtonNode(doc, fallbackWin) {
+    if (!doc) return null;
+    const isXulDoc = typeof doc.createXULElement === "function";
+    const btn = isXulDoc
+      ? createXulEl(doc, "toolbarbutton", {
+          id: TOOLBAR_VOLUME_BTN_ID,
+          className: "toolbarbutton-1 chromeclass-toolbar-additional mozaika-native-toolbar-btn",
+          label: "Volume Mixer",
+          tooltiptext: "Per-Tab Volume Mixer",
+          removable: "true",
+          overflows: "true",
+          "data-has-custom-volume": "false",
+          "data-playing": "false",
+        })
+      : createHtmlEl(doc, "button", {
+          id: TOOLBAR_VOLUME_BTN_ID,
+          type: "button",
+          className: "toolbarbutton-1 chromeclass-toolbar-additional mozaika-native-toolbar-btn",
+          title: "Per-Tab Volume Mixer",
+          "aria-label": "Volume Mixer",
+          "data-has-custom-volume": "false",
+          "data-playing": "false",
+        });
+    if (!btn) return null;
+
+    if (!isXulDoc) {
+      const svg = createMediaSvg(doc, "mixer", "mozaika-native-toolbar-svg");
+      const iconWrap = createHtmlEl(doc, "span", { className: "mozaika-native-toolbar-icon" }, [
+        svg.svg,
+      ]);
+      btn.appendChild?.(iconWrap);
+    } else if (btn.style) {
+      btn.style.setProperty("list-style-image", `url("${TOOLBAR_VOLUME_ICON_URI}")`);
+    }
+
+    let lastToggleAt = 0;
+    const onActivate = (e) => {
+      if (e?.type === "click" && typeof e.button === "number" && e.button !== 0) return;
+      const ownerWin = doc?.defaultView || fallbackWin;
+      if (ownerWin?.document?.documentElement?.hasAttribute?.("customizing")) return;
+      const now = Date.now();
+      if (now - lastToggleAt < 180) return;
+      lastToggleAt = now;
+      e?.stopPropagation?.();
+      this.toggleVolumeMixerPanel(ownerWin, btn);
+      btn.blur?.();
+    };
+    btn.addEventListener?.("click", onActivate);
+    btn.addEventListener?.("command", onActivate);
+    return btn;
+  },
+
+  _ensureToolbarVolumeMixerButton(win) {
+    if (!win || this._destroyed || !win.document) return null;
+    const doc = win.document;
+    const cui = getCustomizableUI(win, this._testDeps);
+
+    if (cui && typeof cui.createWidget === "function") {
+      try {
+        const existingWidget = cui.getWidget?.(TOOLBAR_VOLUME_BTN_ID);
+        const isApiWidget =
+          existingWidget &&
+          (cui.PROVIDER_API
+            ? existingWidget.provider === cui.PROVIDER_API
+            : existingWidget.type === "custom" || typeof existingWidget.onBuild === "function");
+        if (!isApiWidget) {
+          cui.createWidget({
+            id: TOOLBAR_VOLUME_BTN_ID,
+            type: "custom",
+            removable: true,
+            label: "Volume Mixer",
+            tooltiptext: "Per-Tab Volume Mixer",
+            onBuild: (targetDoc) =>
+              this._buildToolbarVolumeMixerButtonNode(targetDoc, targetDoc?.defaultView || win),
+          });
+          this._volumeCuiWidgetRegistered = true;
+        }
+        const existing = doc.getElementById?.(TOOLBAR_VOLUME_BTN_ID);
+        win.gMozaikaSpatial?.normalizeToolbarLayout?.();
+        return existing || null;
+      } catch (e) {
+        console.warn("[MozaikaMediaManager] VolumeMixer CustomizableUI fallback:", e);
+      }
+    }
+
+    let btn = doc.getElementById?.(TOOLBAR_VOLUME_BTN_ID);
+    if (!btn) {
+      const navTarget =
+        doc.getElementById?.("nav-bar-customization-target") ||
+        doc.getElementById?.("nav-bar") ||
+        doc.getElementById?.("navigator-toolbox");
+      if (!navTarget) return null;
+      btn = this._buildToolbarVolumeMixerButtonNode(doc, win);
+      if (btn) {
+        navTarget.appendChild?.(btn);
+        win.gMozaikaSpatial?.normalizeToolbarLayout?.();
+      }
+    }
+    return btn;
+  },
+
+  getVolumeMixerTabs(win) {
+    if (!win?.gBrowser?.tabs) return [];
+    const activeTab = win.gBrowser.selectedTab || null;
+    const rawTabs = Array.from(win.gBrowser.tabs);
+    const items = [];
+
+    rawTabs.forEach((tab, index) => {
+      if (!isTabLoaded(tab)) return;
+      const browser = tab.linkedBrowser;
+      const ctrl = browser?.browsingContext?.mediaController || null;
+      const isActiveMedia = isControllerControllable(ctrl);
+      const playbackState = ctrl ? formatPlaybackState(ctrl) : "none";
+      const isPlaying = playbackState === "playing" || Boolean(ctrl?.isPlaying);
+      const isAudible = Boolean(
+        isPlaying ||
+          ctrl?.isAudible ||
+          tab.soundPlaying ||
+          tab.hasAttribute?.("soundplaying") ||
+          browser?.audioPlaying
+      );
+      const isMuted = Boolean(
+        ctrl?.isMuted || tab.muted || tab.hasAttribute?.("muted") || browser?.audioMuted
+      );
+      const volume = this.getTabVolume(tab);
+      const uriSpec = String(browser?.currentURI?.spec || "").trim();
+      const host = extractDomainLabel(uriSpec) || "";
+      const title = String(
+        tab.getAttribute?.("label") || tab.label || browser?.contentTitle || host || "New Tab"
+      ).trim();
+
+      let rawFavicon = "";
+      try {
+        rawFavicon = String(tab.image || tab.getAttribute?.("image") || win.gBrowser?.getIcon?.(tab) || "").trim();
+      } catch (_) {}
+      const faviconDataUri = rawFavicon
+        ? normalizeArtworkUrlSync(rawFavicon, () => this.scheduleRefresh(40), this._testDeps)
+        : "";
+
+      const isCustomVolume = volume < 0.995 || isMuted;
+      const priority = isPlaying || isAudible ? 0 : isActiveMedia || isCustomVolume ? 1 : 2;
+      items.push({
+        key: this._getTabVolumeKey(tab),
+        index,
+        priority,
+        tab,
+        title,
+        host,
+        faviconDataUri,
+        volume,
+        volumePct: isMuted ? 0 : Math.round(volume * 100),
+        isMuted,
+        isPlaying,
+        isAudible,
+        hasMedia: isActiveMedia,
+        isSelected: tab === activeTab,
+        isCustomVolume,
+      });
+    });
+
+    items.sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      if (a.isSelected !== b.isSelected && a.priority === 2 && b.priority === 2) {
+        return a.isSelected ? -1 : 1;
+      }
+      return a.index - b.index;
+    });
+    return items;
+  },
+
+  _ensureVolumeMixerPanel(win) {
+    if (!win || this._destroyed || !win.document) return null;
+    const doc = win.document;
+    let state = this._volumeMixerPanelStates.get(win);
+    if (state?.panelEl) {
+      return state;
+    }
+
+    doc.getElementById?.(VOLUME_MIXER_PANEL_ID)?.remove?.();
+
+    const headingEl = createHtmlEl(doc, "span", {
+      className: "mozaika-vmx-heading",
+      textContent: "Volume Mixer",
+    });
+    const summaryEl = createHtmlEl(doc, "span", {
+      className: "mozaika-vmx-summary",
+      textContent: "All tabs",
+    });
+    const titleGroup = createHtmlEl(doc, "div", { className: "mozaika-vmx-title-group" }, [
+      headingEl,
+      summaryEl,
+    ]);
+    const resetIcon = createMediaSvg(doc, "reset", "mozaika-vmx-reset-svg");
+    const resetText = createHtmlEl(doc, "span", { textContent: "Reset all" });
+    const resetAllBtn = createHtmlEl(
+      doc,
+      "button",
+      {
+        type: "button",
+        className: "mozaika-vmx-reset-all",
+        title: "Reset every tab to 100% and unmute",
+      },
+      [resetIcon.svg, resetText]
+    );
+    const headerEl = createHtmlEl(doc, "div", { className: "mozaika-vmx-header" }, [
+      titleGroup,
+      resetAllBtn,
+    ]);
+
+    const listEl = createHtmlEl(doc, "div", { className: "mozaika-vmx-list" }, []);
+    const emptyEl = createHtmlEl(
+      doc,
+      "div",
+      { className: "mozaika-vmx-empty", hidden: true },
+      [
+        createHtmlEl(doc, "div", {
+          className: "mozaika-vmx-empty-title",
+          textContent: "No loaded tabs",
+        }),
+      ]
+    );
+
+    const shellEl = createHtmlEl(doc, "div", { className: "mozaika-vmx-shell" }, [
+      headerEl,
+      listEl,
+      emptyEl,
+    ]);
+
+    const panelEl = createXulEl(
+      doc,
+      "panel",
+      {
+        id: VOLUME_MIXER_PANEL_ID,
+        type: "arrow",
+        flip: "both",
+        noautofocus: "true",
+        consumeoutsideclicks: "true",
+        className: "panel-no-padding mozaika-volume-mixer-panel",
+      },
+      [shellEl]
+    );
+    if (!panelEl) return null;
+
+    const host = doc.getElementById?.("mainPopupSet") || doc.documentElement;
+    host?.appendChild?.(panelEl);
+
+    state = {
+      win,
+      panelEl,
+      shellEl,
+      summaryEl,
+      resetAllBtn,
+      listEl,
+      emptyEl,
+      rowMap: new Map(),
+      visible: false,
+      draggingKey: null,
+    };
+    this._volumeMixerPanelStates.set(win, state);
+
+    resetAllBtn.addEventListener?.("click", (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      this.resetAllTabVolumes(win);
+      this._renderVolumeMixerPanel(win);
+    });
+
+    panelEl.addEventListener?.("popupshown", () => {
+      state.visible = true;
+      this._renderVolumeMixerPanel(win);
+    });
+    panelEl.addEventListener?.("popuphidden", () => {
+      state.visible = false;
+      state.draggingKey = null;
+    });
+
+    return state;
+  },
+
+  _renderVolumeMixerPanel(win) {
+    const state = this._volumeMixerPanelStates.get(win);
+    if (!state) return;
+    const doc = win.document;
+    const tabs = this.getVolumeMixerTabs(win);
+
+    const playingCount = tabs.filter((t) => t.isPlaying || t.isAudible).length;
+    const customCount = tabs.filter((t) => t.isCustomVolume).length;
+    if (state.summaryEl) {
+      state.summaryEl.textContent =
+        playingCount > 0
+          ? `${playingCount} playing · ${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}`
+          : `${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}`;
+    }
+    if (state.resetAllBtn) {
+      state.resetAllBtn.disabled = customCount === 0;
+    }
+
+    if (state.emptyEl) state.emptyEl.hidden = tabs.length > 0;
+    if (state.listEl) state.listEl.hidden = tabs.length === 0;
+
+    if (state.draggingKey) {
+      for (const item of tabs) {
+        const entry = state.rowMap.get(item.key);
+        if (!entry || item.key === state.draggingKey) continue;
+        entry.sliderEl.value = String(item.volumePct);
+        entry.sliderEl.style?.setProperty?.("--mozaika-vmx-pct", `${item.volumePct}%`);
+        entry.pctBtn.textContent = item.isMuted ? "Muted" : `${item.volumePct}%`;
+        entry.muteBtn.setAttribute?.("data-muted", item.isMuted ? "true" : "false");
+      }
+      return;
+    }
+
+    state.rowMap.clear();
+    if (state.listEl) {
+      if (typeof state.listEl.replaceChildren === "function") {
+        state.listEl.replaceChildren();
+      } else {
+        state.listEl.textContent = "";
+      }
+    }
+
+    for (const item of tabs) {
+      const row = createHtmlEl(doc, "div", {
+        className: "mozaika-vmx-row",
+        "data-tab-key": item.key,
+        "data-playing": item.isPlaying || item.isAudible ? "true" : "false",
+        "data-muted": item.isMuted ? "true" : "false",
+        "data-selected": item.isSelected ? "true" : "false",
+      });
+
+      const faviconEl = item.faviconDataUri
+        ? createHtmlEl(doc, "img", {
+            className: "mozaika-vmx-favicon",
+            src: item.faviconDataUri,
+            alt: "",
+            draggable: "false",
+          })
+        : createHtmlEl(doc, "span", { className: "mozaika-vmx-favicon-fallback" });
+
+      const titleSpan = createHtmlEl(doc, "span", {
+        className: "mozaika-vmx-title",
+        textContent: item.title,
+      });
+      const textMetaChildren = [titleSpan];
+      if (item.host) {
+        textMetaChildren.push(
+          createHtmlEl(doc, "span", {
+            className: "mozaika-vmx-host",
+            textContent: item.host,
+          })
+        );
+      }
+      const tabTextCol = createHtmlEl(
+        doc,
+        "span",
+        { className: "mozaika-vmx-tab-meta" },
+        textMetaChildren
+      );
+
+      const tabBtn = createHtmlEl(
+        doc,
+        "button",
+        {
+          type: "button",
+          className: "mozaika-vmx-tab-btn",
+          title: `Switch to ${item.title}`,
+        },
+        [faviconEl, tabTextCol]
+      );
+
+      const rowTopChildren = [tabBtn];
+      if (item.isPlaying || item.isAudible) {
+        rowTopChildren.push(
+          createHtmlEl(doc, "span", {
+            className: "mozaika-vmx-badge",
+            textContent: "Playing",
+          })
+        );
+      } else if (item.hasMedia) {
+        rowTopChildren.push(
+          createHtmlEl(doc, "span", {
+            className: "mozaika-vmx-badge is-paused",
+            textContent: "Paused",
+          })
+        );
+      }
+
+      const pctBtn = createHtmlEl(doc, "button", {
+        type: "button",
+        className: "mozaika-vmx-pct",
+        textContent: item.isMuted ? "Muted" : `${item.volumePct}%`,
+        title: "Click to reset volume to 100%",
+      });
+      rowTopChildren.push(pctBtn);
+
+      const topRow = createHtmlEl(doc, "div", { className: "mozaika-vmx-row-top" }, rowTopChildren);
+
+      const muteIcon = createMediaSvg(
+        doc,
+        item.isMuted || item.volumePct === 0 ? "muteOn" : "muteOff",
+        "mozaika-vmx-mute-svg"
+      );
+      const muteBtn = createHtmlEl(
+        doc,
+        "button",
+        {
+          type: "button",
+          className: "mozaika-vmx-mute-btn",
+          "data-muted": item.isMuted ? "true" : "false",
+          "aria-label": item.isMuted ? "Unmute tab" : "Mute tab",
+          title: item.isMuted ? "Unmute tab" : "Mute tab",
+        },
+        [muteIcon.svg]
+      );
+
+      const sliderEl = createHtmlEl(doc, "input", {
+        type: "range",
+        className: "mozaika-vmx-slider",
+        min: "0",
+        max: "100",
+        step: "1",
+        value: String(item.volumePct),
+        "aria-label": `Volume for ${item.title}`,
+      });
+      sliderEl.style?.setProperty?.("--mozaika-vmx-pct", `${item.volumePct}%`);
+
+      const controlsRow = createHtmlEl(doc, "div", { className: "mozaika-vmx-row-controls" }, [
+        muteBtn,
+        sliderEl,
+      ]);
+
+      row.appendChild?.(topRow);
+      row.appendChild?.(controlsRow);
+      state.listEl?.appendChild?.(row);
+      state.rowMap.set(item.key, { row, sliderEl, pctBtn, muteBtn, muteIcon });
+
+      tabBtn.addEventListener?.("click", (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        try {
+          const spatial = win.gMozaikaSpatial;
+          if (
+            spatial &&
+            typeof spatial.getTabWorkspaceId === "function" &&
+            typeof spatial.getActiveWorkspaceId === "function" &&
+            typeof spatial.switchWorkspace === "function"
+          ) {
+            const tabWsId = spatial.getTabWorkspaceId(item.tab);
+            if (tabWsId && tabWsId !== spatial.getActiveWorkspaceId()) {
+              spatial.switchWorkspace(tabWsId, { selectedTabOverride: item.tab });
+            }
+          }
+          if (win.gBrowser && win.gBrowser.selectedTab !== item.tab) {
+            win.gBrowser.selectedTab = item.tab;
+          }
+          win.focus?.();
+        } catch (_) {}
+      });
+
+      muteBtn.addEventListener?.("click", (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        this.toggleTabMute(item.tab);
+      });
+
+      pctBtn.addEventListener?.("click", (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        this.resetTabVolume(item.tab);
+      });
+
+      const endRowDrag = () => {
+        if (state.draggingKey === item.key) {
+          state.draggingKey = null;
+          this._renderVolumeMixerPanel(win);
+        }
+        sliderEl.blur?.();
+      };
+      sliderEl.addEventListener?.("pointerdown", (e) => {
+        e?.stopPropagation?.();
+        state.draggingKey = item.key;
+      });
+      sliderEl.addEventListener?.("mousedown", (e) => {
+        e?.stopPropagation?.();
+        state.draggingKey = item.key;
+      });
+      sliderEl.addEventListener?.("input", () => {
+        state.draggingKey = item.key;
+        const val = Math.max(0, Math.min(100, Math.round(Number(sliderEl.value) || 0)));
+        sliderEl.style?.setProperty?.("--mozaika-vmx-pct", `${val}%`);
+        pctBtn.textContent = val === 0 ? "Muted" : `${val}%`;
+        row.setAttribute?.("data-muted", val === 0 ? "true" : "false");
+        muteBtn.setAttribute?.("data-muted", val === 0 ? "true" : "false");
+        muteIcon.path?.setAttribute?.(
+          "d",
+          val === 0 ? SIDEBAR_MEDIA_SVG_PATHS.muteOn : SIDEBAR_MEDIA_SVG_PATHS.muteOff
+        );
+        this.setTabVolume(item.tab, val / 100, { syncMute: true, refresh: true });
+      });
+      sliderEl.addEventListener?.("change", endRowDrag);
+      sliderEl.addEventListener?.("pointerup", endRowDrag);
+      sliderEl.addEventListener?.("mouseup", endRowDrag);
+    }
+  },
+
+  _syncVolumeMixerControls(win, snapshot) {
+    if (!win || win.closed || this._destroyed) return;
+    const doc = win.document;
+    const btn = doc?.getElementById?.(TOOLBAR_VOLUME_BTN_ID);
+    const tabs = Array.from(win.gBrowser?.tabs || []);
+    const hasCustom = tabs.some(
+      (t) =>
+        isTabLoaded(t) &&
+        (this.getTabVolume(t) < 0.995 || Boolean(t.muted || t.linkedBrowser?.audioMuted))
+    );
+    const isPlaying = Boolean(snapshot?.sources?.some?.((s) => s?.isPlaying));
+    if (btn) {
+      btn.setAttribute?.("data-has-custom-volume", hasCustom ? "true" : "false");
+      btn.setAttribute?.("data-playing", isPlaying ? "true" : "false");
+    }
+
+    const toolTrayBtn = doc?.getElementById?.("mozaika-tool-btn-mozaika-volume-mixer");
+    if (toolTrayBtn) {
+      toolTrayBtn.setAttribute?.("data-has-custom-volume", hasCustom ? "true" : "false");
+    }
+
+    const panelState = this._volumeMixerPanelStates.get(win);
+    if (
+      panelState &&
+      (panelState.visible ||
+        panelState.panelEl?.state === "open" ||
+        panelState.panelEl?.state === "showing")
+    ) {
+      this._renderVolumeMixerPanel(win);
+    }
+  },
+
+  openVolumeMixerPanel(win, anchorBtn = null) {
+    if (!win || this._destroyed) return false;
+    const state = this._ensureVolumeMixerPanel(win);
+    if (!state?.panelEl) return false;
+
+    const anchor =
+      anchorBtn ||
+      win.document?.getElementById?.(TOOLBAR_VOLUME_BTN_ID) ||
+      win.document?.getElementById?.("mozaika-tools-trigger-btn") ||
+      win.document?.getElementById?.(TOOLBAR_MEDIA_BTN_ID) ||
+      win.document?.getElementById?.("nav-bar");
+
+    state.visible = true;
+    this._renderVolumeMixerPanel(win);
+
+    const isInSidebar = Boolean(
+      anchor?.closest?.("#sidebar-main, #sidebar-container, #vertical-tabs") ||
+        anchor?.id === "mozaika-tools-trigger-btn" ||
+        anchor?.id === "mozaika-tool-btn-mozaika-volume-mixer"
+    );
+    const position = isInSidebar
+      ? win.document?.documentElement?.getAttribute?.("mozaika-sidebar-right") === "true"
+        ? "topleft topright"
+        : "topright topleft"
+      : "bottomright topright";
+    state.panelEl.openPopup?.(anchor, position, 0, isInSidebar ? 0 : 4, false, false);
+    return true;
+  },
+
+  closeVolumeMixerPanel(win) {
+    if (!win) return false;
+    const state = this._volumeMixerPanelStates.get(win);
+    if (!state?.panelEl) return false;
+    state.visible = false;
+    state.draggingKey = null;
+    state.panelEl.hidePopup?.();
+    return true;
+  },
+
+  toggleVolumeMixerPanel(win, anchorBtn = null) {
+    if (!win || this._destroyed) return false;
+    const state = this._ensureVolumeMixerPanel(win);
+    if (!state?.panelEl) return false;
+    const panel = state.panelEl;
+    const isOpen =
+      panel.state === "open" ||
+      panel.state === "showing" ||
+      panel.getAttribute?.("panelopen") === "true" ||
+      state.visible;
+    if (isOpen) {
+      this.closeVolumeMixerPanel(win);
+      return false;
+    }
+    return this.openVolumeMixerPanel(win, anchorBtn);
+  },
+
+  _destroyVolumeMixerPanel(win) {
+    const state = this._volumeMixerPanelStates.get(win);
+    if (state) {
+      state.visible = false;
+      state.draggingKey = null;
+      state.rowMap?.clear?.();
+      try {
+        state.panelEl?.remove?.();
+      } catch (_) {}
+      this._volumeMixerPanelStates.delete(win);
+    }
+    try {
+      const cui = getCustomizableUI(win, this._testDeps);
+      if (!cui) {
+        win?.document?.getElementById?.(TOOLBAR_VOLUME_BTN_ID)?.remove?.();
       }
     } catch (_) {}
   },

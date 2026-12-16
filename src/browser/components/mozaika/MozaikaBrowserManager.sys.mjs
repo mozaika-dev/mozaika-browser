@@ -112,7 +112,17 @@ export const MozaikaBrowserManager = {
     }
     this.registerNewTabActor();
     this.registerFarblingActor();
+    this.registerVolumeActor();
     this.initMediaIntegrations();
+
+    if (typeof Services?.tm?.idleDispatchToMainThread === "function") {
+      Services.tm.idleDispatchToMainThread(() => {
+        if (this._initialized && !this._isAutomationEnvironment()) {
+          this.ensureWindowsBrowserRegistration();
+          this.ensureDedicatedInstallProfileBinding();
+        }
+      });
+    }
 
     Services.obs.addObserver(this, "domwindowopened");
     Services.obs.addObserver(this, "browser-delayed-startup-finished");
@@ -521,7 +531,10 @@ export const MozaikaBrowserManager = {
     const railScalePct = Math.max(75, Math.min(135, Math.round(Number.isFinite(rawRailScale) ? rawRailScale : 100)));
     const rawHorizScale = getInt("mozaika.tabbar.horizontalScale", 100);
     const horizScalePct = Math.max(75, Math.min(130, Math.round(Number.isFinite(rawHorizScale) ? rawHorizScale : 100)));
+    const rawVertScale = getInt("mozaika.tabbar.verticalScale", 100);
+    const vertScalePct = Math.max(75, Math.min(130, Math.round(Number.isFinite(rawVertScale) ? rawVertScale : 100)));
     const rScale = railScalePct / 100;
+    const vScale = vertScalePct / 100;
     const hScale = (!verticalTabs && horizTabbarMode === "rail" ? railScalePct : horizScalePct) / 100;
     const railTile = Math.round(40 * rScale);
     const railPad = Math.max(6, Math.round(8 * rScale));
@@ -618,6 +631,17 @@ export const MozaikaBrowserManager = {
       root.style.setProperty("--mozaika-hrail-group-max-w", `${Math.round(84 * rScale)}px`);
       root.style.setProperty("--mozaika-hrail-group-hover-w", `${Math.round(148 * rScale)}px`);
       root.style.setProperty("--mozaika-hrail-close-badge", `${Math.max(13, Math.min(21, Math.round(16 * rScale)))}px`);
+      root.style.setProperty("--mozaika-vtab-scale", String(vScale));
+      root.style.setProperty("--mozaika-vtab-h", `${Math.round(36 * vScale)}px`);
+      root.style.setProperty("--mozaika-vtab-icon", `${Math.max(13, Math.min(22, Math.round(16 * vScale)))}px`);
+      root.style.setProperty("--mozaika-vtab-label", `${Math.max(11, Math.min(16, Math.round(13 * vScale * 10) / 10))}px`);
+      root.style.setProperty("--mozaika-vtab-close", `${Math.max(16, Math.min(24, Math.round(20 * vScale)))}px`);
+      root.style.setProperty("--mozaika-vtab-home-h", `${Math.max(26, Math.round(32 * vScale))}px`);
+      root.style.setProperty("--mozaika-vtab-folder-h", `${Math.max(26, Math.round(34 * vScale))}px`);
+      root.style.setProperty("--mozaika-vtab-folder-icon", `${Math.max(15, Math.min(24, Math.round(19 * vScale)))}px`);
+      root.style.setProperty("--mozaika-vtab-group-h", `${Math.max(24, Math.round(30 * vScale))}px`);
+      root.style.setProperty("--mozaika-vtab-group-label", `${Math.max(10.5, Math.min(15, Math.round(12 * vScale * 10) / 10))}px`);
+      root.style.setProperty("--mozaika-vtab-radius", `${Math.max(8, Math.min(15, Math.round(12 * vScale)))}px`);
     }
 
     const wsEnabled = getBool("mozaika.workspaces.enabled", true);
@@ -741,6 +765,7 @@ export const MozaikaBrowserManager = {
     const essentialsEnabled = getBool("mozaika.essentials.enabled", true);
     const essentialsCols = Math.max(2, Math.min(5, getInt("mozaika.essentials.columns", 3) || 3));
     const essentialsSize = getStr("mozaika.essentials.tileSize", "compact");
+    const essentialsShowLabels = getBool("mozaika.essentials.showLabels", true);
     const essentialsDormant = getStr("mozaika.essentials.dormantStyle", "tinted");
     if (essentialsEnabled) {
       root.setAttribute("mozaika-essentials-enabled", "true");
@@ -749,8 +774,16 @@ export const MozaikaBrowserManager = {
     }
     root.setAttribute("mozaika-essentials-cols", String(essentialsCols));
     root.setAttribute("mozaika-essentials-size", essentialsSize);
+    root.setAttribute("mozaika-essentials-show-labels", essentialsShowLabels ? "true" : "false");
     root.setAttribute("mozaika-essentials-dormant", essentialsDormant);
     root.style?.setProperty?.("--mozaika-essentials-cols", String(essentialsCols));
+
+    const rawActiveGlow = String(getStr("mozaika.tabbar.activeGlow", "favicon") || "favicon").toLowerCase();
+    const activeTabGlow =
+      rawActiveGlow === "accent" || rawActiveGlow === "neutral" || rawActiveGlow === "off"
+        ? rawActiveGlow
+        : "favicon";
+    root.setAttribute("mozaika-active-tab-glow", activeTabGlow);
 
     // 6. Scroll Profile Attribute
     const explicitScroll = getStr("mozaika.scrolling.profile", "");
@@ -861,6 +894,7 @@ export const MozaikaBrowserManager = {
           this.clearWindowBeforeLoaded(subject);
         }
       }
+      this.stampWindowTaskbarIdentity(subject);
       return;
     }
     if (topic === "nsPref:changed" && data === "mozaika.home.enabled") {
@@ -934,6 +968,62 @@ export const MozaikaBrowserManager = {
       }
       if (defBranch.getPrefType("mozaika.setup.completed") === Services.prefs.PREF_INVALID) {
         defBranch.setBoolPref("mozaika.setup.completed", false);
+      }
+      // Register tab bar & toolbar defaults on default branch so fresh installs & skipped setup match
+      for (const [prefName, defaultVal] of [
+        ["sidebar.verticalTabs", true],
+        ["sidebar.position_start", true],
+        ["mozaika.compact.sidebar", false],
+        ["mozaika.sidebar.collapsedRail", true],
+        ["mozaika.sidebar.railExpandOnHover", true],
+        ["mozaika.tabbar.horizontalAutoHide", false],
+        ["mozaika.sidebar.railShowSettings", true],
+        ["mozaika.sidebar.railShowWorkspaces", true],
+        ["mozaika.compact.topbar", true],
+        ["mozaika.urlbar.centered", true],
+        ["mozaika.toolbar.showBack", true],
+        ["mozaika.toolbar.showForward", true],
+        ["mozaika.toolbar.showReload", true],
+        ["mozaika.toolbar.showHome", true],
+        ["mozaika.toolbar.showSidebar", true],
+        ["mozaika.toolbar.showBookmarks", true],
+        ["mozaika.toolbar.showExtensions", true],
+        ["mozaika.toolbar.showDownloads", false],
+        ["mozaika.toolbar.showMedia", false],
+        ["mozaika.toolbar.showSplit", false],
+        ["mozaika.toolbar.showBirdseye", false],
+        ["mozaika.tabs.openBeforeUnloaded", false],
+      ]) {
+        if (defBranch.getPrefType(prefName) === Services.prefs.PREF_INVALID) {
+          defBranch.setBoolPref(prefName, defaultVal);
+        }
+      }
+      for (const [prefName, defaultVal] of [
+        ["mozaika.tabbar.position", "top"],
+        ["mozaika.tabbar.horizontalMode", "rail"],
+        ["mozaika.tabbar.activeGlow", "favicon"],
+        ["mozaika.sidebar.primaryTool", "history"],
+        ["mozaika.sidebar.railPrimaryTool", "mozaika-workspaces"],
+        ["mozaika.essentials.columns", "2"],
+        ["mozaika.essentials.dormantStyle", "monochrome"],
+        ["mozaika.essentials.drawerView", "grid"],
+        ["mozaika.essentials.maxVisible", "6"],
+        ["mozaika.essentials.tileSize", "large"],
+        ["mozaika.compact.topbarStyle", "floating"],
+      ]) {
+        if (defBranch.getPrefType(prefName) === Services.prefs.PREF_INVALID) {
+          defBranch.setStringPref(prefName, defaultVal);
+        }
+      }
+      for (const [prefName, defaultVal] of [
+        ["mozaika.sidebar.width", 223],
+        ["mozaika.tabbar.railScale", 120],
+        ["mozaika.tabbar.horizontalScale", 120],
+        ["mozaika.tabbar.verticalScale", 100],
+      ]) {
+        if (defBranch.getPrefType(prefName) === Services.prefs.PREF_INVALID) {
+          defBranch.setIntPref(prefName, defaultVal);
+        }
       }
       if (defBranch.getPrefType("mozaika.taskbar.mediaControls") === Services.prefs.PREF_INVALID) {
         defBranch.setBoolPref("mozaika.taskbar.mediaControls", true);
@@ -1284,8 +1374,12 @@ export const MozaikaBrowserManager = {
               DOMWindowCreated: { capture: true },
               DOMContentLoaded: { capture: true },
               pageshow: { capture: true },
+              pagehide: { capture: true },
               click: { capture: true },
               keydown: { capture: true },
+              focusin: { capture: true },
+              focusout: { capture: true },
+              blur: { capture: true },
             },
           },
           messageManagerGroups: ["browsers"],
@@ -1296,6 +1390,39 @@ export const MozaikaBrowserManager = {
       }
     } catch (e) {
       console.warn("[MozaikaBrowserManager] registerFarblingActor warning:", e);
+    }
+  },
+
+  registerVolumeActor() {
+    try {
+      if (typeof ChromeUtils !== "undefined" && ChromeUtils.registerWindowActor) {
+        if (ChromeUtils.unregisterWindowActor) {
+          try {
+            ChromeUtils.unregisterWindowActor("MozaikaVolume");
+          } catch (_) {}
+        }
+        ChromeUtils.registerWindowActor("MozaikaVolume", {
+          parent: {
+            esModuleURI:
+              "resource://mozaika/src/browser/components/media/MozaikaVolumeParent.sys.mjs",
+          },
+          child: {
+            esModuleURI:
+              "resource://mozaika/src/browser/components/media/MozaikaVolumeChild.sys.mjs",
+            events: {
+              DOMWindowCreated: { capture: true },
+              DOMContentLoaded: { capture: true },
+              pageshow: { capture: true },
+            },
+          },
+          messageManagerGroups: ["browsers"],
+          matches: ["*://*/*", "file://*/*"],
+          safeForUntrustedWebProcess: true,
+          allFrames: true,
+        });
+      }
+    } catch (e) {
+      console.warn("[MozaikaBrowserManager] registerVolumeActor warning:", e);
     }
   },
 
@@ -1340,6 +1467,17 @@ export const MozaikaBrowserManager = {
     win._mozaikaAttached = true;
     this.ensureWindowDOMHelpers(win);
     this.ensureWindowESModules(win);
+    win.gMozaikaDefaultBrowser = {
+      ensureRegistration: (opts) => this.ensureWindowsBrowserRegistration(opts),
+      getStatus: () => this.getDefaultBrowserStatus(),
+      isDefault: () => this.isMozaikaDefaultBrowser(),
+      openSettings: () => this.openDefaultBrowserSettings(),
+      makeDefault: () => this.openDefaultBrowserSettings(),
+      stampWindow: (targetWin) => this.stampWindowTaskbarIdentity(targetWin || win),
+    };
+    if (win.gBrowserInit?.delayedStartupFinished) {
+      this.stampWindowTaskbarIdentity(win);
+    }
     const hotReload = this.isHotReloadEnabled();
     for (const rel of CORE_MODULES) {
       try {
@@ -1394,5 +1532,534 @@ export const MozaikaBrowserManager = {
     } else if (targetWin.gBrowser) {
       targetWin.gBrowser.addTrustedTab("about:preferences#mozaika", { inBackground: false });
     }
+  },
+
+  _isAutomationEnvironment() {
+    try {
+      if (typeof Cu !== "undefined" && Cu.isInAutomation) return true;
+      if (Services?.env?.exists?.("MOZAIKA_NO_DEFAULT_REG") && Services.env.get("MOZAIKA_NO_DEFAULT_REG") === "1") {
+        return true;
+      }
+      const marionette = Cc?.["@mozilla.org/remote/marionette;1"]?.getService?.(Ci.nsIMarionette);
+      if (marionette?.running) return true;
+    } catch (_) {}
+    return false;
+  },
+
+  resolveMozaikaLauncherExe() {
+    try {
+      const rootDir = this._resolveMozaikaRootDir();
+      if (rootDir) {
+        const rootExe = rootDir.clone();
+        rootExe.append("mozaika.exe");
+        if (rootExe.exists() && rootExe.isFile()) return rootExe.path;
+      }
+    } catch (_) {}
+    try {
+      let cur = Services?.dirsvc?.get?.("GreD", Ci.nsIFile);
+      for (let i = 0; i < 4 && cur; i++) {
+        const probe = cur.clone();
+        probe.append("mozaika.exe");
+        // Prefer outer launcher (not .runtime/firefox-dev/mozaika.exe or mozaika-core/mozaika.exe if outer exists)
+        if (i >= 1 && probe.exists() && probe.isFile()) {
+          return probe.path;
+        }
+        cur = cur.parent;
+      }
+      const greDir = Services?.dirsvc?.get?.("GreD", Ci.nsIFile);
+      if (greDir) {
+        const moz = greDir.clone();
+        moz.append("mozaika.exe");
+        if (moz.exists() && moz.isFile()) return moz.path;
+        const fx = greDir.clone();
+        fx.append("firefox.exe");
+        if (fx.exists() && fx.isFile()) return fx.path;
+      }
+    } catch (_) {}
+    return "";
+  },
+
+  _readHKCUString(subkey, valueName = "") {
+    if (typeof Cc === "undefined" || !Cc["@mozilla.org/windows-registry-key;1"]) return "";
+    const key = Cc["@mozilla.org/windows-registry-key;1"].createInstance(Ci.nsIWindowsRegKey);
+    try {
+      key.open(Ci.nsIWindowsRegKey.ROOT_KEY_CURRENT_USER, subkey, Ci.nsIWindowsRegKey.ACCESS_READ);
+      if (key.hasValue(valueName)) {
+        return String(key.readStringValue(valueName) || "");
+      }
+    } catch (_) {
+    } finally {
+      try { key.close(); } catch (_) {}
+    }
+    return "";
+  },
+
+  _writeHKCUValue(subkey, valueName, value, isInt = false) {
+    if (typeof Cc === "undefined" || !Cc["@mozilla.org/windows-registry-key;1"]) return false;
+    const key = Cc["@mozilla.org/windows-registry-key;1"].createInstance(Ci.nsIWindowsRegKey);
+    try {
+      key.create(
+        Ci.nsIWindowsRegKey.ROOT_KEY_CURRENT_USER,
+        subkey,
+        Ci.nsIWindowsRegKey.ACCESS_WRITE
+      );
+      if (isInt) {
+        key.writeIntValue(valueName, Number(value) || 0);
+      } else {
+        key.writeStringValue(valueName, String(value ?? ""));
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      try { key.close(); } catch (_) {}
+    }
+  },
+
+  _deleteHKCUTree(subkey) {
+    if (typeof Cc === "undefined" || !Cc["@mozilla.org/windows-registry-key;1"]) return;
+    const stack = [subkey];
+    const postOrder = [];
+    while (stack.length) {
+      const cur = stack.pop();
+      postOrder.push(cur);
+      const k = Cc["@mozilla.org/windows-registry-key;1"].createInstance(Ci.nsIWindowsRegKey);
+      try {
+        k.open(Ci.nsIWindowsRegKey.ROOT_KEY_CURRENT_USER, cur, Ci.nsIWindowsRegKey.ACCESS_READ);
+        for (let i = 0; i < k.childCount; i++) {
+          stack.push(`${cur}\\${k.getChildName(i)}`);
+        }
+      } catch (_) {
+      } finally {
+        try { k.close(); } catch (_) {}
+      }
+    }
+    for (let i = postOrder.length - 1; i >= 0; i--) {
+      const full = postOrder[i];
+      const slash = full.lastIndexOf("\\");
+      if (slash <= 0) continue;
+      const parentPath = full.slice(0, slash);
+      const childName = full.slice(slash + 1);
+      const pk = Cc["@mozilla.org/windows-registry-key;1"].createInstance(Ci.nsIWindowsRegKey);
+      try {
+        pk.open(Ci.nsIWindowsRegKey.ROOT_KEY_CURRENT_USER, parentPath, Ci.nsIWindowsRegKey.ACCESS_WRITE);
+        pk.removeChild(childName);
+      } catch (_) {
+      } finally {
+        try { pk.close(); } catch (_) {}
+      }
+    }
+  },
+
+  _cleanupStaleRuntimeStartMenuEntries(rootDirPath) {
+    if (!rootDirPath || typeof Cc === "undefined" || !Cc["@mozilla.org/windows-registry-key;1"]) return;
+    const normRoot = rootDirPath.replace(/[\\/]+$/, "").toLowerCase();
+    const devPrefix = `${normRoot}\\.runtime\\firefox-dev`;
+    const corePrefix = `${normRoot}\\mozaika-core`;
+    const matchesOwnRuntime = (val) => {
+      const lower = String(val || "").toLowerCase();
+      return lower.includes(devPrefix) || lower.includes(corePrefix);
+    };
+
+    const staleNames = [];
+    const smKey = Cc["@mozilla.org/windows-registry-key;1"].createInstance(Ci.nsIWindowsRegKey);
+    try {
+      smKey.open(
+        Ci.nsIWindowsRegKey.ROOT_KEY_CURRENT_USER,
+        "Software\\Clients\\StartMenuInternet",
+        Ci.nsIWindowsRegKey.ACCESS_READ
+      );
+      for (let i = 0; i < smKey.childCount; i++) {
+        const name = smKey.getChildName(i);
+        if (!/^Firefox-/i.test(name)) continue;
+        const icon = this._readHKCUString(`Software\\Clients\\StartMenuInternet\\${name}\\Capabilities`, "ApplicationIcon");
+        const cmd = this._readHKCUString(`Software\\Clients\\StartMenuInternet\\${name}\\shell\\open\\command`, "");
+        if (matchesOwnRuntime(icon) || matchesOwnRuntime(cmd)) {
+          staleNames.push(name);
+        }
+      }
+    } catch (_) {
+    } finally {
+      try { smKey.close(); } catch (_) {}
+    }
+
+    for (const keyName of staleNames) {
+      this._deleteHKCUTree(`Software\\Clients\\StartMenuInternet\\${keyName}`);
+      const regKey = Cc["@mozilla.org/windows-registry-key;1"].createInstance(Ci.nsIWindowsRegKey);
+      try {
+        regKey.open(Ci.nsIWindowsRegKey.ROOT_KEY_CURRENT_USER, "Software\\RegisteredApplications", Ci.nsIWindowsRegKey.ACCESS_WRITE);
+        if (regKey.hasValue(keyName)) regKey.removeValue(keyName);
+      } catch (_) {
+      } finally {
+        try { regKey.close(); } catch (_) {}
+      }
+      const suffix = keyName.slice(8);
+      for (const prefix of ["FirefoxURL-", "FirefoxHTML-", "FirefoxPDF-"]) {
+        this._deleteHKCUTree(`Software\\Classes\\${prefix}${suffix}`);
+      }
+    }
+  },
+
+  ensureWindowsBrowserRegistration({ force = false } = {}) {
+    try {
+      if (Services?.appinfo?.OS && Services.appinfo.OS !== "WINNT") return false;
+      if (typeof Cc === "undefined" || !Cc["@mozilla.org/windows-registry-key;1"]) return false;
+      const exePath = this.resolveMozaikaLauncherExe();
+      if (!exePath) return false;
+
+      const rootDir = this._resolveMozaikaRootDir();
+      if (rootDir?.path) {
+        this._cleanupStaleRuntimeStartMenuEntries(rootDir.path);
+      }
+
+      const iconRef = `${exePath},0`;
+      const openCmd = `"${exePath}"`;
+      const openUrlCmd = `"${exePath}" -url "%1"`;
+
+      if (!force) {
+        const curCap = this._readHKCUString("Software\\RegisteredApplications", "Mozaika Browser");
+        const curIcon = this._readHKCUString("Software\\Clients\\StartMenuInternet\\MozaikaBrowser\\Capabilities", "ApplicationIcon");
+        const curUrl = this._readHKCUString("Software\\Classes\\MozaikaURL\\shell\\open\\command", "");
+        const curHtml = this._readHKCUString("Software\\Classes\\MozaikaHTML\\shell\\open\\command", "");
+        const curPdf = this._readHKCUString("Software\\Classes\\MozaikaPDF\\shell\\open\\command", "");
+        if (
+          curCap === "Software\\Clients\\StartMenuInternet\\MozaikaBrowser\\Capabilities" &&
+          curIcon === iconRef &&
+          curUrl === openUrlCmd &&
+          curHtml === openUrlCmd &&
+          curPdf === openUrlCmd
+        ) {
+          return true;
+        }
+      }
+
+      this._writeHKCUValue(
+        "Software\\RegisteredApplications",
+        "Mozaika Browser",
+        "Software\\Clients\\StartMenuInternet\\MozaikaBrowser\\Capabilities"
+      );
+
+      const clientRoot = "Software\\Clients\\StartMenuInternet\\MozaikaBrowser";
+      this._writeHKCUValue(clientRoot, "", "Mozaika Browser");
+      this._writeHKCUValue(clientRoot, "LocalizedString", "Mozaika Browser");
+      this._writeHKCUValue(`${clientRoot}\\DefaultIcon`, "", iconRef);
+      this._writeHKCUValue(`${clientRoot}\\shell\\open\\command`, "", openCmd);
+      this._writeHKCUValue(`${clientRoot}\\InstallInfo`, "IconsVisible", 1, true);
+      this._writeHKCUValue(`${clientRoot}\\InstallInfo`, "HideIconsCommand", openCmd);
+      this._writeHKCUValue(`${clientRoot}\\InstallInfo`, "ShowIconsCommand", openCmd);
+      this._writeHKCUValue(`${clientRoot}\\InstallInfo`, "ReinstallCommand", openCmd);
+
+      const capsRoot = `${clientRoot}\\Capabilities`;
+      this._writeHKCUValue(capsRoot, "ApplicationName", "Mozaika Browser");
+      this._writeHKCUValue(capsRoot, "ApplicationDescription", "Mozaika Browser — 2D Spatial & Material You Web Browser");
+      this._writeHKCUValue(capsRoot, "ApplicationIcon", iconRef);
+      this._writeHKCUValue(`${capsRoot}\\Startmenu`, "StartMenuInternet", "MozaikaBrowser");
+
+      for (const scheme of ["http", "https", "mailto"]) {
+        this._writeHKCUValue(`${capsRoot}\\URLAssociations`, scheme, "MozaikaURL");
+      }
+
+      const htmlExts = [".avif", ".htm", ".html", ".mhtml", ".shtml", ".svg", ".webp", ".xht", ".xhtml"];
+      for (const ext of htmlExts) {
+        this._writeHKCUValue(`${capsRoot}\\FileAssociations`, ext, "MozaikaHTML");
+      }
+      this._writeHKCUValue(`${capsRoot}\\FileAssociations`, ".pdf", "MozaikaPDF");
+
+      for (const [progId, label, isUrl] of [
+        ["MozaikaURL", "Mozaika URL", true],
+        ["MozaikaHTML", "Mozaika HTML Document", false],
+        ["MozaikaPDF", "Mozaika PDF Document", false],
+      ]) {
+        const pKey = `Software\\Classes\\${progId}`;
+        this._writeHKCUValue(pKey, "", label);
+        this._writeHKCUValue(pKey, "FriendlyTypeName", label);
+        if (isUrl) this._writeHKCUValue(pKey, "URL Protocol", "");
+        this._writeHKCUValue(pKey, "EditFlags", 2, true);
+        this._writeHKCUValue(`${pKey}\\DefaultIcon`, "", iconRef);
+        this._writeHKCUValue(`${pKey}\\shell\\open\\command`, "", openUrlCmd);
+      }
+
+      const appKey = "Software\\Classes\\Applications\\mozaika.exe";
+      this._writeHKCUValue(appKey, "FriendlyAppName", "Mozaika Browser");
+      this._writeHKCUValue(`${appKey}\\DefaultIcon`, "", iconRef);
+      this._writeHKCUValue(`${appKey}\\shell\\open\\command`, "", openUrlCmd);
+      for (const ext of htmlExts) {
+        this._writeHKCUValue(`${appKey}\\SupportedTypes`, ext, "");
+        this._writeHKCUValue(`Software\\Classes\\${ext}\\OpenWithProgids`, "MozaikaHTML", "");
+      }
+      this._writeHKCUValue(`${appKey}\\SupportedTypes`, ".pdf", "");
+      this._writeHKCUValue("Software\\Classes\\.pdf\\OpenWithProgids", "MozaikaPDF", "");
+
+      return true;
+    } catch (e) {
+      console.warn("[MozaikaBrowserManager] ensureWindowsBrowserRegistration warning:", e);
+      return false;
+    }
+  },
+
+  _readUserChoiceProgId(baseSubkey) {
+    for (const leaf of ["UserChoiceLatest\\ProgId", "UserChoice"]) {
+      const fullKey = `${baseSubkey}\\${leaf}`;
+      for (const valName of ["ProgId", "ProgID"]) {
+        const v = this._readHKCUString(fullKey, valName);
+        if (v) return v;
+      }
+    }
+    return "";
+  },
+
+  getDefaultBrowserStatus() {
+    const exePath = this.resolveMozaikaLauncherExe();
+    const isWin = !Services?.appinfo?.OS || Services.appinfo.OS === "WINNT";
+    if (!isWin || typeof Cc === "undefined" || !Cc["@mozilla.org/windows-registry-key;1"]) {
+      return {
+        supported: false,
+        registered: false,
+        isDefault: false,
+        isHtmlDefault: false,
+        isPdfDefault: false,
+        httpProgId: "",
+        httpsProgId: "",
+        exePath,
+      };
+    }
+
+    const registered = Boolean(
+      this._readHKCUString("Software\\RegisteredApplications", "Mozaika Browser") &&
+      this._readHKCUString("Software\\Classes\\MozaikaURL\\shell\\open\\command", "") &&
+      this._readHKCUString("Software\\Classes\\MozaikaHTML\\shell\\open\\command", "")
+    );
+    const httpProgId = this._readUserChoiceProgId(
+      "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http"
+    );
+    const httpsProgId = this._readUserChoiceProgId(
+      "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https"
+    );
+    const htmlProgId = this._readUserChoiceProgId(
+      "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.html"
+    );
+    const pdfProgId = this._readUserChoiceProgId(
+      "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pdf"
+    );
+
+    const isMozaikaUrl = (id) => /^MozaikaURL\b/i.test(String(id || "").trim());
+    const isDefault = isMozaikaUrl(httpProgId) && isMozaikaUrl(httpsProgId);
+    const isHtmlDefault = /^MozaikaHTML\b/i.test(String(htmlProgId || "").trim());
+    const isPdfDefault = /^MozaikaPDF\b/i.test(String(pdfProgId || "").trim());
+
+    return {
+      supported: true,
+      registered,
+      isDefault,
+      isHtmlDefault,
+      isPdfDefault,
+      httpProgId,
+      httpsProgId,
+      exePath,
+    };
+  },
+
+  isMozaikaDefaultBrowser() {
+    try {
+      return Boolean(this.getDefaultBrowserStatus().isDefault);
+    } catch (_) {
+      return false;
+    }
+  },
+
+  _runMozaikaLauncherHelper(args) {
+    try {
+      if (Services?.appinfo?.OS && Services.appinfo.OS !== "WINNT") return false;
+      if (typeof Cc === "undefined" || !Cc["@mozilla.org/file/local;1"] || !Cc["@mozilla.org/process/util;1"]) {
+        return false;
+      }
+      const exePath = this.resolveMozaikaLauncherExe();
+      if (!exePath) return false;
+      const lowerExe = exePath.toLowerCase();
+      // Only invoke outer Mozaika launcher (never Gecko's inner firefox.exe / mozaika.exe runtime)
+      if (
+        !lowerExe.endsWith("\\mozaika.exe") ||
+        lowerExe.includes("\\.runtime\\") ||
+        lowerExe.includes("\\mozaika-core\\")
+      ) {
+        return false;
+      }
+      const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+      file.initWithPath(exePath);
+      if (!file.exists() || !file.isFile()) return false;
+      const proc = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
+      proc.init(file);
+      const list = Array.isArray(args) ? args.map((a) => String(a)) : [];
+      if (typeof proc.runwAsync === "function") {
+        proc.runwAsync(list, list.length, null, false);
+      } else if (typeof proc.runAsync === "function") {
+        proc.runAsync(list, list.length, null, false);
+      } else {
+        proc.run(false, list, list.length);
+      }
+      return true;
+    } catch (e) {
+      console.warn("[MozaikaBrowserManager] _runMozaikaLauncherHelper warning:", e);
+      return false;
+    }
+  },
+
+  stampWindowTaskbarIdentity(win) {
+    try {
+      if (!win || win.closed) return false;
+      if (Services?.appinfo?.OS && Services.appinfo.OS !== "WINNT") return false;
+      const baseWin = win.docShell?.treeOwner?.QueryInterface?.(Ci.nsIBaseWindow);
+      const nativeHandle = String(baseWin?.nativeHandle || "").trim();
+      if (!nativeHandle || nativeHandle === "0" || nativeHandle === "0x0") return false;
+      return this._runMozaikaLauncherHelper(["--stamp-window", nativeHandle]);
+    } catch (e) {
+      console.warn("[MozaikaBrowserManager] stampWindowTaskbarIdentity warning:", e);
+      return false;
+    }
+  },
+
+  _isCanonicalMozaikaProfilePath(profilePath) {
+    if (!profilePath) return false;
+    const norm = String(profilePath).replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+    if (!norm || norm.includes("\\temp\\") || norm.includes("\\mozilla\\firefox\\profiles\\")) {
+      return false;
+    }
+    const rootPath = String(this._resolveMozaikaRootDir()?.path || "")
+      .replace(/\//g, "\\")
+      .replace(/\\+$/, "")
+      .toLowerCase();
+    if (rootPath) {
+      if (norm === `${rootPath}\\.dev-profile` || norm === `${rootPath}\\profile`) {
+        return true;
+      }
+    }
+    if (norm.endsWith("\\mozaika\\profile") || norm.endsWith("\\mozaika\\.dev-profile")) {
+      return true;
+    }
+    return false;
+  },
+
+  /**
+   * Bind this Gecko installation's dedicated install hash (`[Install<HASH>]` in
+   * profiles.ini & installs.ini) to Mozaika's active profile directory so even
+   * when Windows 11 Taskbar pinning launches `.runtime\firefox-dev\mozaika.exe`
+   * (or `mozaika-core\mozaika.exe`) with zero `-profile` flags, Gecko opens the
+   * user's real Mozaika profile instead of a blank stock profile.
+   */
+  ensureDedicatedInstallProfileBinding({ targetProfileDir = null } = {}) {
+    try {
+      if (typeof Cc === "undefined" || !Cc["@mozilla.org/toolkit/profile-service;1"]) {
+        return false;
+      }
+      const profileFile = targetProfileDir || Services?.dirsvc?.get?.("ProfD", Ci.nsIFile);
+      if (!profileFile?.path || (typeof profileFile.exists === "function" && !profileFile.exists())) {
+        return false;
+      }
+      if (!this._isCanonicalMozaikaProfilePath(profileFile.path)) {
+        return false;
+      }
+
+      const normTarget = String(profileFile.path).replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+      const tps = Cc["@mozilla.org/toolkit/profile-service;1"].getService(Ci.nsIToolkitProfileService);
+      const curDefaultPath = String(tps.defaultProfile?.rootDir?.path || "")
+        .replace(/\//g, "\\")
+        .replace(/\\+$/, "")
+        .toLowerCase();
+      if (curDefaultPath === normTarget) {
+        return true;
+      }
+
+      let targetProfile = null;
+      try {
+        if (typeof tps.getProfileByDir === "function") {
+          targetProfile = tps.getProfileByDir(profileFile);
+        }
+      } catch (_) {}
+
+      if (!targetProfile && tps.profiles) {
+        for (const p of tps.profiles) {
+          const pPath = String(p?.rootDir?.path || "")
+            .replace(/\//g, "\\")
+            .replace(/\\+$/, "")
+            .toLowerCase();
+          if (pPath === normTarget) {
+            targetProfile = p;
+            break;
+          }
+        }
+      }
+
+      if (!targetProfile) {
+        let installHash = "";
+        try {
+          installHash =
+            Cc["@mozilla.org/xre/directory-provider;1"]
+              ?.getService?.(Ci.nsIXREDirProvider)
+              ?.getInstallHash?.() || "";
+        } catch (_) {}
+        const baseName = installHash
+          ? `mozaika-${String(installHash).slice(0, 8).toLowerCase()}`
+          : "mozaika-default";
+        let candidateName = baseName;
+        let idx = 2;
+        while (true) {
+          let exists = false;
+          try {
+            exists = Boolean(tps.getProfileByName?.(candidateName));
+          } catch (_) {
+            exists = false;
+          }
+          if (!exists) break;
+          candidateName = `${baseName}-${idx++}`;
+        }
+        targetProfile = tps.createProfile(profileFile, candidateName, "mozaika");
+      }
+
+      if (!targetProfile) return false;
+      tps.defaultProfile = targetProfile;
+      tps.flush();
+      return true;
+    } catch (e) {
+      console.warn("[MozaikaBrowserManager] ensureDedicatedInstallProfileBinding warning:", e);
+      return false;
+    }
+  },
+
+  openDefaultBrowserSettings() {
+    try {
+      this.ensureWindowsBrowserRegistration();
+      if (this._runMozaikaLauncherHelper(["--open-default-apps"])) {
+        return true;
+      }
+      const eps = Cc?.["@mozilla.org/uriloader/external-protocol-service;1"]?.getService?.(
+        Ci.nsIExternalProtocolService
+      );
+      if (eps) {
+        const deepUri = Services.io.newURI("ms-settings:defaultapps?registeredAppUser=Mozaika%20Browser");
+        const fallbackUri = Services.io.newURI("ms-settings:defaultapps");
+        if (typeof eps.getProtocolHandlerInfo === "function") {
+          const handler = eps.getProtocolHandlerInfo("ms-settings");
+          if (handler && typeof handler.launchWithURI === "function") {
+            try {
+              handler.launchWithURI(deepUri);
+              return true;
+            } catch (_) {
+              handler.launchWithURI(fallbackUri);
+              return true;
+            }
+          }
+        }
+        try {
+          eps.loadURI(deepUri, null);
+          return true;
+        } catch (_) {
+          eps.loadURI(fallbackUri, null);
+          return true;
+        }
+      }
+    } catch (e) {
+      console.warn("[MozaikaBrowserManager] openDefaultBrowserSettings warning:", e);
+    }
+    return false;
   },
 };

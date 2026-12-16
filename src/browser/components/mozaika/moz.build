@@ -19,6 +19,8 @@ EXTRA_JS_MODULES += [
     "../farbling/MozaikaFarblingChild.sys.mjs",
     "../media/MozaikaMediaManager.sys.mjs",
     "../media/MozaikaMediaTaskbar.sys.mjs",
+    "../media/MozaikaVolumeParent.sys.mjs",
+    "../media/MozaikaVolumeChild.sys.mjs",
 ]
 
 JAR_MANIFESTS += [

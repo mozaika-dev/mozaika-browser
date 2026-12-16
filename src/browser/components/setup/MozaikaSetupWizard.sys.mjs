@@ -46,6 +46,7 @@ const THEME_VARIANTS = [
   { id: "vibrant", label: "Vibrant" },
   { id: "expressive", label: "Expressive" },
   { id: "neutral", label: "Neutral" },
+  { id: "lighter", label: "Lighter" },
 ];
 
 const LAYOUT_POSITIONS = [
@@ -121,6 +122,7 @@ export class MozaikaSetupWizard {
     this._isOpen = false;
     this._stepIndex = 0;
     this._boundKeyDown = this._onKeyDown.bind(this);
+    this._boundSizeModeChange = this._syncWindowMaxButton.bind(this);
   }
 
   get isOpen() {
@@ -219,14 +221,30 @@ export class MozaikaSetupWizard {
   destroy() {
     try {
       this.win.removeEventListener("keydown", this._boundKeyDown, true);
+      this.win.removeEventListener("sizemodechange", this._boundSizeModeChange);
     } catch (_) {}
     this.doc.getElementById?.("mozaika-setup-overlay")?.remove?.();
     this._isOpen = false;
   }
 
+  _syncWindowMaxButton() {
+    const maxBtn = this.doc.getElementById?.("mozaika-setup-win-max");
+    if (!maxBtn) return;
+    const isMax = this.win.windowState === this.win.STATE_MAXIMIZED;
+    maxBtn.setAttribute("aria-label", isMax ? "Restore" : "Maximize");
+    maxBtn.title = isMax ? "Restore" : "Maximize";
+    this.setHTML(
+      maxBtn,
+      isMax
+        ? '<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.6"/><path d="M3.8 3.5V2.2c0-.33.27-.6.6-.6h5.4c.33 0 .6.27.6.6v5.4c0 .33-.27.6-.6.6H8.5"/></svg>'
+        : '<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.8" y="1.8" width="8.4" height="8.4" rx="0.8"/></svg>'
+    );
+  }
+
   _getBrandLogoUri() {
+    const iconMode = String(this.getPrefString("mozaika.theme.iconMode", "auto")).trim().toLowerCase();
     const isDark = this.doc.documentElement?.getAttribute?.("mozaika-theme-dark") !== "false";
-    const variant = isDark ? "dark" : "light";
+    const variant = iconMode === "dark" ? "dark" : iconMode === "light" ? "light" : (isDark ? "dark" : "light");
     return `resource://mozaika/branding/mozaika-${variant}-128.png`;
   }
 
@@ -382,6 +400,20 @@ export class MozaikaSetupWizard {
     this.setHTML(
       overlay,
       `
+      <div class="mozaika-setup-windowbar" id="mozaika-setup-windowbar">
+        <div class="mozaika-setup-window-drag" aria-hidden="true"></div>
+        <div class="mozaika-setup-window-controls" role="group" aria-label="Window controls">
+          <button type="button" class="mozaika-setup-win-btn" id="mozaika-setup-win-min" title="Minimize" aria-label="Minimize">
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><line x1="1.5" y1="6" x2="10.5" y2="6"/></svg>
+          </button>
+          <button type="button" class="mozaika-setup-win-btn" id="mozaika-setup-win-max" title="Maximize" aria-label="Maximize">
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.8" y="1.8" width="8.4" height="8.4" rx="0.8"/></svg>
+          </button>
+          <button type="button" class="mozaika-setup-win-btn mozaika-setup-win-close" id="mozaika-setup-win-close" title="Close" aria-label="Close">
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M2.2 2.2 9.8 9.8M9.8 2.2 2.2 9.8"/></svg>
+          </button>
+        </div>
+      </div>
       <div class="mozaika-setup-frame">
         <header class="mozaika-setup-header">
           <div class="mozaika-setup-brand">
@@ -407,6 +439,33 @@ export class MozaikaSetupWizard {
     );
 
     host.appendChild(overlay);
+
+    this.doc.getElementById("mozaika-setup-win-min")?.addEventListener("click", () => {
+      try { this.win.minimize?.(); } catch (_) {}
+    });
+    this.doc.getElementById("mozaika-setup-win-max")?.addEventListener("click", () => {
+      try {
+        if (this.win.windowState === this.win.STATE_MAXIMIZED) {
+          this.win.restore?.();
+        } else {
+          this.win.maximize?.();
+        }
+        this._syncWindowMaxButton();
+      } catch (_) {}
+    });
+    this.doc.getElementById("mozaika-setup-win-close")?.addEventListener("click", () => {
+      try {
+        if (typeof this.win.BrowserCommands?.tryToCloseWindow === "function") {
+          this.win.BrowserCommands.tryToCloseWindow();
+        } else {
+          this.win.close?.();
+        }
+      } catch (_) {}
+    });
+    try {
+      this.win.addEventListener("sizemodechange", this._boundSizeModeChange);
+    } catch (_) {}
+    this._syncWindowMaxButton();
 
     this.doc.getElementById("mozaika-setup-skip")?.addEventListener("click", () => {
       this.finish();

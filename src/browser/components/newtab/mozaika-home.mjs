@@ -118,6 +118,7 @@ const VARIANTS = [
   { id: "vibrant", name: "Vibrant" },
   { id: "expressive", name: "Expressive" },
   { id: "neutral", name: "Neutral" },
+  { id: "lighter", name: "Lighter" },
 ];
 
 // ============================================================================
@@ -1326,7 +1327,7 @@ function applyTheme(theme) {
       backdropImg = document.createElement("img");
       backdropImg.id = "mozaika-home-backdrop-img";
       backdropImg.alt = "";
-      backdropImg.decoding = "sync";
+      backdropImg.decoding = "async";
       backdropImg.loading = "eager";
       backdropHost.appendChild(backdropImg);
       dom.backdropImg = backdropImg;

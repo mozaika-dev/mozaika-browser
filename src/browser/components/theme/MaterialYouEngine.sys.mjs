@@ -327,6 +327,145 @@ function buildMonochromeScheme(kind = "black", isDark = true) {
   };
 }
 
+function buildLighterScheme(seedHex, isDark = true) {
+  const seedHct = x.fromInt(Wt(normalizeHex(seedHex, "#818cf8")));
+  const hue = seedHct.hue;
+  const srcChroma = seedHct.chroma;
+
+  // Soft pastel accents with crisp contrast separation across all surfaces & interactive containers
+  const priChroma = srcChroma < 4 ? srcChroma : Math.max(20, Math.min(40, srcChroma * 0.68));
+  const secChroma = srcChroma < 4 ? srcChroma : Math.max(12, Math.min(24, srcChroma * 0.38));
+  const terChroma = srcChroma < 4 ? srcChroma : Math.max(18, Math.min(36, srcChroma * 0.6));
+  const neuChroma = srcChroma < 4 ? srcChroma : Math.min(10, Math.max(5, srcChroma * 0.18));
+  const nVarChroma = srcChroma < 4 ? srcChroma : Math.min(15, Math.max(7, srcChroma * 0.25));
+
+  const priPal = b.fromHueAndChroma(hue, priChroma);
+  const secPal = b.fromHueAndChroma(hue, secChroma);
+  const terPal = b.fromHueAndChroma((hue + 48) % 360, terChroma);
+  const neuPal = b.fromHueAndChroma(hue, neuChroma);
+  const nVarPal = b.fromHueAndChroma(hue, nVarChroma);
+  const hex = (pal, tone) => I(pal.tone(tone));
+
+  if (isDark) {
+    return {
+      primary: hex(priPal, 92),
+      onPrimary: hex(priPal, 10),
+      primaryContainer: hex(priPal, 36),
+      onPrimaryContainer: hex(priPal, 98),
+      secondary: hex(secPal, 88),
+      onSecondary: hex(secPal, 12),
+      secondaryContainer: hex(secPal, 33),
+      onSecondaryContainer: hex(secPal, 98),
+      tertiary: hex(terPal, 90),
+      onTertiary: hex(terPal, 12),
+      tertiaryContainer: hex(terPal, 36),
+      onTertiaryContainer: hex(terPal, 98),
+      surface: hex(neuPal, 13),
+      onSurface: hex(neuPal, 98),
+      surfaceVariant: hex(nVarPal, 28),
+      onSurfaceVariant: hex(nVarPal, 90),
+      surfaceDim: hex(neuPal, 10),
+      surfaceBright: hex(neuPal, 34),
+      surfaceContainerLowest: hex(neuPal, 9),
+      surfaceContainerLow: hex(neuPal, 16),
+      surfaceContainer: hex(neuPal, 20),
+      surfaceContainerHigh: hex(neuPal, 25),
+      surfaceContainerHighest: hex(neuPal, 30),
+      outline: hex(nVarPal, 72),
+      outlineVariant: hex(nVarPal, 42),
+      shadow: "#000000",
+      scrim: "#000000",
+      inverseSurface: hex(neuPal, 94),
+      inverseOnSurface: hex(neuPal, 16),
+      inversePrimary: hex(priPal, 36),
+    };
+  }
+  return {
+    primary: hex(priPal, 38),
+    onPrimary: hex(priPal, 100),
+    primaryContainer: hex(priPal, 93),
+    onPrimaryContainer: hex(priPal, 14),
+    secondary: hex(secPal, 40),
+    onSecondary: hex(secPal, 100),
+    secondaryContainer: hex(secPal, 91),
+    onSecondaryContainer: hex(secPal, 14),
+    tertiary: hex(terPal, 38),
+    onTertiary: hex(terPal, 100),
+    tertiaryContainer: hex(terPal, 93),
+    onTertiaryContainer: hex(terPal, 14),
+    surface: hex(neuPal, 99),
+    onSurface: hex(neuPal, 10),
+    surfaceVariant: hex(nVarPal, 90),
+    onSurfaceVariant: hex(nVarPal, 26),
+    surfaceDim: hex(neuPal, 89),
+    surfaceBright: hex(neuPal, 100),
+    surfaceContainerLowest: hex(neuPal, 100),
+    surfaceContainerLow: hex(neuPal, 97),
+    surfaceContainer: hex(neuPal, 94),
+    surfaceContainerHigh: hex(neuPal, 90),
+    surfaceContainerHighest: hex(neuPal, 86),
+    outline: hex(nVarPal, 46),
+    outlineVariant: hex(nVarPal, 74),
+    shadow: "#000000",
+    scrim: "#000000",
+    inverseSurface: hex(neuPal, 18),
+    inverseOnSurface: hex(neuPal, 97),
+    inversePrimary: hex(priPal, 86),
+  };
+}
+
+function buildLighterMonochromeScheme(kind = "black", isDark = true) {
+  const base = buildMonochromeScheme(kind, isDark);
+  if (isDark) {
+    return {
+      ...base,
+      primary: "#ffffff",
+      onPrimary: "#09090b",
+      primaryContainer: "#444450",
+      onPrimaryContainer: "#ffffff",
+      secondary: "#f4f4f5",
+      onSecondary: "#09090b",
+      secondaryContainer: "#3c3c47",
+      onSecondaryContainer: "#ffffff",
+      surface: "#1e1e24",
+      onSurface: "#fafafa",
+      surfaceVariant: "#34343e",
+      onSurfaceVariant: "#e4e4ec",
+      surfaceDim: "#17171c",
+      surfaceBright: "#42424d",
+      surfaceContainerLowest: "#141419",
+      surfaceContainerLow: "#24242b",
+      surfaceContainer: "#2b2b33",
+      surfaceContainerHigh: "#33333d",
+      surfaceContainerHighest: "#3d3d48",
+      outline: "#9898a6",
+      outlineVariant: "#50505d",
+    };
+  }
+  return {
+    ...base,
+    primary: "#27272a",
+    onPrimary: "#ffffff",
+    primaryContainer: "#ededf4",
+    onPrimaryContainer: "#09090b",
+    secondary: "#3f3f46",
+    onSecondary: "#ffffff",
+    secondaryContainer: "#e6e6ee",
+    onSecondaryContainer: "#09090b",
+    surface: "#ffffff",
+    onSurface: "#09090b",
+    surfaceVariant: "#e8e8f0",
+    onSurfaceVariant: "#3f3f46",
+    surfaceContainerLowest: "#ffffff",
+    surfaceContainerLow: "#f8f8fb",
+    surfaceContainer: "#f1f1f6",
+    surfaceContainerHigh: "#e8e8f0",
+    surfaceContainerHighest: "#dedee8",
+    outline: "#6b6b78",
+    outlineVariant: "#c8c8d4",
+  };
+}
+
 ye.isMonochromeSeed = (hex) => {
   const clean = normalizeHex(hex, "");
   return clean === "#000000" || clean === "#ffffff";
@@ -337,6 +476,7 @@ ye.generateM3Schemes = (seedHex = "#818cf8", isDark = true, contrastLevel = 0) =
   if (clean === "#000000" || clean === "#ffffff") {
     const kind = clean === "#000000" ? "black" : "white";
     const base = buildMonochromeScheme(kind, Boolean(isDark));
+    const lighterMono = buildLighterMonochromeScheme(kind, Boolean(isDark));
     return {
       seedHex: clean,
       isDark: Boolean(isDark),
@@ -346,10 +486,15 @@ ye.generateM3Schemes = (seedHex = "#818cf8", isDark = true, contrastLevel = 0) =
         vibrant: { ...base },
         expressive: { ...base },
         neutral: { ...base },
+        lighter: { ...lighterMono },
       },
     };
   }
-  return _origGenerateM3Schemes(seedHex, isDark, contrastLevel);
+  const result = _origGenerateM3Schemes(seedHex, isDark, contrastLevel);
+  if (result?.variants) {
+    result.variants.lighter = buildLighterScheme(clean, Boolean(isDark));
+  }
+  return result;
 };
 
 export{x as Hct,ye as MaterialYouEngine,It as QuantizerCelebi,rt as Score,b as TonalPalette};

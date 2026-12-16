@@ -53,9 +53,38 @@ export function buildAmbientGradient(scheme) {
 // Dark / Light Brand Logo Switcher (In-Browser UI + Live Win32 Taskbar Icon)
 // ============================================================================
 
-export function getBrandLogoUriForTheme(isDark = true, size = 64) {
-  const variant = isDark ? "dark" : "light";
-  const allowed = [16, 24, 32, 48, 64, 128, 256];
+export const MOZAIKA_ICON_MODE_PREF = "mozaika.theme.iconMode";
+
+export function normalizeBrandIconMode(mode) {
+  const clean = String(mode || "").trim().toLowerCase();
+  return clean === "dark" || clean === "light" || clean === "auto" ? clean : "auto";
+}
+
+export function resolveBrandIconVariant(isDark = true, iconMode = "auto") {
+  const mode = normalizeBrandIconMode(iconMode);
+  if (mode === "dark") return "dark";
+  if (mode === "light") return "light";
+  return isDark ? "dark" : "light";
+}
+
+export function getBrandIconModePref(winOrPrefs = null) {
+  try {
+    const prefs =
+      winOrPrefs?.getStringPref
+        ? winOrPrefs
+        : winOrPrefs?.Services?.prefs ||
+          winOrPrefs?.gMozaikaSpatial?.getServices?.()?.prefs ||
+          (typeof Services !== "undefined" ? Services.prefs : null);
+    if (prefs?.getStringPref) {
+      return normalizeBrandIconMode(prefs.getStringPref(MOZAIKA_ICON_MODE_PREF, "auto"));
+    }
+  } catch (_) {}
+  return "auto";
+}
+
+export function getBrandLogoUriForTheme(isDark = true, size = 64, iconMode = "auto") {
+  const variant = resolveBrandIconVariant(isDark, iconMode);
+  const allowed = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512];
   const sz = allowed.includes(Number(size)) ? Number(size) : 64;
   return `resource://mozaika/branding/mozaika-${variant}-${sz}.png`;
 }
@@ -273,13 +302,18 @@ async function _applyWin32ModeIconNow(win, variant, token) {
   return true;
 }
 
-export function syncDynamicWindowIcon(win, isDark = true, { immediate = false } = {}) {
+export function syncDynamicWindowIcon(win, isDark = true, { immediate = false, iconMode = null } = {}) {
   if (!win || win.closed) return null;
   const dark = Boolean(isDark);
-  const variant = dark ? "dark" : "light";
-  const logoUri = getBrandLogoUriForTheme(dark, 64);
+  const resolvedMode = normalizeBrandIconMode(iconMode || getBrandIconModePref(win));
+  const variant = resolveBrandIconVariant(dark, resolvedMode);
+  const logoUri = getBrandLogoUriForTheme(dark, 64, resolvedMode);
   win.__mozaikaDynamicTabIconUri = logoUri;
+  win.__mozaikaBrandIconVariant = variant;
+  win.__mozaikaBrandIconMode = resolvedMode;
   try {
+    win.document?.documentElement?.setAttribute?.("mozaika-brand-icon", variant);
+    win.document?.documentElement?.setAttribute?.("mozaika-brand-icon-mode", resolvedMode);
     win.document?.documentElement?.style?.setProperty?.(
       "--mozaika-brand-logo-url",
       `url("${logoUri}")`
@@ -361,7 +395,7 @@ export function sanitizeWorkspaceThemeOverride(raw) {
     } else if (key === "source") {
       out.source = val === "accent" ? "accent" : "wallpaper";
     } else if (key === "variant") {
-      if (["tonalSpot", "vibrant", "expressive", "neutral"].includes(String(val))) {
+      if (["tonalSpot", "vibrant", "expressive", "neutral", "lighter"].includes(String(val))) {
         out.variant = String(val);
       }
     } else if (key === "appearanceMode") {
@@ -474,6 +508,7 @@ export function buildStartupThemeSnapshot({ prefs = null, win = null, engine = n
       ? wsOverride.customWallpaperData
       : getStr("mozaika.theme.wallpaperData", "");
   const appearanceMode = wsOverride?.appearanceMode || getStr("mozaika.theme.appearance", "dark");
+  const iconMode = normalizeBrandIconMode(getStr(MOZAIKA_ICON_MODE_PREF, "auto"));
   const blurEnabled =
     wsOverride && typeof wsOverride.blurEnabled === "boolean"
       ? wsOverride.blurEnabled
@@ -624,6 +659,7 @@ export function buildStartupThemeSnapshot({ prefs = null, win = null, engine = n
     cssVars,
     oklabVars,
     ambientGradient,
+    iconMode,
     surface: scheme?.surface || (isDark ? "#131318" : "#fbf8ff"),
     lwt,
     home: {
@@ -650,12 +686,20 @@ export function applyThemeSnapshotToWindow(win, snapshot) {
   if (snapshot.mode === "firefox") {
     root.setAttribute("mozaika-theme-mode", "firefox");
     root.setAttribute("mozaika-theme-dark", snapshot.isDark ? "true" : "false");
+    root.removeAttribute("mozaika-theme-variant");
     root.removeAttribute("mozaika-blur-ui");
+    try {
+      syncDynamicWindowIcon(win, Boolean(snapshot.isDark), {
+        immediate: true,
+        iconMode: snapshot.iconMode,
+      });
+    } catch (_) {}
     return;
   }
 
   root.setAttribute("mozaika-theme-mode", "materialYou");
   root.setAttribute("mozaika-theme-dark", snapshot.isDark ? "true" : "false");
+  root.setAttribute("mozaika-theme-variant", snapshot.variant || "tonalSpot");
 
   if (root.style?.setProperty) {
     for (const [k, v] of Object.entries(snapshot.cssVars || {})) {
@@ -724,7 +768,10 @@ export function applyThemeSnapshotToWindow(win, snapshot) {
   }
 
   try {
-    syncDynamicWindowIcon(win, Boolean(snapshot.isDark), { immediate: true });
+    syncDynamicWindowIcon(win, Boolean(snapshot.isDark), {
+      immediate: true,
+      iconMode: snapshot.iconMode,
+    });
   } catch (_) {}
 }
 
@@ -770,9 +817,11 @@ export class MozaikaThemeManager {
     this.customWallpaperData = this.spatial.getPrefString("mozaika.theme.wallpaperData", "");
     this.customWallpaperName = this.spatial.getPrefString("mozaika.theme.wallpaperName", "");
     this._customDataUriCache = { url: "", dataUri: "" };
+    this._customDataUriCacheMap = new Map();
     this._customDataUriCallbacks = new Set();
     this._customDataUriPendingUrl = "";
     this.appearanceMode = this.spatial.getPrefString("mozaika.theme.appearance", "dark");
+    this.iconMode = normalizeBrandIconMode(this.spatial.getPrefString(MOZAIKA_ICON_MODE_PREF, "auto"));
     this.blurEnabled = this.spatial.getPrefBool("mozaika.theme.blur", true);
     this.blurIntensity = this.spatial.getPrefString("mozaika.theme.blurIntensity", "balanced");
     const defaultBlurPct =
@@ -810,6 +859,7 @@ export class MozaikaThemeManager {
       { id: "vibrant", name: "Vibrant", desc: "Punchy, saturated accents" },
       { id: "expressive", name: "Expressive", desc: "Artistic hue shifts" },
       { id: "neutral", name: "Neutral", desc: "Calm, muted minimalism" },
+      { id: "lighter", name: "Lighter", desc: "Soft pastel accents & lighter surfaces" },
     ];
 
     this.COLOR_PALETTES = [
@@ -910,6 +960,83 @@ export class MozaikaThemeManager {
       this.spatial?.getPrefString?.("mozaika.workspaces.active", MOZAIKA_DEFAULT_WORKSPACE_ID) ||
       MOZAIKA_DEFAULT_WORKSPACE_ID;
     return _normalizeWorkspaceId(raw);
+  }
+
+  getWallpaperEffectsMap() {
+    try {
+      const raw = this.spatial?.getPrefString?.("mozaika.wallpaper.effectsByWorkspace", "") || "";
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  _normalizeWallpaperEffectConfig(raw = {}) {
+    const eff = String(raw?.effect ?? raw?.wallpaperEffect ?? "none").trim().toLowerCase();
+    const intensity = String(raw?.intensity ?? raw?.wallpaperEffectIntensity ?? "medium").trim().toLowerCase();
+    const size = String(raw?.size ?? raw?.wallpaperEffectSize ?? "medium").trim().toLowerCase();
+    const wind = String(raw?.wind ?? raw?.wallpaperEffectWind ?? "breeze").trim().toLowerCase();
+    return {
+      effect: ["none", "snowfall"].includes(eff) ? eff : "none",
+      intensity: ["light", "medium", "heavy", "storm"].includes(intensity) ? intensity : "medium",
+      size: ["small", "medium", "large"].includes(size) ? size : "medium",
+      wind: ["calm", "breeze", "gust", "storm"].includes(wind) ? wind : "breeze",
+    };
+  }
+
+  getWallpaperEffectForWorkspace(wsId = null) {
+    const cleanWsId = _normalizeWorkspaceId(wsId || this.getActiveWorkspaceId());
+    const map = this.getWallpaperEffectsMap();
+    if (Object.prototype.hasOwnProperty.call(map, cleanWsId) && map[cleanWsId] && typeof map[cleanWsId] === "object") {
+      return this._normalizeWallpaperEffectConfig(map[cleanWsId]);
+    }
+    // Legacy global prefs apply ONLY to the default space (or when workspaces are disabled),
+    // never leaking Snowfall onto other Spaces that did not enable it.
+    const wsEnabled = typeof this.spatial?.isWorkspacesEnabled === "function"
+      ? this.spatial.isWorkspacesEnabled()
+      : true;
+    if (!wsEnabled || cleanWsId === MOZAIKA_DEFAULT_WORKSPACE_ID) {
+      return this._normalizeWallpaperEffectConfig({
+        effect: this.spatial?.getPrefString?.("mozaika.wallpaper.effect", "none") || "none",
+        intensity: this.spatial?.getPrefString?.("mozaika.wallpaper.effectIntensity", "medium") || "medium",
+        size: this.spatial?.getPrefString?.("mozaika.wallpaper.effectSize", "medium") || "medium",
+        wind: this.spatial?.getPrefString?.("mozaika.wallpaper.effectWind", "breeze") || "breeze",
+      });
+    }
+    return this._normalizeWallpaperEffectConfig({ effect: "none" });
+  }
+
+  setWallpaperEffect(patch = {}, { targetWorkspaceId = null, persist = true } = {}) {
+    if (this._destroyed) return null;
+    const cleanWsId = _normalizeWorkspaceId(targetWorkspaceId || this.getActiveWorkspaceId());
+    const current = this.getWallpaperEffectForWorkspace(cleanWsId);
+    const next = this._normalizeWallpaperEffectConfig({
+      effect: patch?.effect ?? patch?.wallpaperEffect ?? current.effect,
+      intensity: patch?.intensity ?? patch?.wallpaperEffectIntensity ?? current.intensity,
+      size: patch?.size ?? patch?.wallpaperEffectSize ?? current.size,
+      wind: patch?.wind ?? patch?.wallpaperEffectWind ?? current.wind,
+    });
+    const map = this.getWallpaperEffectsMap();
+    map[cleanWsId] = next;
+    this.withSuppressedPrefObserver(() => {
+      this.spatial?.setPrefString?.("mozaika.wallpaper.effectsByWorkspace", JSON.stringify(map));
+      if (cleanWsId === MOZAIKA_DEFAULT_WORKSPACE_ID) {
+        this.spatial?.setPrefString?.("mozaika.wallpaper.effect", next.effect);
+        this.spatial?.setPrefString?.("mozaika.wallpaper.effectIntensity", next.intensity);
+        this.spatial?.setPrefString?.("mozaika.wallpaper.effectSize", next.size);
+        this.spatial?.setPrefString?.("mozaika.wallpaper.effectWind", next.wind);
+      }
+    });
+    if (persist) {
+      this.persistPrefsImmediately();
+    }
+    this._notifyNewTabThemeUpdated(cleanWsId);
+    try {
+      this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+    } catch (_) {}
+    return next;
   }
 
   getGlobalThemeState() {
@@ -1089,6 +1216,7 @@ export class MozaikaThemeManager {
       "--mozaika-blur-intensity-pct": `${pct}%`,
     };
     const ambientGradient = this.buildAmbientGradient(scheme);
+    const wsEffect = this.getWallpaperEffectForWorkspace(state.workspaceId);
 
     return {
       ...state,
@@ -1096,6 +1224,10 @@ export class MozaikaThemeManager {
       effectiveSeed,
       hasPersistentBackdrop,
       wallpaperUrl,
+      wallpaperEffect: wsEffect.effect,
+      wallpaperEffectIntensity: wsEffect.intensity,
+      wallpaperEffectSize: wsEffect.size,
+      wallpaperEffectWind: wsEffect.wind,
       scheme,
       cssVars: {
         ...cssVars,
@@ -1184,10 +1316,13 @@ export class MozaikaThemeManager {
       const cu = this.getChromeUtils();
       if (!cu || typeof cu.importESModule !== "function") return;
       const mod = cu.importESModule("resource://mozaika/src/browser/components/newtab/MozaikaNewTabParent.sys.mjs");
-      if (mod?.MozaikaNewTabParent && typeof mod.collectThemePayload === "function") {
-        const targetWs = _normalizeWorkspaceId(wsId || this.getActiveWorkspaceId());
-        const payload = mod.collectThemePayload(this.win, targetWs);
-        mod.MozaikaNewTabParent.broadcast("ThemeUpdated", payload);
+      const targetWs = wsId ? _normalizeWorkspaceId(wsId) : null;
+      if (typeof mod?.broadcastThemeForWorkspace === "function") {
+        void mod.broadcastThemeForWorkspace(this.win, targetWs, { force: false });
+      } else if (mod?.MozaikaNewTabParent && typeof mod.collectThemePayload === "function") {
+        const resolvedWs = targetWs || this.getActiveWorkspaceId();
+        const payload = mod.collectThemePayload(this.win, resolvedWs);
+        mod.MozaikaNewTabParent.broadcast("ThemeUpdated", payload, { workspaceId: resolvedWs });
       }
     } catch (_) {}
   }
@@ -1284,13 +1419,108 @@ export class MozaikaThemeManager {
     return true;
   }
 
-  onWorkspaceSwitched(wsId = null) {
+  getWorkspaceWallpaperPreview(wsId = null) {
+    const cleanWsId = _normalizeWorkspaceId(wsId || this.getActiveWorkspaceId());
+    const isDefault = cleanWsId === MOZAIKA_DEFAULT_WORKSPACE_ID;
+    const override = !isDefault ? this.getWorkspaceThemeOverride(cleanWsId) : null;
+    const state = this.getEffectiveThemeState(cleanWsId);
+
+    // Check legacy per-space wallpaper pref as well as workspace theme override / inherited default theme
+    let legacyWsWp = null;
+    if (!isDefault) {
+      try {
+        const rawWsWp = this.spatial?.getPrefString?.(
+          `${MOZAIKA_WORKSPACE_WALLPAPER_PREF_PREFIX}${cleanWsId}`,
+          ""
+        );
+        if (rawWsWp) {
+          const parsed = JSON.parse(rawWsWp);
+          if (parsed && typeof parsed === "object") legacyWsWp = parsed;
+        }
+      } catch (_) {}
+    }
+
+    const resolveWallpaperFields = (wpId, customPhoto, srcMode, themeMode = state.mode) => {
+      if (themeMode === "firefox") {
+        return { hasWallpaper: false, wallpaperUrl: "", solidColor: "" };
+      }
+      const photo = String(customPhoto || "").trim();
+      const solid = this.getSolidWallpaperById(wpId);
+      const builtin = this.BUILTIN_WALLPAPERS?.[wpId] || null;
+      const legacyWp = this.WALLPAPERS?.find?.((w) => w.id === wpId) || null;
+      const imageFileUrl = builtin?.file || legacyWp?.file || "";
+      if (photo && (wpId === "custom" || (!solid && srcMode === "wallpaper"))) {
+        const cached = this._customDataUriCacheMap?.get?.(photo);
+        return { hasWallpaper: true, wallpaperUrl: cached || photo, solidColor: "" };
+      }
+      if (imageFileUrl && srcMode === "wallpaper") {
+        return { hasWallpaper: true, wallpaperUrl: imageFileUrl, solidColor: "" };
+      }
+      if (solid && (srcMode === "wallpaper" || String(wpId || "").startsWith("solid-"))) {
+        return { hasWallpaper: true, wallpaperUrl: "", solidColor: solid.color };
+      }
+      return { hasWallpaper: false, wallpaperUrl: "", solidColor: "" };
+    };
+
+    let resolved = { hasWallpaper: false, wallpaperUrl: "", solidColor: "" };
+    if (legacyWsWp && (legacyWsWp.wallpaperUrl || legacyWsWp.wallpaperId)) {
+      resolved = resolveWallpaperFields(
+        legacyWsWp.wallpaperId || state.wallpaperId,
+        legacyWsWp.wallpaperUrl || "",
+        "wallpaper",
+        "materialYou"
+      );
+    } else if (override) {
+      // Custom-themed space: show its wallpaper if it uses one; if accent/color-only with no custom photo, show space color
+      const ownPhoto = Object.prototype.hasOwnProperty.call(override, "customWallpaperData")
+        ? override.customWallpaperData
+        : override.wallpaperId === "custom"
+          ? state.customWallpaperData
+          : "";
+      const ownWpId = override.wallpaperId || (ownPhoto ? "custom" : "");
+      if (ownPhoto || ownWpId) {
+        resolved = resolveWallpaperFields(
+          ownWpId,
+          ownPhoto,
+          override.source || state.source,
+          override.mode || state.mode
+        );
+      }
+    } else {
+      // Default space OR space inheriting the default theme: show the effective/inherited wallpaper if one is set
+      resolved = resolveWallpaperFields(state.wallpaperId, state.customWallpaperData, state.source, state.mode);
+    }
+
+    return {
+      workspaceId: cleanWsId,
+      hasWallpaper: resolved.hasWallpaper,
+      wallpaperUrl: resolved.wallpaperUrl,
+      solidColor: resolved.solidColor,
+      seedHex: override?.seedHex || state.seedHex || "",
+      hasCustomSpaceTheme: Boolean(override),
+      isDark: this._resolveDarkForAppearanceMode(state.appearanceMode),
+    };
+  }
+
+  onWorkspaceSwitched(wsId = null, { deferNonVisual = false } = {}) {
     if (this._destroyed) return;
     const cleanWsId = _normalizeWorkspaceId(wsId || this.getActiveWorkspaceId());
     this.syncFromPrefs(cleanWsId);
     this._syncAppearancePrefsForMode(this.appearanceMode);
-    this.applyTheme();
-    this._notifyNewTabThemeUpdated(cleanWsId);
+    this.applyTheme({ deferNonVisual });
+    if (deferNonVisual && typeof this.win?.setTimeout === "function") {
+      if (this._deferredWsNotifyTimer) {
+        try { this.win.clearTimeout(this._deferredWsNotifyTimer); } catch (_) {}
+      }
+      this._deferredWsNotifyTimer = this.win.setTimeout(() => {
+        this._deferredWsNotifyTimer = null;
+        if (!this._destroyed) {
+          this._notifyNewTabThemeUpdated(cleanWsId);
+        }
+      }, 240);
+    } else {
+      this._notifyNewTabThemeUpdated(cleanWsId);
+    }
   }
 
   syncFromPrefs(wsId = null) {
@@ -1306,11 +1536,17 @@ export class MozaikaThemeManager {
     this.wallpaperId = effective.wallpaperId;
     this.customWallpaperData = effective.customWallpaperData;
     this.customWallpaperName = effective.customWallpaperName;
-    if (!this.customWallpaperData || this._customDataUriCache?.url !== this.customWallpaperData) {
+    if (this.customWallpaperData && this._customDataUriCacheMap?.has?.(this.customWallpaperData)) {
+      this._customDataUriCache = {
+        url: this.customWallpaperData,
+        dataUri: this._customDataUriCacheMap.get(this.customWallpaperData),
+      };
+    } else if (!this.customWallpaperData || this._customDataUriCache?.url !== this.customWallpaperData) {
       this._customDataUriCache = { url: "", dataUri: "" };
     }
     this.paletteId = this.wallpaperId;
     this.appearanceMode = effective.appearanceMode;
+    this.iconMode = normalizeBrandIconMode(this.spatial.getPrefString(MOZAIKA_ICON_MODE_PREF, "auto"));
     this.blurEnabled = effective.blurEnabled;
     this.blurIntensity = effective.blurIntensity;
     this.blurIntensityPercent = effective.blurIntensityPercent;
@@ -1637,6 +1873,11 @@ export class MozaikaThemeManager {
     const raw = String(this.customWallpaperData || "");
     if (!raw) return "";
     if (!raw.startsWith("file://")) return raw;
+    if (this._customDataUriCacheMap?.has?.(raw)) {
+      const cached = this._customDataUriCacheMap.get(raw);
+      this._customDataUriCache = { url: raw, dataUri: cached };
+      return cached;
+    }
     if (this._customDataUriCache?.url === raw && this._customDataUriCache.dataUri) {
       return this._customDataUriCache.dataUri;
     }
@@ -1704,6 +1945,13 @@ export class MozaikaThemeManager {
       }
       const dataUri = `data:${mime};base64,${btoa(binary)}`;
       this._customDataUriCache = { url: fileUrl, dataUri };
+      if (this._customDataUriCacheMap) {
+        if (this._customDataUriCacheMap.size >= 12) {
+          const oldest = this._customDataUriCacheMap.keys().next().value;
+          if (oldest !== undefined) this._customDataUriCacheMap.delete(oldest);
+        }
+        this._customDataUriCacheMap.set(fileUrl, dataUri);
+      }
       if (this._customDataUriPendingUrl === fileUrl) {
         this._customDataUriPendingUrl = "";
       }
@@ -1879,6 +2127,16 @@ export class MozaikaThemeManager {
           surfaceContainer: isDark ? "#201f21" : "#f1edef",
           secondaryContainer: isDark ? "#46464f" : "#e3e1ec",
         },
+        lighter: {
+          ...base,
+          primary: isDark ? "#d8e2ff" : "#4b6096",
+          primaryContainer: isDark ? "#4e5d8c" : "#eef2ff",
+          secondaryContainer: isDark ? "#535872" : "#edf0fa",
+          surface: isDark ? "#22232c" : "#fcfcff",
+          surfaceContainer: isDark ? "#30323f" : "#f3f4fb",
+          surfaceContainerHigh: isDark ? "#3b3d4c" : "#eceef8",
+          surfaceContainerHighest: isDark ? "#464959" : "#e5e8f4",
+        },
       },
     };
   }
@@ -1911,7 +2169,7 @@ export class MozaikaThemeManager {
     return `radial-gradient(circle at 16% 18%, ${pCont} 0%, transparent 56%), radial-gradient(circle at 84% 82%, ${tCont} 0%, transparent 58%), radial-gradient(circle at 75% 15%, ${sCont} 0%, transparent 48%), linear-gradient(135deg, ${pCont} 0%, ${surf} 52%, ${tCont} 100%)`;
   }
 
-  applyTheme() {
+  applyTheme({ deferNonVisual = false } = {}) {
     if (this._destroyed) return;
     const root = this.doc.documentElement;
     if (!root) return;
@@ -1919,6 +2177,7 @@ export class MozaikaThemeManager {
     if (this.mode === "firefox") {
       root.setAttribute("mozaika-theme-mode", "firefox");
       root.setAttribute("mozaika-theme-dark", this.isDark ? "true" : "false");
+      root.removeAttribute("mozaika-theme-variant");
       root.removeAttribute("mozaika-theme");
       root.removeAttribute("mozaika-blur-ui");
       root.removeAttribute("mozaika-blur-intensity");
@@ -1947,7 +2206,9 @@ export class MozaikaThemeManager {
       root.style?.removeProperty?.("--mozaika-window-backdrop");
       this.clearWallpaper();
       try {
-        this.dynamicIconDataUri = syncDynamicWindowIcon(this.win, this.isDark);
+        this.dynamicIconDataUri = syncDynamicWindowIcon(this.win, this.isDark, {
+          iconMode: this.iconMode,
+        });
         this.spatial?.syncAllInternalTabFavicons?.();
       } catch (_) {}
       try {
@@ -1970,6 +2231,7 @@ export class MozaikaThemeManager {
 
     root.setAttribute("mozaika-theme-mode", "materialYou");
     root.setAttribute("mozaika-theme-dark", this.isDark ? "true" : "false");
+    root.setAttribute("mozaika-theme-variant", this.variant || "tonalSpot");
 
     const engine = this.getEngine();
     const seed = this.getEffectiveSeed();
@@ -2113,28 +2375,45 @@ export class MozaikaThemeManager {
       });
     }
 
-    try {
-      this.dynamicIconDataUri = syncDynamicWindowIcon(this.win, this.isDark);
-      this.spatial?.syncAllInternalTabFavicons?.();
-    } catch (_) {}
+    const runPostThemeSync = () => {
+      if (this._destroyed) return;
+      try {
+        this.dynamicIconDataUri = syncDynamicWindowIcon(this.win, this.isDark, {
+          iconMode: this.iconMode,
+        });
+        this.spatial?.syncAllInternalTabFavicons?.();
+      } catch (_) {}
 
-    try {
-      this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
-    } catch (_) {}
+      try {
+        this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+      } catch (_) {}
 
-    try {
-      this.spatial?.syncOpenTabsPickerThemes?.();
-    } catch (_) {}
+      try {
+        this.spatial?.syncOpenTabsPickerThemes?.();
+      } catch (_) {}
 
-    try {
-      const snapshot = buildStartupThemeSnapshot({
-        prefs: svc?.prefs,
-        win: this.win,
-        engine,
-        workspaceId: this.getActiveWorkspaceId(),
-      });
-      publishStartupThemeSnapshot(snapshot);
-    } catch (_) {}
+      try {
+        const snapshot = buildStartupThemeSnapshot({
+          prefs: svc?.prefs,
+          win: this.win,
+          engine,
+          workspaceId: this.getActiveWorkspaceId(),
+        });
+        publishStartupThemeSnapshot(snapshot);
+      } catch (_) {}
+    };
+
+    if (deferNonVisual && typeof this.win?.setTimeout === "function") {
+      if (this._deferredPostThemeTimer) {
+        try { this.win.clearTimeout(this._deferredPostThemeTimer); } catch (_) {}
+      }
+      this._deferredPostThemeTimer = this.win.setTimeout(() => {
+        this._deferredPostThemeTimer = null;
+        runPostThemeSync();
+      }, 340);
+    } else {
+      runPostThemeSync();
+    }
   }
 
   syncInContentPagesForTab(tab) {
@@ -2311,6 +2590,7 @@ export class MozaikaThemeManager {
     this.persistPrefsImmediately();
     this.syncFromPrefs();
     this.applyTheme();
+    this._notifyNewTabThemeUpdated(this.getActiveWorkspaceId());
   }
 
   toggleBlur({ targetWorkspaceId = null } = {}) {
@@ -2361,6 +2641,7 @@ export class MozaikaThemeManager {
     this.persistPrefsImmediately();
     this.syncFromPrefs();
     this.applyTheme();
+    this._notifyNewTabThemeUpdated(this.getActiveWorkspaceId());
   }
 
   setThemeMode(mode, { targetWorkspaceId = null } = {}) {
@@ -2378,6 +2659,7 @@ export class MozaikaThemeManager {
     this.persistPrefsImmediately();
     this.syncFromPrefs();
     this.applyTheme();
+    this._notifyNewTabThemeUpdated(this.getActiveWorkspaceId());
   }
 
   setThemeSource(source, { apply = true, origin = "mozaika", targetWorkspaceId = null } = {}) {
@@ -2425,6 +2707,46 @@ export class MozaikaThemeManager {
     this.persistPrefsImmediately();
     this.syncFromPrefs();
     this.applyTheme();
+    this._notifyNewTabThemeUpdated(this.getActiveWorkspaceId());
+  }
+
+  getIconMode() {
+    this.iconMode = normalizeBrandIconMode(this.spatial.getPrefString(MOZAIKA_ICON_MODE_PREF, "auto"));
+    return this.iconMode;
+  }
+
+  getEffectiveIconVariant() {
+    return resolveBrandIconVariant(this.isDark, this.getIconMode());
+  }
+
+  setIconMode(mode) {
+    if (this._destroyed) return;
+    const valid = normalizeBrandIconMode(mode);
+    this.iconMode = valid;
+    this.withSuppressedPrefObserver(() => {
+      this.spatial.setPrefString(MOZAIKA_ICON_MODE_PREF, valid);
+    });
+    this.persistPrefsImmediately();
+    try {
+      this.dynamicIconDataUri = syncDynamicWindowIcon(this.win, this.isDark, {
+        immediate: true,
+        iconMode: valid,
+      });
+      this.spatial?.syncAllInternalTabFavicons?.();
+    } catch (_) {}
+    try {
+      this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+    } catch (_) {}
+    try {
+      const snapshot = buildStartupThemeSnapshot({
+        prefs: this.spatial?.getServices?.()?.prefs,
+        win: this.win,
+        engine: this.getEngine(),
+        workspaceId: this.getActiveWorkspaceId(),
+      });
+      publishStartupThemeSnapshot(snapshot);
+    } catch (_) {}
+    return valid;
   }
 
   setWallpaper(wallpaperId, { origin = "mozaika", keepSource = false, targetWorkspaceId = null } = {}) {
@@ -2484,6 +2806,7 @@ export class MozaikaThemeManager {
     this.persistPrefsImmediately();
     this.syncFromPrefs();
     this.applyTheme();
+    this._notifyNewTabThemeUpdated(this.getActiveWorkspaceId());
   }
 
   setCustomWallpaper(
@@ -2566,6 +2889,7 @@ export class MozaikaThemeManager {
     this.persistPrefsImmediately();
     this.syncFromPrefs();
     this.applyTheme();
+    this._notifyNewTabThemeUpdated(this.getActiveWorkspaceId());
   }
 
   removeCustomWallpaper({ targetWorkspaceId = null } = {}) {
@@ -2593,7 +2917,7 @@ export class MozaikaThemeManager {
 
   setVariant(variantId, { targetWorkspaceId = null } = {}) {
     if (this._destroyed) return;
-    if (["tonalSpot", "vibrant", "expressive", "neutral"].includes(variantId)) {
+    if (["tonalSpot", "vibrant", "expressive", "neutral", "lighter"].includes(variantId)) {
       const targetWs = this._resolveMutationWorkspaceId(targetWorkspaceId);
       if (targetWs) {
         this.setWorkspaceThemeOverride(targetWs, { variant: variantId });
@@ -2632,6 +2956,7 @@ export class MozaikaThemeManager {
     this.persistPrefsImmediately();
     this.syncFromPrefs();
     this.applyTheme();
+    this._notifyNewTabThemeUpdated(this.getActiveWorkspaceId());
   }
 
   setPreset(id) {

@@ -1382,8 +1382,9 @@ body {
   color: var(--md-sys-color-on-surface);
 }
 
-.mozaika-home-widget[data-resizing="true"] {
-  z-index: 6;
+.mozaika-home-widget[data-resizing="true"],
+.mozaika-home-widget:has(.mozaika-media-vol-anchor:is(:hover, :focus-within, [data-vol-open="true"])) {
+  z-index: 25;
 }
 
 .mozaika-home-widget-controls {
@@ -1647,6 +1648,7 @@ body {
 
 .mozaika-widget-clock-root {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   justify-content: center;
   gap: clamp(4px, 3cqh, 16px);
@@ -1688,20 +1690,21 @@ body {
 .mozaika-widget-clock-root[data-size="2x2"],
 .mozaika-widget-clock-root[data-size="4x2"],
 .mozaika-widget-clock-root[data-clock-layout="tall"],
-.mozaika-widget-clock-root[data-clock-style="stacked"],
 .mozaika-widget-clock[data-size="2x2"] .mozaika-widget-clock-root,
 .mozaika-widget-clock[data-size="4x2"] .mozaika-widget-clock-root,
-.mozaika-widget-clock[data-clock-layout="tall"] .mozaika-widget-clock-root,
-.mozaika-widget-clock[data-clock-style="stacked"] .mozaika-widget-clock-root {
+.mozaika-widget-clock[data-clock-layout="tall"] .mozaika-widget-clock-root {
   align-items: flex-start;
   justify-content: center;
   gap: clamp(6px, 4cqh, 22px);
   padding: clamp(12px, 5.5cqmin, 30px) clamp(14px, 5.5cqi, 34px);
 }
 
-.mozaika-widget-clock-root[data-clock-style="stacked"],
-.mozaika-widget-clock[data-clock-style="stacked"] .mozaika-widget-clock-root {
-  justify-content: space-between;
+.mozaika-widget-clock-root[data-clock-style="stacked"]:not([data-clock-layout="wide"]),
+.mozaika-widget-clock[data-clock-style="stacked"]:not([data-clock-layout="wide"]) .mozaika-widget-clock-root {
+  align-items: flex-start;
+  justify-content: center;
+  gap: clamp(4px, 3.5cqh, 18px);
+  padding: clamp(8px, 4.5cqmin, 26px) clamp(14px, 5.5cqi, 34px);
 }
 
 .mozaika-widget-clock-root[data-show-date="false"],
@@ -1732,7 +1735,7 @@ body {
 
 .mozaika-clock-main {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
   min-width: 0;
   max-width: 100%;
@@ -1741,12 +1744,84 @@ body {
 .mozaika-clock-time {
   display: inline-flex;
   align-items: baseline;
+  font-family: var(--mozaika-clock-font-family, inherit);
   font-variant-numeric: tabular-nums;
   font-size: calc(clamp(20px, min(var(--mozaika-clock-h-fit, 40cqh), calc(1cqi * var(--mozaika-clock-cqi, 22))), 176px) * var(--mozaika-clock-scale, 1));
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1;
+  font-weight: var(--mozaika-clock-font-weight, 700);
+  letter-spacing: var(--mozaika-clock-letter-spacing, -0.03em);
+  line-height: 0.84;
   color: var(--md-sys-color-on-surface);
+}
+
+.mozaika-widget-clock:not([data-clock-style="flip"]) .mozaika-clock-time {
+  transform: translateY(var(--mozaika-clock-y-offset, 0em));
+}
+
+@supports (text-box: trim-both cap alphabetic) {
+  .mozaika-widget-clock:not([data-clock-style="flip"]) .mozaika-clock-time {
+    line-height: 1;
+    transform: none;
+  }
+
+  .mozaika-widget-clock:not([data-clock-style="flip"]) .mozaika-clock-time > span {
+    text-box: trim-both cap alphabetic;
+  }
+
+  .mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-hours,
+  .mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-minutes {
+    line-height: 1;
+    text-box: trim-both cap alphabetic;
+  }
+}
+
+/* Clock Number Fonts (DirectWrite-calibrated optical vertical centering) */
+[data-clock-font="system"] {
+  --mozaika-clock-font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mozaika-clock-font-weight: 700;
+  --mozaika-clock-letter-spacing: -0.03em;
+  --mozaika-clock-y-offset: -0.06em;
+}
+
+[data-clock-font="geometric"] {
+  --mozaika-clock-font-family: "Bahnschrift", "Century Gothic", "Avenir Next", "Futura", sans-serif;
+  --mozaika-clock-font-weight: 600;
+  --mozaika-clock-letter-spacing: -0.01em;
+  --mozaika-clock-y-offset: 0.06em;
+}
+
+[data-clock-font="rounded"] {
+  --mozaika-clock-font-family: "Segoe UI Variable Text", "Trebuchet MS", "Arial Rounded MT Bold", ui-rounded, sans-serif;
+  --mozaika-clock-font-weight: 700;
+  --mozaika-clock-letter-spacing: -0.02em;
+  --mozaika-clock-y-offset: 0em;
+}
+
+[data-clock-font="editorial"] {
+  --mozaika-clock-font-family: "Georgia", "Cambria", "Times New Roman", serif;
+  --mozaika-clock-font-weight: 600;
+  --mozaika-clock-letter-spacing: -0.025em;
+  --mozaika-clock-y-offset: 0em;
+}
+
+[data-clock-font="display"] {
+  --mozaika-clock-font-family: "Impact", "Arial Black", "Franklin Gothic Heavy", "Bahnschrift", sans-serif;
+  --mozaika-clock-font-weight: 800;
+  --mozaika-clock-letter-spacing: 0.01em;
+  --mozaika-clock-y-offset: 0em;
+}
+
+[data-clock-font="mono"] {
+  --mozaika-clock-font-family: "Cascadia Mono", "Consolas", "JetBrains Mono", ui-monospace, monospace;
+  --mozaika-clock-font-weight: 600;
+  --mozaika-clock-letter-spacing: -0.04em;
+  --mozaika-clock-y-offset: 0em;
+}
+
+[data-clock-font="classic"] {
+  --mozaika-clock-font-family: "Palatino Linotype", "Book Antiqua", "Garamond", "Georgia", serif;
+  --mozaika-clock-font-weight: 600;
+  --mozaika-clock-letter-spacing: -0.015em;
+  --mozaika-clock-y-offset: -0.02em;
 }
 
 .mozaika-widget-clock[data-clock-layout="tiny"] .mozaika-clock-main,
@@ -1791,6 +1866,7 @@ body {
 .mozaika-clock-date {
   font-size: calc(clamp(10.5px, min(10.5cqh, 4.4cqi), 24px) * clamp(0.85, var(--mozaika-clock-scale, 1), 1.35));
   font-weight: 500;
+  line-height: 1.15;
   color: var(--md-sys-color-on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1806,10 +1882,432 @@ body {
   color: var(--md-sys-color-on-secondary-container);
 }
 
+.mozaika-widget-clock[data-clock-style="minimal"] .mozaika-clock-time {
+  font-weight: 300;
+  letter-spacing: 0.02em;
+}
+
+.mozaika-widget-clock[data-clock-style="minimal"] .mozaika-clock-colon {
+  opacity: 0.45;
+  margin: 0 0.04em;
+}
+
+.mozaika-widget-clock[data-clock-style="minimal"] .mozaika-clock-date {
+  letter-spacing: 0.03em;
+  font-weight: 400;
+}
+
 .mozaika-widget-clock[data-clock-style="minimal"] .mozaika-clock-day-badge {
   background: transparent;
   color: var(--mozaika-home-accent-text);
   padding: 0;
+}
+
+/* Clock Style: Stacked (Two-Line Pixel Lock-Screen Style) */
+.mozaika-widget-clock[data-clock-style="stacked"] .mozaika-clock-time {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: end;
+  justify-items: start;
+  column-gap: 0.14em;
+  row-gap: 0.06em;
+  line-height: 0.84;
+}
+
+.mozaika-widget-clock[data-clock-style="stacked"][data-no-container="true"] .mozaika-clock-time,
+.mozaika-widget-clock[data-clock-style="stacked"][data-show-date="false"] .mozaika-clock-time,
+.mozaika-widget-clock[data-clock-style="stacked"][data-clock-layout="tiny"] .mozaika-clock-time,
+.mozaika-widget-clock[data-clock-style="stacked"][data-clock-layout="narrow-tall"] .mozaika-clock-time {
+  justify-items: center;
+}
+
+.mozaika-widget-clock[data-clock-style="stacked"] .mozaika-clock-hours {
+  grid-column: 1;
+  grid-row: 1;
+  line-height: 0.84;
+}
+
+.mozaika-widget-clock[data-clock-style="stacked"] .mozaika-clock-colon {
+  display: none;
+}
+
+.mozaika-widget-clock[data-clock-style="stacked"] .mozaika-clock-minutes {
+  grid-column: 1;
+  grid-row: 2;
+  color: var(--mozaika-home-accent-text);
+  line-height: 0.84;
+}
+
+.mozaika-widget-clock[data-clock-style="stacked"] .mozaika-clock-ampm {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+  margin-left: 0;
+  padding-bottom: 0.14em;
+  font-size: 0.28em;
+  letter-spacing: 0.08em;
+  opacity: 0.85;
+}
+
+.mozaika-widget-clock[data-clock-style="stacked"] .mozaika-clock-seconds {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: end;
+  margin-left: 0;
+  padding-bottom: 0.1em;
+  font-size: 0.34em;
+  opacity: 0.8;
+}
+
+/* Clock Style: Editorial (High-Contrast Hours / Soft Minutes + Hairline Date) */
+.mozaika-widget-clock[data-clock-style="editorial"] .mozaika-clock-hours {
+  font-weight: 800;
+}
+
+.mozaika-widget-clock[data-clock-style="editorial"] .mozaika-clock-colon {
+  font-weight: 300;
+  opacity: 0.45;
+  margin: 0 0.04em;
+}
+
+.mozaika-widget-clock[data-clock-style="editorial"] .mozaika-clock-minutes {
+  font-weight: 300;
+  opacity: 0.86;
+}
+
+.mozaika-widget-clock[data-clock-style="editorial"] .mozaika-clock-meta {
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-on-surface) 18%, transparent);
+  padding-top: clamp(4px, 2cqh, 10px);
+}
+
+.mozaika-widget-clock[data-clock-style="editorial"] .mozaika-clock-date {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: calc(clamp(9.5px, min(8.8cqh, 3.6cqi), 17px) * clamp(0.85, var(--mozaika-clock-scale, 1), 1.3));
+  font-weight: 600;
+}
+
+.mozaika-widget-clock[data-clock-style="editorial"] .mozaika-clock-day-badge {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--mozaika-home-accent-text) 45%, transparent);
+  color: var(--mozaika-home-accent-text);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: clamp(9px, min(7.5cqh, 3cqi), 13px);
+}
+
+/* Clock Style: Outline Glass (Hollow Sculpted Wallpaper Numerals) */
+.mozaika-widget-clock[data-clock-style="outline"] .mozaika-clock-hours,
+.mozaika-widget-clock[data-clock-style="outline"] .mozaika-clock-minutes {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: clamp(1.3px, 0.036em, 3.2px) var(--md-sys-color-on-surface);
+  paint-order: stroke fill;
+}
+
+.mozaika-widget-clock[data-clock-style="outline"] .mozaika-clock-colon {
+  color: var(--mozaika-home-accent-text);
+  -webkit-text-fill-color: var(--mozaika-home-accent-text);
+  -webkit-text-stroke: 0;
+}
+
+:root[mozaika-wallpaper="true"] .mozaika-widget-clock[data-clock-style="outline"][data-no-container="true"] .mozaika-clock-time {
+  filter: drop-shadow(0 2px 10px color-mix(in srgb, var(--md-sys-color-shadow, #000000) 58%, transparent));
+  text-shadow: none;
+}
+
+/* Clock Style: Split Flip Cards */
+.mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-time {
+  align-items: center;
+  gap: 0.12em;
+}
+
+.mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-hours,
+.mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-minutes {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(0.18em + var(--mozaika-clock-y-offset, 0em)) 0.24em calc(0.18em - var(--mozaika-clock-y-offset, 0em));
+  min-width: 1.52em;
+  border-radius: 0.2em;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 86%, var(--md-sys-color-on-surface) 6%);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-on-surface) 14%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 16%, transparent),
+    0 3px 10px color-mix(in srgb, var(--md-sys-color-shadow, #000000) 24%, transparent);
+  line-height: 0.84;
+}
+
+@supports (text-box: trim-both cap alphabetic) {
+  .mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-hours,
+  .mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-minutes {
+    padding: 0.18em 0.24em;
+  }
+}
+
+.mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-hours::after,
+.mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-minutes::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1.5px;
+  background: color-mix(in srgb, var(--md-sys-color-shadow, #000000) 34%, transparent);
+  box-shadow: 0 1px 0 color-mix(in srgb, #ffffff 10%, transparent);
+  pointer-events: none;
+}
+
+.mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-colon {
+  margin: 0;
+  font-size: 0.72em;
+  opacity: 0.65;
+}
+
+.mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-seconds,
+.mozaika-widget-clock[data-clock-style="flip"] .mozaika-clock-ampm {
+  align-self: flex-end;
+  padding-bottom: 0.12em;
+}
+
+/* Clock Style: Analog Dial */
+.mozaika-widget-clock[data-clock-style="analog"] .mozaika-widget-clock-root {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.mozaika-widget-clock[data-clock-style="analog"][data-clock-layout="wide"] .mozaika-widget-clock-root {
+  flex-direction: row;
+  justify-content: center;
+  gap: clamp(14px, 5cqi, 32px);
+  text-align: left;
+}
+
+.mozaika-clock-main-analog {
+  align-items: center;
+  justify-content: center;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.mozaika-widget-clock[data-clock-style="analog"]:not([data-clock-layout="wide"]) .mozaika-clock-meta {
+  justify-content: center;
+}
+
+.mozaika-clock-analog {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1 / 1;
+  width: calc(clamp(54px, min(72cqh, 66cqi), 240px) * clamp(0.65, var(--mozaika-clock-scale, 1), 1.45));
+  height: calc(clamp(54px, min(72cqh, 66cqi), 240px) * clamp(0.65, var(--mozaika-clock-scale, 1), 1.45));
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.mozaika-widget-clock[data-clock-style="analog"][data-show-date="true"] .mozaika-clock-analog {
+  width: calc(clamp(46px, min(60cqh, 58cqi), 210px) * clamp(0.65, var(--mozaika-clock-scale, 1), 1.35));
+  height: calc(clamp(46px, min(60cqh, 58cqi), 210px) * clamp(0.65, var(--mozaika-clock-scale, 1), 1.35));
+}
+
+.mozaika-clock-analog-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
+}
+
+.mozaika-clock-dial-bg {
+  fill: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 54%, transparent);
+}
+
+.mozaika-widget-clock[data-no-container="true"] .mozaika-clock-dial-bg {
+  fill: color-mix(in srgb, var(--md-sys-color-surface) 28%, transparent);
+}
+
+.mozaika-clock-dial-ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--md-sys-color-on-surface) 24%, transparent);
+  stroke-width: 1.8;
+}
+
+.mozaika-clock-dial-tick {
+  stroke: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.mozaika-clock-dial-tick-major {
+  stroke: var(--mozaika-home-accent-text);
+  stroke-width: 2.2;
+}
+
+.mozaika-clock-dial-numeral {
+  font-family: var(--mozaika-clock-font-family, inherit);
+  font-size: 9.5px;
+  font-weight: 700;
+  fill: color-mix(in srgb, var(--md-sys-color-on-surface) 80%, transparent);
+  user-select: none;
+}
+
+.mozaika-clock-hand-hour {
+  stroke: var(--md-sys-color-on-surface);
+  stroke-width: 4.2;
+}
+
+.mozaika-clock-hand-minute {
+  stroke: var(--md-sys-color-on-surface);
+  stroke-width: 2.8;
+  opacity: 0.92;
+}
+
+.mozaika-clock-hand-second {
+  stroke: var(--mozaika-home-accent-text);
+  stroke-width: 1.5;
+}
+
+.mozaika-clock-dial-hub {
+  fill: var(--mozaika-home-accent-text);
+  stroke: var(--md-sys-color-surface);
+  stroke-width: 1.2;
+}
+
+/* Visual Clock Style & Font Picker Cards in Widget Settings Modal */
+.mozaika-clock-option-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mozaika-clock-option-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 8px 8px;
+  min-height: 68px;
+  border-radius: 14px;
+  border: 1px solid var(--mozaika-home-border);
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.mozaika-clock-option-card:hover:not(.active) {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface-container-highest));
+  border-color: color-mix(in srgb, var(--md-sys-color-on-surface) 22%, transparent);
+}
+
+.mozaika-clock-option-card.active {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: var(--mozaika-home-accent-text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mozaika-home-accent-text) 45%, transparent);
+}
+
+.mozaika-clock-option-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  font-family: var(--mozaika-clock-font-family, inherit);
+  font-size: 20px;
+  font-weight: var(--mozaika-clock-font-weight, 700);
+  letter-spacing: var(--mozaika-clock-letter-spacing, -0.02em);
+  font-variant-numeric: tabular-nums;
+  line-height: 0.84;
+  transform: translateY(var(--mozaika-clock-y-offset, 0em));
+}
+
+.mozaika-clock-option-preview[data-clock-style="flip"],
+.mozaika-clock-option-preview[data-clock-style="analog"] {
+  transform: none;
+}
+
+.mozaika-clock-option-preview .mozaika-clock-opt-c {
+  color: var(--mozaika-home-accent-text);
+  margin: 0 1px;
+}
+
+.mozaika-clock-option-preview[data-clock-style="minimal"] {
+  font-weight: 300;
+  letter-spacing: 0.04em;
+}
+
+.mozaika-clock-option-preview[data-clock-style="stacked"] {
+  flex-direction: column;
+  align-items: center;
+  font-size: 14px;
+  line-height: 0.92;
+  gap: 1px;
+}
+
+.mozaika-clock-option-preview[data-clock-style="stacked"] .mozaika-clock-opt-m {
+  color: var(--mozaika-home-accent-text);
+}
+
+.mozaika-clock-option-preview[data-clock-style="editorial"] .mozaika-clock-opt-h {
+  font-weight: 800;
+}
+
+.mozaika-clock-option-preview[data-clock-style="editorial"] .mozaika-clock-opt-m {
+  font-weight: 300;
+  opacity: 0.8;
+}
+
+.mozaika-clock-option-preview[data-clock-style="outline"] .mozaika-clock-opt-h,
+.mozaika-clock-option-preview[data-clock-style="outline"] .mozaika-clock-opt-m {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: 1.2px currentColor;
+}
+
+.mozaika-clock-option-preview[data-clock-style="flip"] {
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.mozaika-clock-option-preview[data-clock-style="flip"] .mozaika-clock-opt-tile {
+  position: relative;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-on-surface) 16%, transparent);
+}
+
+.mozaika-clock-option-preview[data-clock-style="flip"] .mozaika-clock-opt-tile::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: color-mix(in srgb, var(--md-sys-color-shadow, #000000) 30%, transparent);
+}
+
+.mozaika-clock-option-analog-svg {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+
+.mozaika-clock-option-label {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.86;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.mozaika-clock-option-card.active .mozaika-clock-option-label {
+  font-weight: 600;
+  opacity: 1;
 }
 
 /* Built-In Weather Widget */
@@ -4120,11 +4618,20 @@ iframe.mozaika-widget-sandbox-frame {
   min-height: 0;
   padding: clamp(8px, 4cqmin, 24px) clamp(10px, 4.2cqi, 28px);
   border-radius: inherit;
-  overflow: hidden;
+  overflow: visible;
   display: flex;
   flex-direction: column;
   justify-content: center;
   color: var(--md-sys-color-on-surface, #f4f4f8);
+}
+
+.mozaika-media-backdrop-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .mozaika-widget-media-root[data-media-state="idle"][data-idle-behavior="compact-dim"] {
@@ -4495,6 +5002,184 @@ iframe.mozaika-widget-sandbox-frame {
 
 .mozaika-media-scrubber:not(:disabled):hover::-moz-range-thumb {
   transform: scale(1.18);
+}
+
+.mozaika-media-vol-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  z-index: 8;
+}
+
+.mozaika-media-vol-anchor > .mozaika-media-mute-btn {
+  position: relative;
+  z-index: 10;
+}
+
+.mozaika-media-vol-popout {
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  width: 36px;
+  padding: 8px 0 38px 0;
+  box-sizing: border-box;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 24%, var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16)));
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #272830) 94%, transparent);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(18px) saturate(150%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(-50%, 10px, 0) scaleY(0.32) scaleX(0.84);
+  transform-origin: center bottom;
+  filter: blur(2px);
+  will-change: transform, opacity;
+  transition:
+    transform 180ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 135ms ease-in,
+    filter 135ms ease-in,
+    visibility 0s linear 180ms;
+}
+
+.mozaika-media-vol-anchor:not([data-disabled="true"]):hover .mozaika-media-vol-popout,
+.mozaika-media-vol-anchor:not([data-disabled="true"]):focus-within .mozaika-media-vol-popout,
+.mozaika-media-vol-anchor:not([data-disabled="true"])[data-vol-open="true"] .mozaika-media-vol-popout {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(-50%, 0, 0) scaleY(1) scaleX(1);
+  filter: blur(0px);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 170ms ease-out,
+    visibility 0s linear 0s;
+}
+
+.mozaika-media-vol-track-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 78px;
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  transition:
+    opacity 120ms ease-in,
+    transform 150ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.mozaika-media-vol-anchor:not([data-disabled="true"]):is(:hover, :focus-within, [data-vol-open="true"]) .mozaika-media-vol-track-wrap {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 160ms ease-out 45ms,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 45ms;
+}
+
+.mozaika-media-volume-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  -moz-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 76px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.mozaika-media-volume-slider::-moz-range-track {
+  width: 4px;
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 20%, transparent);
+}
+
+.mozaika-media-volume-slider::-moz-range-progress {
+  width: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 60%, #ffffff),
+    var(--md-sys-color-primary, #a8c7fa)
+  );
+}
+
+.mozaika-media-volume-slider:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.mozaika-media-volume-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--md-sys-color-surface, #16171d);
+  background: var(--md-sys-color-primary, #a8c7fa);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  transition:
+    transform 140ms cubic-bezier(0.22, 1.3, 0.36, 1),
+    box-shadow 140ms ease;
+}
+
+.mozaika-media-volume-slider:not(:disabled):hover::-moz-range-thumb,
+.mozaika-media-volume-slider:not(:disabled):active::-moz-range-thumb {
+  transform: scale(1.22);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary, #a8c7fa) 32%, transparent),
+    0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.mozaika-media-volume-val {
+  appearance: none;
+  border: none;
+  background: transparent;
+  border-radius: 999px;
+  padding: 2px 0;
+  width: 30px;
+  text-align: center;
+  font-size: 8.5px;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.92));
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  transform: translate3d(0, 5px, 0);
+  transition:
+    background-color 120ms ease,
+    opacity 110ms ease-in,
+    transform 140ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.mozaika-media-vol-anchor:not([data-disabled="true"]):is(:hover, :focus-within, [data-vol-open="true"]) .mozaika-media-volume-val {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    background-color 120ms ease,
+    opacity 160ms ease-out 65ms,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 65ms;
+}
+
+.mozaika-media-volume-val:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface, #fff) 16%, transparent);
 }
 
 .mozaika-media-times {

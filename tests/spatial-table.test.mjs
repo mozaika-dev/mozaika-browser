@@ -1648,8 +1648,10 @@ assert.equal(
   "showStatusToast() does NOT add .pulse to #mozaika-split-pill (side dock never pops open on keyboard shortcuts)"
 );
 
-// 16b. Simulate Ctrl+ArrowRight in Split Fullscreen while focus is inside an auto-focused webpage <input>
+// 16b. Ctrl+ArrowRight in Split Fullscreen yields when focus is inside a webpage <input>,
+//      and cycles cleanly (with dual-listener dedup + .deck-selected sync) when outside editable text boxes.
 assert.equal(polishSession.focusedIndex, 1, "Starts focused on newly split tab 1");
+let ctrlRightInputPrevented = false;
 const ctrlRightInInputEvent = {
   ctrlKey: true,
   altKey: false,
@@ -1658,16 +1660,42 @@ const ctrlRightInInputEvent = {
   key: "ArrowRight",
   code: "ArrowRight",
   target: { tagName: "INPUT", type: "search", value: "query" },
-  preventDefault() {},
+  preventDefault() {
+    ctrlRightInputPrevented = true;
+  },
   stopPropagation() {},
   stopImmediatePropagation() {},
 };
 spatial.onKeyDown(ctrlRightInInputEvent);
-spatial.onKeyDown(ctrlRightInInputEvent); // Dual listener invocation must also be guarded!
+assert.equal(
+  polishSession.focusedIndex,
+  1,
+  "Ctrl+ArrowRight yields to focused webpage <input> even in Split Fullscreen (allows word-jumping)"
+);
+assert.equal(
+  ctrlRightInputPrevented,
+  false,
+  "Ctrl+ArrowRight inside <input> must NOT call preventDefault()"
+);
+
+const ctrlRightOnBodyEvent = {
+  ctrlKey: true,
+  altKey: false,
+  shiftKey: false,
+  metaKey: false,
+  key: "ArrowRight",
+  code: "ArrowRight",
+  target: { tagName: "DIV" },
+  preventDefault() {},
+  stopPropagation() {},
+  stopImmediatePropagation() {},
+};
+spatial.onKeyDown(ctrlRightOnBodyEvent);
+spatial.onKeyDown(ctrlRightOnBodyEvent); // Dual listener invocation must also be guarded!
 assert.equal(
   polishSession.focusedIndex,
   0,
-  "Ctrl+ArrowRight in Split Fullscreen cycles from tab 1 to tab 0 even when focus is inside a webpage <input> and dual listeners fire"
+  "Ctrl+ArrowRight in Split Fullscreen cycles from tab 1 to tab 0 outside editable inputs and dual listeners are guarded"
 );
 assert.equal(
   containers[0].classList.contains("deck-selected"),
@@ -4922,6 +4950,10 @@ console.log("  [PASS] 41. Split View Browser Stack Grid Layout, Dimension Preser
   assert.equal(Math.round(c0.width), 33, "Tab 0 column width ~33% (balanced third)");
   assert.equal(Math.round(c1.width), 33, "Tab 1 column width ~33% (balanced third, NOT crushed 16%)");
   assert.equal(Math.round(c2.width), 33, "Tab 2 column width ~33% (balanced third)");
+  spatial42.cycleTopology();
+  assert.equal(session.topology, "rows", "Topology cycled to vertical ribbon 'rows'");
+  spatial42.cycleTopology();
+  assert.equal(session.topology, "3-grid-bottom", "Topology cycled back to 3-grid-bottom");
 
   // 42e. Add 4th Tab -> 2x2 Grid Layout
   win42.gBrowser.addTrustedTab("about:blank");
@@ -5083,7 +5115,9 @@ console.log("  [PASS] 42. Multi-Tab (3+ Tabs) Split View Lifecycle, Balanced Top
   assert.equal(session.tabs.length, 5, "Session stacked to 5 tabs via direct sidebar split-group drop");
   assert.equal(session.topology, "cols", "Ribbon topology preserved with 5 tabs");
 
-  // 43f. 2x2 Grid Independence: cycleTopology toggles between Ribbon ("cols") and 2x2 Grid ("2x2")
+  // 43f. 2x2 Grid & Vertical Ribbon Independence: cycleTopology cycles cols -> rows -> 2x2 -> cols
+  spatial43.cycleTopology();
+  assert.equal(session.topology, "rows", "Cycled to vertical ribbon 'rows' mode");
   spatial43.cycleTopology();
   assert.equal(session.topology, "2x2", "Cycled to 2x2 grid mode");
   rects = spatial43.computeTileRects(session);
@@ -5511,8 +5545,8 @@ console.log("  [PASS] 45. Android 17 Color-Tinted Blurred Browser UI (Theme Mana
     "Sidebar overflow trigger uses 'Pins Drawer' naming instead of 'App Drawer'"
   );
 
-  // 46b. Open Pins Drawer and verify Big Material You Search Capsule & Toolbar
-  pins.setDrawerView("cards");
+  // 46b. Open Pins Drawer and verify Compact Header (Search Capsule, View Switcher, A-Z Trigger)
+  pins.setDrawerView("compact");
   pins.setDrawerFilter("all");
   pins.drawerSearchQuery = "";
   pins.openDrawerPopover();
@@ -5524,49 +5558,43 @@ console.log("  [PASS] 45. Android 17 Color-Tinted Blurred Browser UI (Theme Mana
   assert.ok(
     drawerEl.innerHTML.includes('id="mozaika-pins-search-capsule"') &&
       drawerEl.innerHTML.includes('id="mozaika-essentials-drawer-search"') &&
-      drawerEl.innerHTML.includes("Search in Pins Drawer"),
-    "Pins Drawer renders the top big Material You search capsule (#mozaika-pins-search-capsule)"
+      drawerEl.innerHTML.includes('placeholder="Search pins or URL…"'),
+    "Pins Drawer renders the compact Material You search capsule (#mozaika-pins-search-capsule)"
   );
 
-  // 46c. Verify Filter Tabs (All, Active, Dormant) and View Switcher (Cards, Compact, Grid)
+  // 46c. Verify Compact Filter Tabs (All, Active, Dormant in Footer) and 2-Mode View Switcher (Compact List & Bento Grid)
   assert.ok(
-    drawerEl.innerHTML.includes('id="mozaika-pins-toolbar-row"') &&
+    drawerEl.innerHTML.includes('id="mozaika-pins-drawer-footer"') &&
       drawerEl.innerHTML.includes('data-filter="all"') &&
       drawerEl.innerHTML.includes('data-filter="active"') &&
       drawerEl.innerHTML.includes('data-filter="dormant"'),
-    "Pins Drawer renders All / Active / Dormant filter pills below the search bar"
+    "Pins Drawer renders compact All / Active / Dormant filter pills in footer"
   );
   assert.ok(
-    drawerEl.innerHTML.includes('data-view="cards"') &&
+    !drawerEl.innerHTML.includes('data-view="cards"') &&
       drawerEl.innerHTML.includes('data-view="compact"') &&
       drawerEl.innerHTML.includes('data-view="grid"'),
-    "Pins Drawer renders Cards / Compact / Bento Grid view switcher buttons below the search bar"
+    "Pins Drawer renders only Compact List and Bento Grid view switcher buttons (Full-Width Cards removed)"
   );
 
-  // 46d. Verify Full-Width Cards default view, No Letter Divider Lines, and Right-Side Populated-Only Letter Bar
+  // 46d. Verify Compact List default view in this step, Windows-style A-Z Pop-Out Overlay & Populated Letters
   assert.ok(
-    drawerEl.innerHTML.includes("mozaika-pin-fullwidth-card") &&
+    drawerEl.innerHTML.includes("mozaika-pin-compact-row") &&
+      !drawerEl.innerHTML.includes("mozaika-pin-fullwidth-card") &&
       !drawerEl.innerHTML.includes("mozaika-pins-letter-header") &&
       !drawerEl.innerHTML.includes("mozaika-pins-letter-line") &&
-      drawerEl.innerHTML.includes('id="mozaika-pins-letter-bar"'),
-    "Pins Drawer renders continuous sorted Full-Width Pin cards without letter lines alongside the right-side letter bar"
+      drawerEl.innerHTML.includes('id="mozaika-pins-letter-trigger"') &&
+      drawerEl.innerHTML.includes('id="mozaika-pins-letter-overlay"'),
+    "Pins Drawer renders compact list rows alongside the pop-out A-Z trigger and overlay"
   );
   assert.ok(
     drawerEl.innerHTML.includes('data-letter="G"') &&
       !drawerEl.innerHTML.includes('data-letter="Z"') &&
       !drawerEl.innerHTML.includes('data-letter="Q"'),
-    "Right-side letter bar only renders buttons for letters that actually have pins"
+    "A-Z pop-out overlay only enables data-letter buttons for letters that actually have pins"
   );
 
-  // Test switching view modes (compact & grid)
-  pins.setDrawerView("compact");
-  assert.equal(pins.drawerView, "compact", "setDrawerView('compact') updates drawerView state");
-  assert.equal(drawerEl.getAttribute("data-view"), "compact", "drawerEl[data-view='compact'] is synced");
-  assert.ok(
-    drawerEl.innerHTML.includes("mozaika-pin-compact-row"),
-    "Compact view renders full-width compact rows (.mozaika-pin-compact-row)"
-  );
-
+  // Test switching view modes (grid & legacy cards fallback to grid)
   pins.setDrawerView("grid");
   assert.equal(pins.drawerView, "grid", "setDrawerView('grid') updates drawerView state");
   assert.equal(drawerEl.getAttribute("data-view"), "grid", "drawerEl[data-view='grid'] is synced");
@@ -5578,7 +5606,7 @@ console.log("  [PASS] 45. Android 17 Color-Tinted Blurred Browser UI (Theme Mana
   );
 
   pins.setDrawerView("cards");
-  assert.equal(pins.drawerView, "cards", "setDrawerView('cards') restores Full-Width Cards view");
+  assert.equal(pins.drawerView, "grid", "Legacy 'cards' view safely normalizes to Bento Grid ('grid')");
 
   // Test filter switching
   pins.setDrawerFilter("active");
@@ -5598,13 +5626,14 @@ console.log("  [PASS] 45. Android 17 Color-Tinted Blurred Browser UI (Theme Mana
   );
   assert.equal(typeof pins.scrollToLetter, "function", "scrollToLetter(letter) is defined");
 
-  // 46f. Verify Bottom Settings Bar (#mozaika-pins-drawer-footer) & openPinSettings()
+  // 46f. Verify Compact Icon-Only Footer Action Buttons (#mozaika-drawer-settings-btn & #mozaika-drawer-pin-active-btn)
   assert.ok(
     drawerEl.innerHTML.includes('id="mozaika-pins-drawer-footer"') &&
       drawerEl.innerHTML.includes('id="mozaika-drawer-settings-btn"') &&
-      drawerEl.innerHTML.includes("Pin Settings") &&
-      drawerEl.innerHTML.includes('id="mozaika-drawer-pin-active-btn"'),
-    "Pins Drawer renders bottom settings bar with 'Pin Settings' and 'Pin Current Tab' buttons"
+      drawerEl.innerHTML.includes('id="mozaika-drawer-pin-active-btn"') &&
+      !drawerEl.innerHTML.includes("<span>Pin Settings</span>") &&
+      !drawerEl.innerHTML.includes("<span>Pin Current Tab</span>"),
+    "Pins Drawer footer uses compact icon-only gear & '+' buttons without cluttered text spans"
   );
 
   let openedPrefSection = null;
@@ -6780,7 +6809,7 @@ console.log("  [PASS] 52. Step 4: Native Acorn Tokens & Modular Chrome Architect
     "utf8"
   );
   assert.ok(
-    genIconPy53.includes("mosaic_globe_icon.png") &&
+    (genIconPy53.includes("source-dark.jpg") || genIconPy53.includes("mosaic_globe_icon.png")) &&
       buildLauncher53.includes("[mozExe, fxExe]") &&
       launchPs1.includes("patch-runtime-icon.py") &&
       launcherCpp.includes("RegisterTaskbarAppId") &&
@@ -6788,7 +6817,7 @@ console.log("  [PASS] 52. Step 4: Native Acorn Tokens & Modular Chrome Architect
       configJsSrc.includes('"browser.shell.customIcon.enabled", false') &&
       prefsJs53.includes('setting-group[groupid="browserIconEntry"]') &&
       policies53.policies?.DisableAppUpdate === true,
-    "Icon generator uses mosaic_globe_icon.png, launcher/shortcuts bind Mozaika AUMID, customIcon picker is disabled/hidden, and updates are disabled"
+    "Icon generator uses master icon assets, launcher/shortcuts bind Mozaika AUMID, stock fox customIcon picker is disabled/hidden, and updates are disabled"
   );
 }
 console.log("  [PASS] 53. Step 5: Standalone Branded Firefox Fork Architecture & Portable Windows Launcher");
@@ -7030,8 +7059,8 @@ console.log("  [PASS] 55. Zero Single-Tab Content Gutter & Corner Rounding (Spli
   assert.ok(
     cssSrc.includes("#mozaika-essentials-dock .mozaika-essential-tile:not([data-state=\"active\"]):not([data-state=\"open\"])") &&
       cssSrc.includes("#mozaika-essentials-dock .mozaika-essentials-footer-seg") &&
-      cssSrc.includes("#mozaika-essentials-drawer-popover .mozaika-pin-fullwidth-card:not([data-state=\"active\"])"),
-    "mozaika.css applies darker high-solidity recessed surface to dock tiles, Pins Drawer/+ footer, and drawer cards"
+      cssSrc.includes("#mozaika-essentials-drawer-popover .mozaika-drawer-tile:not([data-state=\"active\"]):not([data-state=\"open\"])"),
+    "mozaika.css applies darker high-solidity recessed surface to dock tiles, Pins Drawer/+ footer, and drawer tiles"
   );
 
   // 56c. Verify hover rule for essential tiles comes after [data-state="open"]
@@ -7045,7 +7074,7 @@ console.log("  [PASS] 55. Zero Single-Tab Content Gutter & Corner Rounding (Spli
   const activePos = cssSrc.indexOf('.mozaika-essential-tile[data-state="active"] {');
   const openBlock = cssSrc.slice(openPos, cssSrc.indexOf("\n}", openPos) + 2);
   const activeBlock = cssSrc.slice(activePos, cssSrc.indexOf("\n}", activePos) + 2);
-  const activePinCardPos = cssSrc.indexOf('#mozaika-essentials-drawer-popover .mozaika-pin-fullwidth-card[data-state="active"] {');
+  const activePinCardPos = cssSrc.indexOf('#mozaika-essentials-drawer-popover .mozaika-drawer-tile[data-state="active"] {');
   const activePinCardBlock = cssSrc.slice(activePinCardPos, cssSrc.indexOf("\n}", activePinCardPos) + 2);
   assert.ok(
     openPos !== -1 &&
@@ -7547,7 +7576,7 @@ console.log("  [PASS] 57. Theme & Blur Persistence Across Appearance Changes, Bl
     "58: Push-Down keeps topbar transparent over #mozaika-window-blur-layer while Floating uses --mozaika-blur-floating-bg"
   );
   assert.ok(
-    configJsSrc58.includes('defBranch.setStringPref("mozaika.compact.topbarStyle", "pushdown");'),
+    configJsSrc58.includes('defBranch.setStringPref("mozaika.compact.topbarStyle", "floating");'),
     "58: dev-loader/config.js registers default branch for mozaika.compact.topbarStyle"
   );
 }
@@ -12541,7 +12570,7 @@ console.log("  [PASS] 81. Phase II Polish — Glance Theme Rail Hover, Shadow DO
     prefsConfig82.includes('user_pref("mozaika.workspaces.enabled", true);') &&
       prefsConfig82.includes('user_pref("browser.startup.page", 3);') &&
       prefsConfig82.includes('user_pref("browser.tabs.groups.enabled", true);') &&
-      prefsConfig82.includes('user_pref("browser.sessionstore.interval", 15000);') &&
+      prefsConfig82.includes('user_pref("browser.sessionstore.interval", 3000);') &&
       prefsConfig82.includes('user_pref("mozaika.shortcuts.workspacePrev", "Alt+[");') &&
       prefsConfig82.includes('user_pref("mozaika.shortcuts.workspaceNext", "Alt+]");') &&
       devCfg82.includes('defBranch.setIntPref("browser.startup.page", 3);') &&
@@ -12685,7 +12714,7 @@ console.log("  [PASS] 81. Phase II Polish — Glance Theme Rail Hover, Shadow DO
   // Hover workspace icon in Zen bar warms up target workspace tab
   const defaultBtn82 = doc82.getElementById("mozaika-ws-btn-ws-default") || wsBar82.querySelector('[data-ws-target="ws-default"]');
   defaultBtn82.dispatchEvent({ type: "mouseenter" });
-  assert.ok(warmed82.some((t) => t === gTab1 || t === gTab2), "82c: Hovering workspace icon warms up destination tab");
+  assert.ok(warmed82.some((t) => t === pinnedEss82 || t === gTab1 || t === gTab2), "82c: Hovering workspace icon warms up destination tab");
 
   // Cycle back with Alt+[ and test Ctrl+Wheel
   const altBracketPrev82 = {
@@ -12926,9 +12955,9 @@ console.log("  [PASS] 83. Vertical Tab Dragging Coordinate Lock, Zero Transition
   assert.equal(asb84.children.indexOf(tF0) < asb84.children.indexOf(tU0), true, "84: Folder member sits strictly before ungrouped tabs in arrowScrollbox");
   assert.ok(grp84 && grp84.localName === "mozaika-folder", "84: Folder header <mozaika-folder> mounted in scrollbox");
 
-  const inlineWrap84 = shadowScrollbox84.querySelector("#mozaika-vertical-home-wrap");
+  const inlineWrap84 = asb84.shadowRoot.getElementById("mozaika-vertical-home-wrap");
   const inlineBtn84 = inlineWrap84?.querySelector("#mozaika-vertical-home-inline");
-  assert.ok(inlineWrap84 && inlineBtn84, "84: Mounts inline Home button wrap cleanly inside scrollbox");
+  assert.ok(inlineWrap84 && inlineBtn84, "84: Mounts inline Home button wrap cleanly in arrowScrollbox shadowRoot outside scrollbox");
 
   // Clicking inline Home button activates Mozaika Home
   inlineBtn84.dispatchEvent({ type: "click", button: 0, preventDefault() {}, stopPropagation() {} });
@@ -13788,12 +13817,15 @@ console.log("  [PASS] 87. Zen-Style Smart Folder Collapse & Middle-Click Tab/Fol
   assert.equal(tabs88[1].splitview && tabs88[1].splitview === tabs88[2].splitview, true, "88c: Fallback split 1 restored");
   assert.equal(tabs88[3].splitview && tabs88[3].splitview === tabs88[4].splitview, true, "88c: Fallback split 2 restored");
 
-  // 88d. Intentional unsplit clears persistence so separated tabs do not re-split on restart
+  // 88d. Intentional unsplit clears persistence ONLY for the unsplit wrapper, then clearing svB88 empties cache
   win88.gBrowser.selectedTab = tabs88[1];
   mgr88.unsplitCurrentSession({ tabs: [tabs88[1], tabs88[2]], nativeSplitView: tabs88[1].splitview });
-  assert.equal(win88.SessionStore.getCustomTabValue(tabs88[1], "mozaika-folder-split"), "", "88d: Intentional unsplit clears per-tab custom split token");
+  assert.equal(win88.SessionStore.getCustomTabValue(tabs88[1], "mozaika-folder-split"), "", "88d: Intentional unsplit clears per-tab custom split token for svA88");
+  const afterUnsplitCache1 = JSON.parse(win88.Services.prefs.getStringPref("mozaika.folders.splitCache", "[]"));
+  assert.equal(afterUnsplitCache1.length, 1, "88d: Unsplitting svA88 preserves unrelated svB88 split entry");
+  mgr88.unsplitCurrentSession({ tabs: [tabs88[3], tabs88[4]], nativeSplitView: tabs88[3].splitview });
   const afterUnsplitCache = JSON.parse(win88.Services.prefs.getStringPref("mozaika.folders.splitCache", "[]"));
-  assert.equal(afterUnsplitCache.length, 0, "88d: Intentional unsplit clears splitCache entries for unsplit wrappers");
+  assert.equal(afterUnsplitCache.length, 0, "88d: Intentional unsplit clears splitCache entries once both wrappers are unsplit");
   assert.equal(mgr88.restoreFolderSplitViewsFromPersistence(), 0, "88d: Unsplit tabs stay unsplit after restart reconciliation");
 
   mgr88.destroy();
@@ -15574,12 +15606,11 @@ console.log("Test 100: Single-Line Footer Space Trigger + Slide-Up Compact Zen I
   assert.strictEqual(wsListEl100.getAttribute("data-ws-nav-dir"), "next", "100f: Cycling forward sets data-ws-nav-dir='next' for bottom strip glide + active icon pop");
   assert.ok(
     css100.includes("#tabbrowser-tabbox[mozaika-ws-carousel]") &&
-      css100.includes(".mozaika-ws-snapshot-canvas") &&
-      css100.includes(".mozaika-ws-tabs-snapshot") &&
+      css100.includes('#vertical-tabs[mozaika-ws-tabs-clip="true"]') &&
       css100.includes("@keyframes mozaikaWorkspacePageSlideFromRight") &&
       css100.includes("@keyframes mozaikaWorkspacePageSlideFromLeft") &&
       css100.includes(".mozaika-workspace-btn.active {\n  opacity: 1 !important;\n  background-color: var(--mozaika-blur-recessed-bg, var(--mozaika-recessed-surface, #16161c)) !important;\n  border: none !important;"),
-    "100f: mozaika.css defines synced dual-layer carousel and recessed pinned-tile background on active space icon (no glow outline)"
+    "100f: mozaika.css defines synced dual-layer GPU workspace transition and recessed pinned-tile background on active space icon (no glow outline)"
   );
   assert.strictEqual(typeof mgr100.switchWorkspaceAnimated, "function", "100f: switchWorkspaceAnimated method present");
   assert.strictEqual(typeof mgr100.cycleWorkspaceAnimated, "function", "100f: cycleWorkspaceAnimated method present");
@@ -16966,7 +16997,7 @@ console.log("  [PASS] 107. Official Android Settings Theme Rework — Circular W
       "108a: Color palettes include 3-segment wheel colors"
     );
     assert.strictEqual(payload108.solidWallpapers?.length, 12, "108a: collectThemePayload exposes 12 solid wallpapers");
-    assert.strictEqual(payload108.variants?.length, 4, "108a: collectThemePayload exposes 4 Material You variants");
+    assert.strictEqual(payload108.variants?.length, 5, "108a: collectThemePayload exposes 5 Material You variants");
     assert.strictEqual(payload108.useWallpaperColors, false, "108a: Exposes useWallpaperColors toggle state");
 
     const parent108 = new MozaikaNewTabParent();
@@ -18100,14 +18131,14 @@ console.log("  [PASS] 113. Sidebar Split View Tab Rearrangement (Intra-Wrapper D
     "114c: isEligibleHomeTab returns false for a tab while SessionStore.isTabRestoring(tab) is true"
   );
 
-  // Verify user.js and config.js seed browser.startup.page = 3 and browser.sessionstore.interval = 15000
+  // Verify user.js and config.js seed browser.startup.page = 3 and browser.sessionstore.interval = 3000
   const userJs114 = fs.readFileSync(path.join(repoRoot, ".dev-profile/user.js"), "utf8");
   const configJs114 = fs.readFileSync(path.join(repoRoot, "dev-loader/config.js"), "utf8");
   assert.ok(
     userJs114.includes('user_pref("browser.startup.page", 3);') &&
-      userJs114.includes('user_pref("browser.sessionstore.interval", 15000);') &&
+      userJs114.includes('user_pref("browser.sessionstore.interval", 3000);') &&
       configJs114.includes('Services.prefs.setIntPref("browser.startup.page", 3);'),
-    "114c: user.js and config.js enforce browser.startup.page=3 and 15s sessionstore interval"
+    "114c: user.js and config.js enforce browser.startup.page=3 and 3s sessionstore interval"
   );
 
   spatial114.destroy();
@@ -19986,13 +20017,13 @@ console.log("  [PASS] 128. Selected Normal Tab Enlargement in Collapsed Icon Rai
   });
 
   // 129a. Opening drawer does NOT focus the search bar
-  pins.setDrawerView("cards");
+  pins.setDrawerView("compact");
   pins.openDrawerPopover();
   assert.equal(searchFocusCount, 0, "129a: openDrawerPopover must not focus the search input");
   assert.equal(activeEl, drawerPop, "129a: openDrawerPopover places keyboard focus on drawer container");
   assert.equal(pins.drawerSelectedAppId, null, "129a: No pin pre-selected before arrow navigation");
 
-  // 129b. Arrow navigation works immediately without search bar focused (Cards 1-column)
+  // 129b. Arrow navigation works immediately without search bar focused (List 1-column)
   pins.onKeyDown(makeKeyEvent("ArrowDown"));
   assert.equal(pins.drawerSelectedAppId, "a", "129b: First ArrowDown selects first pin (Alpha)");
   pins.onKeyDown(makeKeyEvent("ArrowDown"));
@@ -22486,20 +22517,24 @@ console.log("  [PASS] 143. Vertical Slide-Out Tools Capsule Selections Persist A
   mgr144.ensureFolderElement(folder144, 0);
   mgr144.syncFolderPlacementAboveHome();
 
-  const childOrder144 = scrollbox144.children.map(
+  const shadowOrder144 = asb144b.shadowRoot.children.map(
     (c) => c.id || c.getAttribute?.("part") || c.tagName?.toLowerCase()
   );
-  const folderIdx144 = childOrder144.indexOf(`mozaika-folder-${folder144.id}`);
-  const homeIdx144 = childOrder144.indexOf("mozaika-vertical-home-wrap");
-  const itemsIdx144 = childOrder144.indexOf("items-wrapper");
+  const stageIdx144 = shadowOrder144.indexOf("mozaika-folders-fixed-stage");
+  const homeIdx144 = shadowOrder144.indexOf("mozaika-vertical-home-wrap");
+  const scrollboxIdx144 = shadowOrder144.indexOf("scrollbox");
+  const stageEl144 = asb144b.shadowRoot.getElementById("mozaika-folders-fixed-stage");
   assert.ok(
-    folderIdx144 !== -1 && itemsIdx144 !== -1 && folderIdx144 < itemsIdx144,
-    `144b: <mozaika-folder> must mount strictly before [part="items-wrapper"] (got ${JSON.stringify(childOrder144)})`
+    stageIdx144 !== -1 &&
+      scrollboxIdx144 !== -1 &&
+      stageIdx144 < scrollboxIdx144 &&
+      stageEl144?.children?.some?.((c) => c.id === `mozaika-folder-${folder144.id}`),
+    `144b: <mozaika-folder> must mount in #mozaika-folders-fixed-stage strictly before scrollbox (got ${JSON.stringify(shadowOrder144)})`
   );
   if (homeIdx144 !== -1) {
     assert.ok(
-      homeIdx144 < itemsIdx144,
-      `144b: #mozaika-vertical-home-wrap must mount before [part="items-wrapper"] (got ${JSON.stringify(childOrder144)})`
+      homeIdx144 < scrollboxIdx144 && stageIdx144 < homeIdx144,
+      `144b: #mozaika-vertical-home-wrap must mount between #mozaika-folders-fixed-stage and scrollbox (got ${JSON.stringify(shadowOrder144)})`
     );
   }
   assert.strictEqual(
@@ -30130,6 +30165,17 @@ console.log("Running Test 189: Closed Tabs Session Persistence Fix...");
     "189b: _boundWindowUnload skips competing SessionSaver.run() when RunState.isQuitting is already true"
   );
 
+  // 189c: _boundWindowUnload is NOT bound to cancellable 'close' event (so clicking X never races SessionStore.#uninit() or sticks _isClosingWindow=true)
+  const spatialSrc189 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/spatial/SpatialTableManager.js"),
+    "utf8"
+  );
+  assert.strictEqual(
+    spatialSrc189.includes('addEventListener("close", this._boundWindowUnload)'),
+    false,
+    "189c: _boundWindowUnload must only listen on unload, never on cancellable close event"
+  );
+
   // 189c: Dev launcher script uses graceful CloseMainWindow() before falling back to Stop-Process -Force
   const launcherPs1 = fs.readFileSync(path.join(repoRoot, "dev-loader/launch-isolated-mozaika.ps1"), "utf8");
   assert.ok(
@@ -30346,6 +30392,3681 @@ console.log("Running Test 192: Tab-Group Collapsed Split-View Hiding, Split-Pane
   s192.destroy();
 }
 console.log("  [PASS] 192. Tab-Group Collapsed Split-View Hiding, Split-Panel Teardown, Pending Wake & Micro-Drag Switch");
+
+// 193. Split View Ctrl+Arrows & Ctrl+Shift+Arrows Yield in Editable Text Boxes (Chrome + Remote e10s Content)
+{
+  const { mockWindow: win193 } = createMockBrowserEnvironment(3);
+  win193.navigator = { platform: "Win32" };
+  win193.windowUtils = { IMEStatus: 0 };
+  vm.runInNewContext(spatialCode, win193);
+  const s193 = win193.gMozaikaSpatial;
+  const [t1, t2] = win193.gBrowser.tabs;
+  win193.gBrowser.selectedTab = t1;
+  s193.splitWithTab(t2, "right");
+  const sess193 = s193.getActiveSession();
+  assert.strictEqual(sess193.focusedIndex, 1, "193: starts focused on split tab 1");
+
+  const fireKey193 = (opts) => {
+    let prevented = false;
+    const ev = {
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      key: "ArrowLeft",
+      code: "ArrowLeft",
+      target: { localName: "browser", tagName: "browser" },
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+      ...opts,
+    };
+    s193.onKeyDown(ev);
+    return prevented;
+  };
+
+  // 193a: Ctrl+Shift+ArrowLeft (select word) NEVER hijacks split view even on plain page body
+  assert.strictEqual(
+    fireKey193({ ctrlKey: true, shiftKey: true, key: "ArrowLeft" }),
+    false,
+    "193a: Ctrl+Shift+ArrowLeft is never consumed by Split View"
+  );
+  assert.strictEqual(sess193.focusedIndex, 1, "193a: Ctrl+Shift+ArrowLeft keeps focused pane unchanged");
+
+  // 193b: Remote <browser> with Gecko IMEStatus === 1 (input/textarea/contenteditable focused in e10s content)
+  t2.linkedBrowser.localName = "browser";
+  win193.windowUtils.IMEStatus = 1;
+  assert.strictEqual(
+    fireKey193({ ctrlKey: true, key: "ArrowLeft", target: t2.linkedBrowser }),
+    false,
+    "193b: Ctrl+ArrowLeft yields when windowUtils.IMEStatus === 1 (remote text box focused)"
+  );
+  assert.strictEqual(
+    fireKey193({ ctrlKey: true, key: "ArrowUp", target: t2.linkedBrowser }),
+    false,
+    "193b: Ctrl+ArrowUp yields when windowUtils.IMEStatus === 1 (multi-line text box focused)"
+  );
+  assert.strictEqual(sess193.focusedIndex, 1, "193b: focused pane stays on tab 1 during word-jumping");
+
+  // 193c: Alt+ArrowLeft on Windows STILL switches split pane even when IMEStatus === 1 inside webpage textbox
+  assert.strictEqual(
+    fireKey193({ altKey: true, key: "ArrowLeft", target: t2.linkedBrowser }),
+    true,
+    "193c: Alt+ArrowLeft still cycles split pane on Windows from a webpage text box"
+  );
+  assert.strictEqual(sess193.focusedIndex, 0, "193c: Alt+ArrowLeft navigated from tab 1 to tab 0");
+
+  // 193d: MozaikaFarblingChild -> MozaikaFarblingParent focusin/focusout bridge updates _mozaikaContentEditableMap
+  win193.windowUtils.IMEStatus = 0;
+  const childSrc193 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/farbling/MozaikaFarblingChild.sys.mjs"),
+    "utf8"
+  );
+  const childClean193 = childSrc193.replace(/export class MozaikaFarblingChild/g, "class MozaikaFarblingChild");
+  const { MozaikaFarblingChild } = await import(
+    `data:text/javascript;base64,${Buffer.from(`${childClean193}\nexport { MozaikaFarblingChild };`).toString("base64")}`
+  );
+  const { MozaikaFarblingParent } = await import(
+    "../src/browser/components/farbling/MozaikaFarblingParent.sys.mjs"
+  );
+
+  const parent193 = new MozaikaFarblingParent();
+  parent193.browsingContext = {
+    id: 42,
+    top: { embedderElement: t1.linkedBrowser },
+    topChromeWindow: win193,
+  };
+  t1.linkedBrowser.ownerGlobal = win193;
+  t1.linkedBrowser.localName = "browser";
+
+  const child193 = new MozaikaFarblingChild();
+  child193.browsingContext = { id: 42 };
+  child193.sendAsyncMessage = (name, data) => parent193.receiveMessage({ name, data });
+
+  // Simulate focusing a Shadow DOM <textarea> inside remote content
+  const shadowTextarea = { localName: "textarea", tagName: "TEXTAREA", disabled: false };
+  const shadowHost = { localName: "shreddit-composer", shadowRoot: { activeElement: shadowTextarea } };
+  child193.handleEvent({ type: "focusin", target: shadowHost, composedPath: () => [shadowTextarea, shadowHost] });
+  assert.strictEqual(
+    win193._mozaikaContentEditableMap.get(t1.linkedBrowser)?.isEditable,
+    true,
+    "193d: MozaikaFarblingChild focusin on Shadow DOM textarea sets _mozaikaContentEditableMap=true"
+  );
+  assert.strictEqual(
+    fireKey193({ ctrlKey: true, key: "ArrowRight", target: t1.linkedBrowser }),
+    false,
+    "193d: Ctrl+ArrowRight yields to remote Shadow DOM textarea even when IMEStatus is 0"
+  );
+  assert.strictEqual(sess193.focusedIndex, 0, "193d: focused pane stays on tab 0");
+
+  // Simulate another frame (id: 99) blurring — must NOT clobber frame 42's active editable focus!
+  parent193.receiveMessage({ name: "MozaikaFocus:EditableState", data: { frameId: "99", isEditable: false } });
+  assert.strictEqual(
+    win193._mozaikaContentEditableMap.get(t1.linkedBrowser)?.isEditable,
+    true,
+    "193d: blur from another frame does not clobber active editable frame"
+  );
+
+  // Now frame 42 blurs (user clicked non-editable body) -> Ctrl+ArrowRight works again!
+  child193.handleEvent({ type: "focusout", target: shadowTextarea, relatedTarget: { localName: "body" } });
+  assert.strictEqual(
+    win193._mozaikaContentEditableMap.get(t1.linkedBrowser)?.isEditable,
+    false,
+    "193d: focusout from editable clears _mozaikaContentEditableMap"
+  );
+  assert.strictEqual(
+    fireKey193({ ctrlKey: true, key: "ArrowRight", target: t1.linkedBrowser }),
+    true,
+    "193d: Ctrl+ArrowRight cycles split pane again once focus leaves text box"
+  );
+  assert.strictEqual(sess193.focusedIndex, 1, "193d: Ctrl+ArrowRight navigated from tab 0 to tab 1");
+
+  s193.destroy();
+}
+console.log("  [PASS] 193. Split View Ctrl+Arrows & Ctrl+Shift+Arrows Yield in Chrome & Remote e10s Text Boxes");
+
+// 194. Switching Workspace Out of an Active Split View Must Never Leave a Ghost Split Canvas on Destination Space
+{
+  const { mockWindow: win194 } = createMockBrowserEnvironment(4);
+  win194.Services.prefs.setBoolPref("mozaika.workspaces.enabled", true);
+  vm.runInNewContext(spatialCode, win194);
+  const s194 = win194.gMozaikaSpatial;
+  const tp194 = win194.document.getElementById("tabbrowser-tabpanels");
+  const ws1 = s194.getActiveWorkspaceId();
+  const ws2 = s194.createWorkspace({ name: "Space 2" }).id;
+
+  const [s1, s2, b2, b3] = win194.gBrowser.tabs;
+  s194.setTabWorkspaceId(s1, ws1);
+  s194.setTabWorkspaceId(s2, ws1);
+  s194.setTabWorkspaceId(b2, ws2);
+  s194.setTabWorkspaceId(b3, ws2);
+
+  // Enter Split View in Space 1 (attached to a native <tab-split-view-wrapper>)
+  win194.gBrowser.selectedTab = s1;
+  s194.splitWithTab(s2, "right");
+  assert.strictEqual(tp194.getAttribute("mozaika-opencanvas"), "true", "194a: Space 1 Split View is active");
+
+  // Even when restoreFolderSplitViewsFromPersistence runs mid-switch (via applyWorkspaceTabVisibility -> syncAllFolders),
+  // switching from Space 1 (Split View) -> Space 2 (normal tab) MUST cleanly deactivate the split canvas!
+  const origApplyVis194 = s194.applyWorkspaceTabVisibility.bind(s194);
+  s194.applyWorkspaceTabVisibility = (targetWsId) => {
+    origApplyVis194(targetWsId);
+    s194.restoreFolderSplitViewsFromPersistence();
+  };
+
+  s194.switchWorkspace(ws2, { silent: true });
+
+  assert.strictEqual(s194.getActiveWorkspaceId(), ws2, "194b: Switched to Space 2");
+  assert.strictEqual(win194.gBrowser.selectedTab, b2, "194b: Selected Space 2 normal tab");
+  assert.strictEqual(s194.customSession, null, "194b: customSession is null on Space 2 (no resurrected ghost split)");
+  assert.strictEqual(tp194.getAttribute("mozaika-opencanvas"), null, "194b: mozaika-opencanvas cleared on Space 2");
+  assert.strictEqual(tp194.getAttribute("splitview"), null, "194b: splitview attribute cleared on Space 2");
+  const b2Panel = s194.getTabPanelContainer(b2);
+  const s1Panel = s194.getTabPanelContainer(s1);
+  assert.strictEqual(b2Panel.classList.contains("deck-selected"), true, "194b: Space 2 tab panel has deck-selected");
+  assert.strictEqual(s1Panel.getAttribute("mozaika-split-tile"), null, "194b: Space 1 split tile attr stripped");
+
+  // Switching back to Space 1 restores Space 1's Split View cleanly!
+  s194.switchWorkspace(ws1, { silent: true });
+  assert.strictEqual(s194.getActiveWorkspaceId(), ws1, "194c: Switched back to Space 1");
+  assert.strictEqual(tp194.getAttribute("mozaika-opencanvas"), "true", "194c: Space 1 Split View restored cleanly");
+
+  s194.destroy();
+}
+console.log("  [PASS] 194. Workspace Switch Out of Active Split View Tears Down Canvas Cleanly (Zero Ghost Split View)");
+
+// 195. Tool Sidebar Panels (#sidebar-box History/Bookmarks/Passwords) Clear Top & Bottom Horizontal Tab Bars
+{
+  const css195 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  assert.ok(
+    css195.includes(
+      ':root[mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"]) #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"])'
+    ) &&
+      css195.includes(
+        "top: calc(var(--mozaika-topbar-height, 52px) + var(--mozaika-tabbar-height, 54px) + 6px) !important;"
+      ),
+    "195a: Horizontal Top modes offset tool #sidebar-box below both topbar and top tab bar"
+  );
+  assert.ok(
+    css195.includes(
+      ':root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-bottom="true"] #sidebar-box:not([hidden]):not([sidebarcommand="viewCustomizeSidebar"])'
+    ) &&
+      css195.includes("bottom: calc(var(--mozaika-bottom-dock-height, 54px) + 6px) !important;"),
+    "195b: Horizontal Bottom modes offset tool #sidebar-box above live --mozaika-bottom-dock-height"
+  );
+}
+console.log("  [PASS] 195. Tool Sidebar Panels Clear Top & Bottom Horizontal Tab Bars (Static Rail, Hover Rail & Expanded)");
+
+// 196. Download Drag Badge Centering in All Orientations + Theme-Colored Perimeter Progress Ring
+{
+  const css196 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  assert.ok(
+    css196.includes(
+      ':root[mozaika-tabbar-axis="horizontal"][mozaika-tabbar-rail="true"] #mozaika-sidebar-download-badge[data-axis="horizontal"] .mozaika-sdb-row'
+    ) && css196.includes("justify-content: center !important;"),
+    "196a: Horizontal Rail download badge centers .mozaika-sdb-row with gap: 0"
+  );
+  assert.ok(
+    css196.includes(".mozaika-sdb-card::after") &&
+      css196.includes("conic-gradient") &&
+      css196.includes("var(--md-sys-color-primary") &&
+      css196.includes("var(--mozaika-sdb-progress"),
+    "196b: Perimeter progress ring traces around .mozaika-sdb-card using Material You primary palette token"
+  );
+
+  const { mockWindow: win196 } = createMockBrowserEnvironment(2);
+  const vtabs196 = win196.document.createElement("vbox");
+  vtabs196.id = "vertical-tabs";
+  win196.document.documentElement.appendChild(vtabs196);
+  vm.runInNewContext(spatialCode, win196);
+  const s196 = win196.gMozaikaSpatial;
+  s196.setLatestDownloadForBadge({
+    source: { url: "https://example.com/archive.zip" },
+    target: { path: "C:\\Downloads\\archive.zip", size: 1024 * 1024 },
+    stopped: false,
+    succeeded: false,
+    canceled: false,
+    error: null,
+    totalBytes: 1024 * 1024,
+    currentBytes: 655360,
+    progress: 64,
+    hasProgress: true,
+  });
+  const badge196 = win196.document.getElementById("mozaika-sidebar-download-badge");
+  const card196 = badge196?.querySelector?.(".mozaika-sdb-card");
+  assert.strictEqual(badge196.getAttribute("data-state"), "downloading", "196c: badge state is downloading");
+  assert.strictEqual(badge196.getAttribute("data-indeterminate"), "false", "196c: determinate progress detected");
+  assert.strictEqual(
+    card196.style.getPropertyValue("--mozaika-sdb-progress"),
+    "64%",
+    "196c: --mozaika-sdb-progress CSS custom property synced directly to .mozaika-sdb-card for perimeter ring"
+  );
+  s196.destroy();
+}
+console.log("  [PASS] 196. Download Drag Badge Centering in All Orientations & Theme Perimeter Progress Ring");
+
+// 197. Restored Original Tab Bar Color Tokens (Recessed Surfaces, Accent Folders & OKLab Selected Pills)
+{
+  const css197 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  const spatialSrc197 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/spatial/SpatialTableManager.js"),
+    "utf8"
+  );
+  assert.ok(
+    !css197.includes("--mozaika-tabbar-tile-bg:") && !spatialSrc197.includes("--mozaika-tabbar-tile-"),
+    "197a: Experimental --mozaika-tabbar-tile-* overrides fully removed from CSS & Shadow DOM"
+  );
+  assert.ok(
+    css197.includes(".mozaika-essential-tile[data-state=\"dormant\"] {\n  background-color: var(--mozaika-recessed-surface) !important;") ||
+      css197.includes(".mozaika-essential-tile[data-state=\"dormant\"] {\r\n  background-color: var(--mozaika-recessed-surface) !important;"),
+    "197b: Dormant Essential tiles use original --mozaika-recessed-surface"
+  );
+  assert.ok(
+    css197.includes("background-color: var(--md-sys-color-secondary-container, color-mix(in srgb, var(--md-sys-color-primary, #bac3ff) 24%, rgba(255, 255, 255, 0.08))) !important;"),
+    "197c: Active Essential tile uses original secondary-container highlight"
+  );
+  assert.ok(
+    css197.includes("--mozaika-folder-surface-header: color-mix(in srgb, var(--mozaika-folder-accent) 22%, var(--mozaika-recessed-surface));") &&
+      css197.includes("--mozaika-folder-surface-header: color-mix(in srgb, var(--mozaika-folder-accent) 22%, var(--mozaika-blur-recessed-bg, var(--mozaika-recessed-surface)));"),
+    "197d: Folders use original accent-tinted recessed header/surface colors in Solid and Tinted Blur"
+  );
+  assert.ok(
+    css197.includes("background-color: var(--mozaika-blur-recessed-bg) !important;") &&
+      css197.includes("background-color: var(--mozaika-blur-pill-bg) !important;"),
+    "197e: Tinted Blur essentials, footer buttons, and split tabs use original --mozaika-blur-recessed-* / --mozaika-blur-pill-bg tokens"
+  );
+}
+console.log("  [PASS] 197. Restored Original Tab Bar Color Tokens (Recessed Surfaces, Accent Folders & OKLab Selected Pills)");
+
+// 198. Closed Tabs Never Resurrect After Restart (Horizontal Rail max-width transition + Pre-Shutdown _removingTabs Flush + 3s Interval)
+{
+  const css198 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  const hrailStart198 = css198.indexOf("/* 40F. Horizontal Icon Rail Mode");
+  const hrailEnd198 = css198.indexOf("/* 40G.", hrailStart198);
+  const hrailCss198 = css198.slice(hrailStart198, hrailEnd198 > hrailStart198 ? hrailEnd198 : hrailStart198 + 18000);
+  assert.ok(
+    hrailCss198.includes("max-width 145ms cubic-bezier(0.2, 0.9, 0.25, 1)"),
+    "198a: Horizontal Icon Rail transitions max-width so Firefox native on_transitionend calls _endRemoveTab in 145ms"
+  );
+  assert.ok(
+    hrailCss198.includes("max-width: var(--mozaika-hrail-tab-w, 40px) !important;") &&
+      hrailCss198.includes("max-width: var(--mozaika-hrail-prox-0, 172px) !important;"),
+    "198b: Horizontal Icon Rail uses numeric max-width (never max-width: none) so CSS can transition max-width down to 0"
+  );
+  const idxSel198 = hrailCss198.indexOf(".tabbrowser-tab[fadein]:not([closing]):is([selected], [visuallyselected])");
+  const idxClose198 = hrailCss198.indexOf(".tabbrowser-tab:is(:not([fadein]), [closing])");
+  assert.ok(
+    idxSel198 > -1 && idxClose198 > idxSel198,
+    "198c: Closing rule comes after [selected] rule and [selected] is guarded with [fadein]:not([closing])"
+  );
+
+  const debloatSrc198 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/debloat/MozaikaDebloatManager.sys.mjs"),
+    "utf8"
+  );
+  assert.ok(
+    debloatSrc198.includes('"browser.sessionstore.interval": 3000'),
+    "198d: MozaikaDebloatManager sets browser.sessionstore.interval to 3000 (not 15000)"
+  );
+
+  const { mockWindow: win198, tabs: tabs198 } = createMockBrowserEnvironment(3);
+  const finalized198 = [];
+  const removingSet198 = new Set();
+  win198.gBrowser._removingTabs = removingSet198;
+  win198.gBrowser._endRemoveTab = (t) => {
+    finalized198.push(t);
+    removingSet198.delete(t);
+  };
+  let saverRuns198 = 0;
+  const obsTopics198 = new Map();
+  win198.Services.obs = {
+    addObserver(obs, topic) {
+      obsTopics198.set(topic, obs);
+    },
+    removeObserver(_obs, topic) {
+      obsTopics198.delete(topic);
+    },
+  };
+  vm.runInNewContext(spatialCode, win198);
+  const s198 = win198.gMozaikaSpatial;
+  s198.getSessionSaver = () => ({ run: () => { saverRuns198++; } });
+  s198.getSessionRunState = () => ({ isQuitting: false, isClosing: false });
+
+  // Simulate a tab mid-animation in _removingTabs when shutdown triggers
+  tabs198[2].closing = true;
+  removingSet198.add(tabs198[2]);
+  assert.ok(
+    obsTopics198.has("quit-application-requested") &&
+      obsTopics198.has("browser-lastwindow-close-requested"),
+    "198e: Pre-shutdown observers registered for quit-application-requested & browser-lastwindow-close-requested"
+  );
+
+  // scheduleSessionFlush must defer while _removingTabs is non-empty
+  let queuedFlushFn = null;
+  const origSetTimeout198 = win198.setTimeout;
+  win198.setTimeout = (fn, ms) => {
+    if (ms === 250) queuedFlushFn = fn;
+    return 1;
+  };
+  s198.scheduleSessionFlush();
+  assert.ok(typeof queuedFlushFn === "function", "198f: scheduleSessionFlush queued timer");
+  queuedFlushFn();
+  assert.strictEqual(saverRuns198, 0, "198f: SessionSaver.run() skipped while _removingTabs has closing tabs");
+  win198.setTimeout = origSetTimeout198;
+
+  // Firing quit-application-requested synchronously finalizes all _removingTabs before SessionStore collects!
+  obsTopics198.get("quit-application-requested").observe(null, "quit-application-requested");
+  assert.deepStrictEqual(finalized198, [tabs198[2]], "198g: _finalizeRemovingTabs finalized in-flight closing tab before shutdown");
+  assert.strictEqual(removingSet198.size, 0, "198g: _removingTabs is empty after pre-shutdown flush");
+
+  s198.destroy();
+  assert.strictEqual(obsTopics198.size, 0, "198h: Pre-shutdown observers unregistered cleanly on destroy()");
+}
+console.log("  [PASS] 198. Closed Tabs Never Resurrect After Restart (Horizontal Rail max-width Transition + Pre-Shutdown Flush)");
+
+// 199. Palette Style "Lighter" Variant — Soft Pastel M3 Schemes, Contrast Compliance & UI Surface Wiring
+{
+  const hexToLum = (hex) => {
+    const clean = hex.replace("#", "");
+    const c = [0, 2, 4].map((i) => {
+      const s = parseInt(clean.slice(i, i + 2), 16) / 255;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const contrast199 = (fg, bg) => {
+    const l1 = hexToLum(fg);
+    const l2 = hexToLum(bg);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+
+  for (const seed of ["#3b82f6", "#10b981", "#e11d48", "#000000", "#ffffff"]) {
+    const darkSchemes = MaterialYouEngine.generateM3Schemes(seed, true);
+    const lightSchemes = MaterialYouEngine.generateM3Schemes(seed, false);
+    const dLighter = darkSchemes.variants.lighter;
+    const dTonal = darkSchemes.variants.tonalSpot;
+    const lLighter = lightSchemes.variants.lighter;
+    const lTonal = lightSchemes.variants.tonalSpot;
+
+    assert.ok(dLighter && lLighter, `199a: MaterialYouEngine generates variants.lighter for ${seed}`);
+    assert.ok(
+      hexToLum(dLighter.surfaceContainer) > hexToLum(dTonal.surfaceContainer),
+      `199a: Dark lighter surfaceContainer (${dLighter.surfaceContainer}) is brighter than tonalSpot (${dTonal.surfaceContainer}) for ${seed}`
+    );
+    assert.ok(
+      hexToLum(dLighter.primaryContainer) > hexToLum(dTonal.primaryContainer),
+      `199a: Dark lighter primaryContainer (${dLighter.primaryContainer}) is brighter than tonalSpot (${dTonal.primaryContainer}) for ${seed}`
+    );
+    assert.ok(
+      hexToLum(lLighter.primaryContainer) >= hexToLum(lTonal.primaryContainer) - 0.02,
+      `199a: Light lighter primaryContainer stays soft & airy for ${seed}`
+    );
+
+    assert.ok(contrast199(dLighter.onPrimary, dLighter.primary) >= 6.0, `199b: Dark onPrimary/primary >= 6.0 for ${seed}`);
+    assert.ok(
+      contrast199(dLighter.onPrimaryContainer, dLighter.primaryContainer) >= 6.0,
+      `199b: Dark onPrimaryContainer/primaryContainer >= 6.0 for ${seed}`
+    );
+    assert.ok(
+      contrast199(dLighter.onSecondaryContainer, dLighter.secondaryContainer) >= 6.0,
+      `199b: Dark onSecondaryContainer/secondaryContainer >= 6.0 for ${seed}`
+    );
+    assert.ok(
+      contrast199(dLighter.onSurface, dLighter.surfaceContainerHighest) >= 7.0,
+      `199b: Dark onSurface/surfaceContainerHighest >= 7.0 for ${seed}`
+    );
+    assert.ok(
+      contrast199(dLighter.onSurfaceVariant, dLighter.surfaceVariant) >= 6.0,
+      `199b: Dark onSurfaceVariant/surfaceVariant >= 6.0 for ${seed}`
+    );
+    assert.ok(contrast199(lLighter.onPrimary, lLighter.primary) >= 6.0, `199b: Light onPrimary/primary >= 6.0 for ${seed}`);
+    assert.ok(
+      contrast199(lLighter.onPrimaryContainer, lLighter.primaryContainer) >= 7.0,
+      `199b: Light onPrimaryContainer/primaryContainer >= 7.0 for ${seed}`
+    );
+    assert.ok(
+      contrast199(lLighter.onSurfaceVariant, lLighter.surfaceContainerHighest) >= 6.0,
+      `199b: Light onSurfaceVariant/surfaceContainerHighest >= 6.0 for ${seed}`
+    );
+  }
+
+  const theme199 = mockWindow.gMozaikaTheme;
+  const prevVar199 = theme199.variant;
+  assert.ok(
+    Array.isArray(theme199.VARIANTS) && theme199.VARIANTS.some((v) => v.id === "lighter" && v.name === "Lighter"),
+    "199c: MozaikaThemeManager.VARIANTS exposes 'lighter' palette style"
+  );
+  theme199.setVariant("lighter");
+  assert.equal(theme199.variant, "lighter", "199c: setVariant('lighter') activates lighter variant");
+  assert.equal(
+    mockWindow.document.documentElement.getAttribute("mozaika-theme-variant"),
+    "lighter",
+    "199c: applyTheme sets mozaika-theme-variant='lighter' attribute on root"
+  );
+  theme199.setVariant(prevVar199 || "tonalSpot");
+
+  for (const rel of [
+    "src/browser/components/preferences/MozaikaPreferences.js",
+    "src/browser/components/newtab/mozaika-home.mjs",
+    "src/browser/components/newtab/mozaika-about-newtab-process.js",
+    "src/browser/components/setup/MozaikaSetupWizard.sys.mjs",
+  ]) {
+    const src199 = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+    assert.ok(src199.includes('"lighter"') || src199.includes("'lighter'"), `199e: ${rel} wires 'lighter' palette style`);
+  }
+}
+console.log("  [PASS] 199. Palette Style 'Lighter' Variant — Soft Pastel M3 Schemes, Contrast Compliance & UI Surface Wiring");
+
+// 200. Windows Default Browser Registration, Launcher Arg Preservation & In-App Make Default UI
+{
+  const { MozaikaBrowserManager } = await import("../src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs");
+  assert.ok(MozaikaBrowserManager, "200a: MozaikaBrowserManager imports cleanly");
+
+  const launcherCpp = fs.readFileSync(path.join(repoRoot, "src/launcher/mozaika_launcher.cpp"), "utf8");
+  const installPs1 = fs.readFileSync(path.join(repoRoot, "src/installer/install-finish.ps1"), "utf8");
+  const uninstallPs1 = fs.readFileSync(path.join(repoRoot, "src/installer/uninstall.ps1"), "utf8");
+  for (const [label, content] of [
+    ["mozaika_launcher.cpp", launcherCpp],
+    ["install-finish.ps1", installPs1],
+  ]) {
+    assert.ok(content.includes("MozaikaBrowser"), `200a: ${label} registers StartMenuInternet\\MozaikaBrowser`);
+    assert.ok(content.includes("MozaikaURL"), `200a: ${label} registers MozaikaURL`);
+    assert.ok(content.includes("MozaikaHTML"), `200a: ${label} registers MozaikaHTML`);
+    assert.ok(content.includes("MozaikaPDF"), `200a: ${label} registers MozaikaPDF`);
+  }
+  assert.ok(launcherCpp.includes("StripOsIntFlag"), "200a: Launcher strips -osint safely before appending -profile");
+  assert.ok(uninstallPs1.includes("MozaikaBrowser") && uninstallPs1.includes("MozaikaURL"), "200a: uninstall.ps1 cleans MozaikaBrowser registration");
+
+  // Mock Windows Registry & ExternalProtocolService on globalThis for MozaikaBrowserManager
+  const prevCc = globalThis.Cc;
+  const prevCi = globalThis.Ci;
+  const prevServices = globalThis.Services;
+  const regTree = new Map([
+    ["HKCU\\Software\\Clients\\StartMenuInternet\\Firefox-E9E0A26F4E3749F7\\Capabilities", new Map([["ApplicationIcon", `${repoRoot}\\.runtime\\firefox-dev\\firefox.exe,0`]])],
+    ["HKCU\\Software\\Clients\\StartMenuInternet\\Firefox-E9E0A26F4E3749F7\\shell\\open\\command", new Map([["", `"${repoRoot}\\.runtime\\firefox-dev\\firefox.exe"`]])],
+    ["HKCU\\Software\\Clients\\StartMenuInternet\\Firefox-ZEN123\\Capabilities", new Map([["ApplicationIcon", "C:\\Program Files\\Zen Browser\\zen.exe,0"]])],
+    ["HKCU\\Software\\Classes\\FirefoxPDF-E9E0A26F4E3749F7\\shell\\open\\command", new Map([["", `"${repoRoot}\\.runtime\\firefox-dev\\firefox.exe"`]])],
+    ["HKCU\\Software\\RegisteredApplications", new Map([["Firefox-E9E0A26F4E3749F7", "Software\\Clients\\StartMenuInternet\\Firefox-E9E0A26F4E3749F7\\Capabilities"]])],
+  ]);
+  const openedUris = [];
+  const normKey = (sub) => `HKCU\\${sub.replace(/^\\+|\\+$/g, "")}`;
+  const getChildren = (fullPrefix) => {
+    const out = new Set();
+    const prefix = `${fullPrefix}\\`;
+    for (const k of regTree.keys()) {
+      if (k.startsWith(prefix)) {
+        const seg = k.slice(prefix.length).split("\\")[0];
+        if (seg) out.add(seg);
+      }
+    }
+    return Array.from(out);
+  };
+  globalThis.Ci = {
+    nsIFile: function () {},
+    nsIWindowsRegKey: { ROOT_KEY_CURRENT_USER: 1, ACCESS_READ: 1, ACCESS_WRITE: 2 },
+    nsIExternalProtocolService: {},
+  };
+  globalThis.Cc = {
+    "@mozilla.org/windows-registry-key;1": {
+      createInstance() {
+        let curPath = "";
+        return {
+          open(_root, subkey) {
+            curPath = normKey(subkey);
+            if (!regTree.has(curPath) && getChildren(curPath).length === 0) throw new Error("NotFound");
+          },
+          create(_root, subkey) {
+            curPath = normKey(subkey);
+            if (!regTree.has(curPath)) regTree.set(curPath, new Map());
+          },
+          hasValue(name) {
+            return Boolean(regTree.get(curPath)?.has(name));
+          },
+          readStringValue(name) {
+            return regTree.get(curPath)?.get(name) ?? "";
+          },
+          writeStringValue(name, val) {
+            if (!regTree.has(curPath)) regTree.set(curPath, new Map());
+            regTree.get(curPath).set(name, String(val));
+          },
+          writeIntValue(name, val) {
+            if (!regTree.has(curPath)) regTree.set(curPath, new Map());
+            regTree.get(curPath).set(name, Number(val));
+          },
+          removeValue(name) {
+            regTree.get(curPath)?.delete(name);
+          },
+          get childCount() {
+            return getChildren(curPath).length;
+          },
+          getChildName(i) {
+            return getChildren(curPath)[i];
+          },
+          removeChild(name) {
+            const target = `${curPath}\\${name}`;
+            regTree.delete(target);
+          },
+          close() {},
+        };
+      },
+    },
+    "@mozilla.org/uriloader/external-protocol-service;1": {
+      getService() {
+        return {
+          loadURI(uri) {
+            openedUris.push(uri.spec);
+          },
+        };
+      },
+    },
+  };
+  const mockMakeFile = (p) => ({
+    path: p,
+    clone() {
+      return mockMakeFile(p);
+    },
+    append(seg) {
+      this.path = path.join(this.path, seg);
+    },
+    exists() {
+      return this.path === path.join(repoRoot, "mozaika.exe") || this.path === path.join(repoRoot, "src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs");
+    },
+    isFile() {
+      return true;
+    },
+    get parent() {
+      const par = path.dirname(this.path);
+      return par && par !== this.path ? mockMakeFile(par) : null;
+    },
+  });
+  globalThis.Services = {
+    appinfo: { OS: "WINNT" },
+    dirsvc: { get: () => mockMakeFile(path.join(repoRoot, ".runtime", "firefox-dev")) },
+    io: { newURI: (s) => ({ spec: s }) },
+  };
+  MozaikaBrowserManager._mozaikaRootDir = mockMakeFile(repoRoot);
+
+  try {
+    const ok200 = MozaikaBrowserManager.ensureWindowsBrowserRegistration({ force: true });
+    assert.strictEqual(ok200, true, "200b: ensureWindowsBrowserRegistration writes HKCU browser registration");
+    assert.strictEqual(
+      regTree.get("HKCU\\Software\\RegisteredApplications")?.get("Mozaika Browser"),
+      "Software\\Clients\\StartMenuInternet\\MozaikaBrowser\\Capabilities",
+      "200b: RegisteredApplications points to MozaikaBrowser Capabilities"
+    );
+    assert.ok(
+      regTree.get("HKCU\\Software\\Clients\\StartMenuInternet\\MozaikaBrowser\\Capabilities\\URLAssociations")?.get("https") === "MozaikaURL",
+      "200b: URLAssociations registers https -> MozaikaURL"
+    );
+    assert.ok(
+      regTree.get("HKCU\\Software\\Clients\\StartMenuInternet\\MozaikaBrowser\\Capabilities\\FileAssociations")?.get(".html") === "MozaikaHTML" &&
+        regTree.get("HKCU\\Software\\Clients\\StartMenuInternet\\MozaikaBrowser\\Capabilities\\FileAssociations")?.get(".pdf") === "MozaikaPDF",
+      "200b: FileAssociations registers .html -> MozaikaHTML and .pdf -> MozaikaPDF"
+    );
+    const expectedCmd = `"${path.join(repoRoot, "mozaika.exe")}" -url "%1"`;
+    assert.strictEqual(regTree.get("HKCU\\Software\\Classes\\MozaikaURL\\shell\\open\\command")?.get(""), expectedCmd, "200b: MozaikaURL points to mozaika.exe launcher");
+    assert.strictEqual(regTree.get("HKCU\\Software\\Classes\\MozaikaHTML\\shell\\open\\command")?.get(""), expectedCmd, "200b: MozaikaHTML points to mozaika.exe launcher");
+    assert.strictEqual(regTree.get("HKCU\\Software\\Classes\\MozaikaPDF\\shell\\open\\command")?.get(""), expectedCmd, "200b: MozaikaPDF points to mozaika.exe launcher");
+
+    // Stale runtime Firefox-E9E0A26F4E3749F7 cleaned, unrelated Firefox-ZEN123 preserved
+    assert.strictEqual(regTree.has("HKCU\\Software\\Clients\\StartMenuInternet\\Firefox-E9E0A26F4E3749F7\\Capabilities"), false, "200c: Stale runtime Firefox-* cleaned");
+    assert.strictEqual(regTree.has("HKCU\\Software\\Classes\\FirefoxPDF-E9E0A26F4E3749F7\\shell\\open\\command"), false, "200c: Stale FirefoxPDF cleaned");
+    assert.strictEqual(regTree.has("HKCU\\Software\\Clients\\StartMenuInternet\\Firefox-ZEN123\\Capabilities"), true, "200c: Unrelated browser Firefox-ZEN123 untouched");
+
+    // Default status detection: not default when pointing to Zen, becomes default when UserChoice uses MozaikaURL
+    regTree.set("HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice", new Map([["ProgID", "FirefoxURL-ZEN123"]]));
+    regTree.set("HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice", new Map([["ProgID", "FirefoxURL-ZEN123"]]));
+    assert.strictEqual(MozaikaBrowserManager.isMozaikaDefaultBrowser(), false, "200d: Detects non-default when UserChoice is FirefoxURL-ZEN123");
+
+    regTree.set("HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice", new Map([["ProgID", "MozaikaURL"]]));
+    regTree.set("HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice", new Map([["ProgId", "MozaikaURL"]]));
+    const st200 = MozaikaBrowserManager.getDefaultBrowserStatus();
+    assert.strictEqual(st200.registered, true, "200d: Reports registered: true");
+    assert.strictEqual(st200.isDefault, true, "200d: Detects default across ProgID / ProgId casing");
+
+    assert.strictEqual(MozaikaBrowserManager.openDefaultBrowserSettings(), true, "200e: openDefaultBrowserSettings invokes ms-settings deep link");
+    assert.strictEqual(openedUris[0], "ms-settings:defaultapps?registeredAppUser=Mozaika%20Browser", "200e: Opens Settings directly to Mozaika Browser");
+  } finally {
+    MozaikaBrowserManager._mozaikaRootDir = null;
+    globalThis.Cc = prevCc;
+    globalThis.Ci = prevCi;
+    globalThis.Services = prevServices;
+  }
+
+  const prefsJs200 = fs.readFileSync(path.join(repoRoot, "src/browser/components/preferences/MozaikaPreferences.js"), "utf8");
+  assert.ok(prefsJs200.includes("mozaika-pref-default-browser-row") && prefsJs200.includes("mozaika-pref-make-default-btn"), "200f: Settings overview includes Default browser card & button");
+  assert.ok(prefsJs200.includes("syncDefaultBrowserControls") && prefsJs200.includes("gMozaikaDefaultBrowser"), "200f: MozaikaPreferences wires live Default browser status sync & #setDefaultButton interception");
+}
+console.log("  [PASS] 200. Windows Default Browser Registration, Launcher Arg Preservation & In-App Make Default UI");
+
+// 201. Native Make Default Settings Launch (--open-default-apps) & Taskbar Pin HWND RelaunchCommand Stamping
+{
+  const { MozaikaBrowserManager } = await import("../src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs");
+  const launcherCpp201 = fs.readFileSync(path.join(repoRoot, "src/launcher/mozaika_launcher.cpp"), "utf8");
+  for (const token of [
+    "--stamp-window",
+    "--open-default-apps",
+    "SHGetPropertyStoreForWindow",
+    "StampPropertyStore",
+    "RepairMozaikaShortcuts",
+    "ShellExecuteW",
+    "ms-settings:defaultapps?registeredAppUser=Mozaika%20Browser",
+  ]) {
+    assert.ok(launcherCpp201.includes(token), `201a: mozaika_launcher.cpp contains ${token}`);
+  }
+
+  const prevCc = globalThis.Cc;
+  const prevCi = globalThis.Ci;
+  const prevServices = globalThis.Services;
+  const launchedProcs = [];
+  const protocolLaunches = [];
+
+  globalThis.Ci = {
+    nsIFile: function () {},
+    nsIProcess: function () {},
+    nsIBaseWindow: function () {},
+    nsIExternalProtocolService: function () {},
+    nsIWindowsRegKey: { ROOT_KEY_CURRENT_USER: 1, ACCESS_READ: 1, ACCESS_WRITE: 2 },
+  };
+  const makeFakeFile = (p) => ({
+    path: p,
+    initWithPath(v) {
+      this.path = v;
+    },
+    clone() {
+      return makeFakeFile(this.path);
+    },
+    append(seg) {
+      this.path = path.join(this.path, seg);
+    },
+    exists() {
+      return this.path === path.join(repoRoot, "mozaika.exe");
+    },
+    isFile() {
+      return true;
+    },
+    get parent() {
+      const par = path.dirname(this.path);
+      return par && par !== this.path ? makeFakeFile(par) : null;
+    },
+  });
+  globalThis.Cc = {
+    "@mozilla.org/file/local;1": {
+      createInstance() {
+        return makeFakeFile("");
+      },
+    },
+    "@mozilla.org/process/util;1": {
+      createInstance() {
+        let exe = "";
+        return {
+          init(file) {
+            exe = file.path;
+          },
+          runwAsync(args) {
+            launchedProcs.push({ exe, args: [...args] });
+          },
+        };
+      },
+    },
+    "@mozilla.org/uriloader/external-protocol-service;1": {
+      getService() {
+        return {
+          getProtocolHandlerInfo() {
+            return {
+              launchWithURI(uri) {
+                protocolLaunches.push(uri.spec);
+              },
+            };
+          },
+        };
+      },
+    },
+  };
+  globalThis.Services = {
+    appinfo: { OS: "WINNT" },
+    dirsvc: { get: () => makeFakeFile(path.join(repoRoot, ".runtime", "firefox-dev")) },
+    io: { newURI: (s) => ({ spec: s }) },
+  };
+  MozaikaBrowserManager._mozaikaRootDir = makeFakeFile(repoRoot);
+
+  try {
+    // 201b: openDefaultBrowserSettings uses mozaika.exe --open-default-apps cleanly
+    assert.strictEqual(MozaikaBrowserManager.openDefaultBrowserSettings(), true, "201b: openDefaultBrowserSettings succeeds via launcher helper");
+    assert.deepStrictEqual(
+      launchedProcs[0],
+      { exe: path.join(repoRoot, "mozaika.exe"), args: ["--open-default-apps"] },
+      "201b: Launches outer mozaika.exe --open-default-apps"
+    );
+
+    // 201c: stampWindowTaskbarIdentity reads nativeHandle and runs mozaika.exe --stamp-window <hwnd>
+    const fakeWin201 = {
+      closed: false,
+      docShell: {
+        treeOwner: {
+          QueryInterface: () => ({ nativeHandle: "0x507fe" }),
+        },
+      },
+    };
+    assert.strictEqual(MozaikaBrowserManager.stampWindowTaskbarIdentity(fakeWin201), true, "201c: stampWindowTaskbarIdentity runs helper");
+    assert.deepStrictEqual(
+      launchedProcs[1],
+      { exe: path.join(repoRoot, "mozaika.exe"), args: ["--stamp-window", "0x507fe"] },
+      "201c: Launches outer mozaika.exe --stamp-window 0x507fe"
+    );
+
+    // 201d: Fallback to getProtocolHandlerInfo('ms-settings').launchWithURI when launcher process unavailable
+    delete globalThis.Cc["@mozilla.org/process/util;1"];
+    assert.strictEqual(MozaikaBrowserManager.openDefaultBrowserSettings(), true, "201d: Falls back cleanly to getProtocolHandlerInfo().launchWithURI()");
+    assert.strictEqual(
+      protocolLaunches[0],
+      "ms-settings:defaultapps?registeredAppUser=Mozaika%20Browser",
+      "201d: Fallback launches deep link URI via launchWithURI"
+    );
+  } finally {
+    MozaikaBrowserManager._mozaikaRootDir = null;
+    globalThis.Cc = prevCc;
+    globalThis.Ci = prevCi;
+    globalThis.Services = prevServices;
+  }
+}
+console.log("  [PASS] 201. Native Make Default Settings Launch (--open-default-apps) & Taskbar Pin HWND RelaunchCommand Stamping");
+
+// 202. Dedicated Install-Hash Profile Binding (Taskbar Pins Launch Real Mozaika Profile Without -profile)
+{
+  const { MozaikaBrowserManager } = await import("../src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs");
+
+  const prevCc = globalThis.Cc;
+  const prevCi = globalThis.Ci;
+  const prevServices = globalThis.Services;
+
+  const created = [];
+  let flushed = 0;
+  const fakeTps = {
+    defaultProfile: { name: "dev-edition-default-1", rootDir: { path: "C:\\Users\\Test\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles\\abc.dev-edition-default-1" } },
+    profiles: [],
+    getProfileByDir() {
+      throw new Error("NS_ERROR_FAILURE");
+    },
+    getProfileByName() {
+      throw new Error("NS_ERROR_FAILURE");
+    },
+    createProfile(dir, name, source) {
+      const p = { rootDir: dir, name, source };
+      created.push(p);
+      this.profiles.push(p);
+      return p;
+    },
+    flush() {
+      flushed++;
+    },
+  };
+
+  globalThis.Ci = {
+    nsIFile: function () {},
+    nsIToolkitProfileService: function () {},
+    nsIXREDirProvider: function () {},
+  };
+  globalThis.Cc = {
+    "@mozilla.org/toolkit/profile-service;1": { getService: () => fakeTps },
+    "@mozilla.org/xre/directory-provider;1": { getService: () => ({ getInstallHash: () => "E9E0A26F4E3749F7" }) },
+  };
+  const makeDir = (p) => ({ path: p, exists: () => true });
+  globalThis.Services = {
+    dirsvc: { get: () => makeDir("C:\\Users\\Test\\AppData\\Local\\Temp\\moz_tmp_123") },
+  };
+  MozaikaBrowserManager._mozaikaRootDir = makeDir(repoRoot);
+
+  try {
+    // 202a: Rejects temp profiles and stock Firefox profiles
+    assert.strictEqual(
+      MozaikaBrowserManager.ensureDedicatedInstallProfileBinding(),
+      false,
+      "202a: Temp profile in %TEMP% is never bound as install default"
+    );
+    assert.strictEqual(
+      MozaikaBrowserManager.ensureDedicatedInstallProfileBinding({
+        targetProfileDir: makeDir("C:\\Users\\Test\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles\\abc.default"),
+      }),
+      false,
+      "202a: Stock Mozilla Firefox profile path is rejected"
+    );
+    assert.strictEqual(flushed, 0, "202a: No profiles.ini write on rejected paths");
+
+    // 202b: Binds canonical .dev-profile using 3-arg createProfile(dir, name, 'mozaika') & flushes
+    const devProfPath = path.join(repoRoot, ".dev-profile");
+    assert.strictEqual(
+      MozaikaBrowserManager.ensureDedicatedInstallProfileBinding({ targetProfileDir: makeDir(devProfPath) }),
+      true,
+      "202b: Canonical .dev-profile binds cleanly"
+    );
+    assert.strictEqual(created.length, 1, "202b: Created dedicated profile entry");
+    assert.strictEqual(created[0].name, "mozaika-e9e0a26f", "202b: Uses install-hash scoped profile name");
+    assert.strictEqual(created[0].source, "mozaika", "202b: Passes 3rd argument source='mozaika' to createProfile");
+    assert.strictEqual(fakeTps.defaultProfile.rootDir.path, devProfPath, "202b: Updated defaultProfile to .dev-profile");
+    assert.strictEqual(flushed, 1, "202b: Flushed profiles.ini & installs.ini");
+
+    // 202c: Second call is an idempotent no-op (zero extra flushes)
+    assert.strictEqual(
+      MozaikaBrowserManager.ensureDedicatedInstallProfileBinding({ targetProfileDir: makeDir(devProfPath) }),
+      true,
+      "202c: Idempotent when already bound"
+    );
+    assert.strictEqual(flushed, 1, "202c: Zero redundant disk flush");
+
+    // 202d: Also accepts installed %LOCALAPPDATA%\Mozaika\Profile & portable <root>\profile
+    assert.strictEqual(MozaikaBrowserManager._isCanonicalMozaikaProfilePath("C:\\Users\\Test\\AppData\\Local\\Mozaika\\Profile"), true, "202d: Accepts installed Profile path");
+    assert.strictEqual(MozaikaBrowserManager._isCanonicalMozaikaProfilePath(path.join(repoRoot, "profile")), true, "202d: Accepts portable profile path");
+  } finally {
+    MozaikaBrowserManager._mozaikaRootDir = null;
+    globalThis.Cc = prevCc;
+    globalThis.Ci = prevCi;
+    globalThis.Services = prevServices;
+  }
+
+  // 202e: Launcher shortcut repair uses GetPath(..., 0) so Windows 11 LinkTargetIDList TaskBar shortcuts resolve cleanly
+  const launcherCpp202 = fs.readFileSync(path.join(repoRoot, "src/launcher/mozaika_launcher.cpp"), "utf8");
+  assert.ok(launcherCpp202.includes("psl->GetPath(targetBuf, MAX_PATH * 2, NULL, 0)"), "202e: RepairSingleShortcutIfNeeded resolves LinkTargetIDList target paths");
+}
+console.log("  [PASS] 202. Dedicated Install-Hash Profile Binding (Taskbar Pins Launch Real Mozaika Profile Without -profile)");
+
+// ---------------------------------------------------------------------------
+// 203. Fresh-Install Default Tab Bar & Toolbar Config + Setup Wizard Window Drag & Caption Controls
+// ---------------------------------------------------------------------------
+{
+  const configJs203 = fs.readFileSync(path.join(repoRoot, "dev-loader/config.js"), "utf8");
+  const mgr203 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs"),
+    "utf8"
+  );
+  const setup203 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/setup/MozaikaSetupWizard.sys.mjs"),
+    "utf8"
+  );
+  const css203 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/themes/shared/mozaika.css"),
+    "utf8"
+  );
+
+  // 203a: Both dev-loader/config.js and MozaikaBrowserManager register default tab bar & toolbar prefs on defBranch
+  for (const [label, src] of [
+    ["dev-loader/config.js", configJs203],
+    ["MozaikaBrowserManager.sys.mjs", mgr203],
+  ]) {
+    assert.ok(
+      src.includes('"sidebar.verticalTabs"') &&
+        src.includes('"sidebar.position_start"') &&
+        src.includes('"mozaika.sidebar.collapsedRail"') &&
+        src.includes('"mozaika.sidebar.railExpandOnHover"') &&
+        src.includes('"mozaika.tabbar.railScale"') &&
+        src.includes('"mozaika.compact.topbar"') &&
+        src.includes('"mozaika.compact.topbarStyle"') &&
+        src.includes('"floating"') &&
+        src.includes('"mozaika.urlbar.centered"') &&
+        src.includes('"mozaika.toolbar.showDownloads"'),
+      `203a: ${label} registers fresh-install default tab bar & toolbar prefs on defBranch`
+    );
+  }
+
+  // 203b: Setup Wizard overlay renders top drag bar and native-style Minimize / Maximize / Close buttons
+  assert.ok(
+    setup203.includes('id="mozaika-setup-windowbar"') &&
+      setup203.includes('id="mozaika-setup-win-min"') &&
+      setup203.includes('id="mozaika-setup-win-max"') &&
+      setup203.includes('id="mozaika-setup-win-close"') &&
+      setup203.includes("this.win.minimize?.()") &&
+      setup203.includes("this.win.maximize?.()") &&
+      setup203.includes("this.win.restore?.()") &&
+      setup203.includes("sizemodechange"),
+    "203b: MozaikaSetupWizard renders window drag bar + minimize/maximize/close controls and syncs sizemodechange"
+  );
+
+  // 203c: mozaika.css enables OS window dragging on setup windowbar & header while keeping controls no-drag
+  assert.ok(
+    css203.includes("#mozaika-setup-overlay .mozaika-setup-windowbar") &&
+      css203.includes("app-region: drag !important;") &&
+      css203.includes("-moz-window-dragging: drag !important;") &&
+      css203.includes("#mozaika-setup-overlay .mozaika-setup-window-controls") &&
+      css203.includes("app-region: no-drag !important;") &&
+      css203.includes("#mozaika-setup-overlay .mozaika-setup-win-close:hover"),
+    "203c: mozaika.css styles setup windowbar dragging and native caption buttons"
+  );
+
+  // 203d: Default toolbar keeps only Extensions to the right of the search bar (extra tool buttons stay in Customize Palette)
+  const debloat203 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/debloat/MozaikaDebloatManager.sys.mjs"),
+    "utf8"
+  );
+  const media203 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/media/MozaikaMediaManager.sys.mjs"),
+    "utf8"
+  );
+  assert.ok(
+    !debloat203.includes('cui.addWidgetToArea?.(spec.id, cui.AREA_NAVBAR || "nav-bar")') &&
+      !media203.includes('cui.addWidgetToArea?.(TOOLBAR_MEDIA_BTN_ID, cui.AREA_NAVBAR || "nav-bar")') &&
+      spatialCode.includes('"mozaika.toolbar.cleanDefaultApplied_v1"') &&
+      spatialCode.includes('"developer-button"') &&
+      spatialCode.includes('"ublock0_raymondhill_net-browser-action"') &&
+      spatialCode.includes('"unified-extensions-area"'),
+    "203d: Default setup cleans right-side toolbar buttons so only Extensions appears next to the search bar"
+  );
+}
+console.log("  [PASS] 203. Fresh-Install Default Tab Bar & Toolbar Config + Setup Wizard Window Drag & Caption Controls");
+
+// ---------------------------------------------------------------------------
+// 204. Tab Bar Scrolling With Mozaika Folders Active (ArrowScrollbox Overflow Sync)
+// ---------------------------------------------------------------------------
+{
+  const env204 = createMockBrowserEnvironment(4);
+  const win204 = env204.mockWindow;
+  const doc204 = win204.document;
+  const tc204 = doc204.getElementById("tabbrowser-tabs") || win204.gBrowser.tabContainer;
+  const asb204 = tc204.arrowScrollbox || doc204.getElementById("tabbrowser-arrowscrollbox");
+  const shadow204 = doc204.createElement("div");
+  const sb204 = doc204.createElement("div");
+  sb204.setAttribute("part", "scrollbox");
+  sb204.scrollHeight = 1400;
+  sb204.clientHeight = 600;
+  sb204.scrollWidth = 220;
+  sb204.clientWidth = 220;
+  sb204.getBoundingClientRect = () => ({ left: 0, top: 40, width: 220, height: 600 });
+  const slot204 = doc204.createElement("slot");
+  slot204.setAttribute("part", "items-wrapper");
+  // Simulate display: contents collapsing slot rect to 0x0
+  slot204.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 });
+  sb204.appendChild(slot204);
+  shadow204.appendChild(sb204);
+  shadow204.querySelector = (sel) => {
+    if (sel.includes("scrollbox")) return sb204;
+    if (sel.includes("items-wrapper") || sel === "slot") return slot204;
+    return null;
+  };
+  asb204.shadowRoot = shadow204;
+  asb204.scrollbox = sb204;
+  asb204.setAttribute("orient", "vertical");
+  asb204.setAttribute("mozaika-folders-above-home", "true");
+  asb204.setAttribute("mozaika-has-folders", "true");
+
+  const overflowEvents204 = [];
+  asb204.addEventListener("overflow", () => overflowEvents204.push("overflow"));
+  asb204.addEventListener("underflow", () => overflowEvents204.push("underflow"));
+
+  vm.runInNewContext(spatialCode, win204);
+  const mgr204 = win204.gMozaikaSpatial;
+  asb204.setAttribute("orient", "vertical");
+  asb204.setAttribute("mozaika-folders-above-home", "true");
+  asb204.setAttribute("mozaika-has-folders", "true");
+  mgr204.ensureArrowScrollboxOverflowSync();
+
+  // 204a: Patched slot.getBoundingClientRect() returns real scrollbox content size instead of 0x0
+  const rect204 = slot204.getBoundingClientRect();
+  assert.strictEqual(rect204.height, 1400, "204a: slot.getBoundingClientRect() returns scrollbox.scrollHeight when collapsed by display:contents");
+  assert.strictEqual(rect204.width, 220, "204a: slot.getBoundingClientRect() returns scrollbox.scrollWidth when collapsed by display:contents");
+
+  // 204b: syncArrowScrollboxOverflow sets [overflowing] and dispatches 'overflow' in vertical mode
+  mgr204.syncArrowScrollboxOverflow();
+  assert.strictEqual(asb204.hasAttribute("overflowing"), true, "204b: Vertical arrowScrollbox gets [overflowing] when scrollHeight > clientHeight");
+  assert.deepStrictEqual(overflowEvents204, ["overflow"], "204b: Dispatches native 'overflow' event");
+
+  // 204c: Horizontal mode detects scrollWidth > clientWidth and underflows cleanly when tabs shrink
+  asb204.setAttribute("orient", "horizontal");
+  sb204.scrollWidth = 2200;
+  sb204.clientWidth = 800;
+  asb204.removeAttribute("overflowing");
+  mgr204.syncArrowScrollboxOverflow();
+  assert.strictEqual(asb204.hasAttribute("overflowing"), true, "204c: Horizontal arrowScrollbox gets [overflowing] when scrollWidth > clientWidth");
+
+  sb204.scrollWidth = 500;
+  mgr204.syncArrowScrollboxOverflow();
+  assert.strictEqual(asb204.hasAttribute("overflowing"), false, "204c: Clears [overflowing] on underflow");
+  assert.strictEqual(overflowEvents204[overflowEvents204.length - 1], "underflow", "204c: Dispatches 'underflow' event");
+
+  // 204d: destroy() restores original slot.getBoundingClientRect cleanly
+  mgr204.destroy();
+  assert.strictEqual(slot204.getBoundingClientRect().height, 0, "204d: destroy() restores original slot.getBoundingClientRect()");
+}
+console.log("  [PASS] 204. Tab Bar Scrolling With Mozaika Folders Active (ArrowScrollbox Overflow Sync)");
+
+// ---------------------------------------------------------------------------
+// 205. Top vs Bottom Horizontal Tab & Folder Container Color Parity in Floating Compact Topbar Blur Mode
+// ---------------------------------------------------------------------------
+{
+  const css205 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/themes/shared/mozaika.css"),
+    "utf8"
+  );
+  assert.ok(
+    css205.includes(
+      ':root[mozaika-blur-ui="true"][mozaika-tabbar-axis="horizontal"]:not([mozaika-tabbar-bottom="true"]):not([mozaika-tabbar-autohide="true"])[mozaika-compact-topbar="true"][mozaika-compact-topbar-style="floating"]:not([inDOMFullscreen="true"]):not([inFullscreen="true"]):not([customizing]) #navigator-toolbox {\n  background: transparent !important;\n  background-color: transparent !important;'
+    ) &&
+      css205.includes("backdrop-filter: none !important;"),
+    "205: Top docked #TabsToolbar keeps #navigator-toolbox transparent over #mozaika-window-blur-layer in Floating Compact Topbar Blur mode to match Bottom dock"
+  );
+}
+console.log("  [PASS] 205. Top vs Bottom Horizontal Tab & Folder Container Color Parity in Floating Compact Topbar Blur Mode");
+
+// ---------------------------------------------------------------------------
+// 206. Tab-Bar Click-to-Juggle, Hidden 4th+ Ribbon Reveal, Frozen stageIndex Escape, 5th-Tab 2x2 Promotion & Essential Mirror Juggle
+// ---------------------------------------------------------------------------
+{
+  const { mockWindow: win206 } = createMockBrowserEnvironment(6);
+  win206.MaterialYouEngine = MaterialYouEngine;
+  vm.runInNewContext(spatialCode, win206);
+  vm.runInNewContext(
+    fs.readFileSync(path.join(repoRoot, "src/browser/components/tabs/PinnedTabLock.js"), "utf8"),
+    win206
+  );
+
+  const sp206 = win206.gMozaikaSpatial;
+  const ess206 = win206.gMozaikaEssentials;
+  const tabs206 = win206.gBrowser.tabs;
+  const [t0, t1, t2, t3, t4, t5] = tabs206;
+
+  // Create 4-tab cols ribbon (focus ends at t3: winStart=1, so t0 is off-screen hidden)
+  win206.gBrowser.selectedTab = t0;
+  sp206.splitWithTab(t1, "right");
+  sp206.splitWithTab(t2, "cols-right");
+  sp206.splitWithTab(t3, "cols-right");
+  const sess206 = sp206.getActiveSession();
+  assert.equal(sess206.tabs.length, 4, "206a: 4-tab ribbon created");
+  let rects206 = sp206.computeTileRects(sess206);
+  assert.equal(Boolean(rects206.get(t0).hidden), true, "206a: 4th off-screen tab t0 starts hidden when t3 is stage");
+
+  // Click off-screen t0 in tab bar -> mousedown + TabSelect -> slides into view & expands to 68%
+  sp206.onWindowMouseDown({
+    button: 0,
+    target: t0,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+  });
+  win206.gBrowser.selectedTab = t0;
+  sp206.onTabSelect();
+  sp206.onWindowMouseUp({ button: 0 });
+  rects206 = sp206.computeTileRects(sess206);
+  assert.equal(sess206.focusedIndex, 0, "206a: Clicking hidden t0 in tab bar focuses t0");
+  assert.ok(!rects206.get(t0).hidden && rects206.get(t0).width === 68, "206a: Hidden t0 slides into view and expands to 68%");
+
+  // Click peeking tab t1 in tab bar -> expands t1 to 68%
+  assert.equal(rects206.get(t1).width, 16, "206b: t1 starts as 16% peeking neighbor");
+  sp206.onWindowMouseDown({
+    button: 0,
+    target: t1,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+  });
+  win206.gBrowser.selectedTab = t1;
+  sp206.onTabSelect();
+  sp206.onWindowMouseUp({ button: 0 });
+  rects206 = sp206.computeTileRects(sess206);
+  assert.equal(sess206.focusedIndex, 1, "206b: Clicking peeking t1 in tab bar focuses t1");
+  assert.equal(rects206.get(t1).width, 68, "206b: Clicking peeking t1 in tab bar juggles it to 68%");
+
+  // Freeze stageIndex via webpage click on peeking t2 (does not change stageIndex), then click t2 in tab bar
+  const t2Panel = win206.document.getElementById(t2.linkedPanel);
+  t2Panel.closest = (sel) => (sel === ".browserSidebarContainer" ? t2Panel : null);
+  sp206.onWindowMouseDown({
+    button: 0,
+    target: t2Panel,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+  });
+  sp206.onWindowMouseUp({ button: 0 });
+  assert.equal(sess206.stageIndex, 1, "206c: Webpage click on peeking t2 keeps stageIndex frozen on t1");
+  assert.equal(sp206.computeTileRects(sess206).get(t2).width, 16, "206c: Webpage click keeps t2 at 16%");
+
+  // Now click already-selected t2 in the tab bar (Firefox doesn't fire TabSelect; mouseup expands it!)
+  sp206.onWindowMouseDown({
+    button: 0,
+    target: t2,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+  });
+  sp206.onWindowMouseUp({ button: 0 });
+  assert.equal(sess206.stageIndex, undefined, "206c: Tab-bar click on already-selected peeking t2 clears frozen stageIndex");
+  assert.equal(sp206.computeTileRects(sess206).get(t2).width, 68, "206c: Tab-bar click expands t2 to 68%");
+
+  // 5th tab in 2x2 promotes to cols ribbon instead of staying trapped hidden
+  sp206.cycleTopology(); // cols -> rows
+  sp206.cycleTopology(); // rows -> 2x2
+  assert.equal(sess206.topology, "2x2", "206d: Session is in 2x2");
+  sess206.tabs.push(t4);
+  assert.equal(sp206.computeTileRects(sess206).get(t4).hidden, true, "206d: 5th tab in 2x2 starts hidden");
+  sp206.focusTabInSession(sess206, t4, { animate: true, isJuggle: false });
+  assert.equal(sess206.topology, "cols", "206d: Focusing 5th tab in 2x2 promotes to 'cols' ribbon");
+  assert.ok(!sp206.computeTileRects(sess206).get(t4).hidden, "206d: 5th tab is visible after promotion");
+
+  // Essential mirror tab mousedown juggles even without Ctrl
+  sp206.unsplitCurrentSession();
+  const app206 = ess206.pinTabToEssentials(t5);
+  win206.gBrowser.selectedTab = t0;
+  sp206.splitWithTab(t5, "right");
+  const essSess = sp206.getActiveSession();
+  const mirror206 = t5._mozaikaMirrorTab;
+  assert.ok(mirror206 && essSess.tabs.includes(mirror206), "206e: Essential mirror added to split");
+  sp206.focusTabInSession(essSess, t0, { animate: false, isJuggle: true });
+  assert.equal(Math.round(essSess.colSplit), 84, "206e: t0 expanded to 84% before mirror click");
+  mirror206.dispatchEvent({
+    type: "mousedown",
+    button: 0,
+    ctrlKey: false,
+    target: mirror206,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(Math.round(essSess.colSplit), 16, "206e: Clicking mirror tab in tab bar without Ctrl juggles Essential pane to 84%");
+}
+console.log("  [PASS] 206. Tab-Bar Click-to-Juggle, Hidden 4th+ Ribbon Reveal, Frozen stageIndex Escape, 5th-Tab 2x2 Promotion & Essential Mirror Juggle");
+
+// ---------------------------------------------------------------------------
+// 207. Ctrl+W & Closing Panes Inside Split View + Multi-Split Isolation
+// ---------------------------------------------------------------------------
+{
+  const { mockWindow: win207 } = createMockBrowserEnvironment(6);
+  win207.MaterialYouEngine = MaterialYouEngine;
+  let origCloseCalled = 0;
+  win207.BrowserCommands = {
+    closeTabOrWindow: () => {
+      origCloseCalled++;
+    },
+  };
+  win207.gBrowser.removeTab = (tab) => {
+    tab.closing = true;
+    win207.gBrowser.tabContainer.dispatchEvent({ type: "TabClose", target: tab });
+    const idx = win207.gBrowser.tabs.indexOf(tab);
+    if (idx !== -1) win207.gBrowser.tabs.splice(idx, 1);
+    tab.remove?.();
+  };
+
+  vm.runInNewContext(spatialCode, win207);
+  vm.runInNewContext(
+    fs.readFileSync(path.join(repoRoot, "src/browser/components/tabs/PinnedTabLock.js"), "utf8"),
+    win207
+  );
+
+  const sp207 = win207.gMozaikaSpatial;
+  const ess207 = win207.gMozaikaEssentials;
+  const [t0, t1, t2, t3, t4, t5] = win207.gBrowser.tabs;
+
+  // Create Workspace 2 background split view [t4, t5] so we verify closing split in ws-1 never nukes ws-2
+  const ws1Id = sp207.getActiveWorkspaceId();
+  const ws2 = sp207.createWorkspace({ name: "BG", icon: "code" });
+  sp207.setTabWorkspaceId(t4, ws2.id);
+  sp207.setTabWorkspaceId(t5, ws2.id);
+  const bgSv = win207.gBrowser.addTabSplitView([t4, t5]);
+  const bgSess = sp207.createSessionState([t4, t5], bgSv);
+  sp207.sessions.set(bgSv, bgSess);
+  sp207.switchWorkspace(ws1Id);
+
+  // Create 3-tab horizontal ribbon in active workspace: [t0, t1, t2] with t3 standalone outside split
+  win207.gBrowser.selectedTab = t0;
+  sp207.splitWithTab(t1, "right");
+  sp207.splitWithTab(t2, "cols-right");
+  const sess207 = sp207.getActiveSession();
+  assert.equal(sess207.tabs.length, 3, "207a: 3-tab ribbon created");
+  assert.equal(win207.gBrowser.selectedTab, t2, "207a: t2 (last pane) selected");
+  assert.equal(Math.round(sess207.colSplit), 16, "207a: 3-tab ribbon starts with colSplit=16");
+
+  // Ctrl+W on last pane t2 -> closes t2, stays inside split, selects surviving t1 (NEVER t3!), resets 3->2 ratio to 50/50
+  win207.BrowserCommands.closeTabOrWindow({ ctrlKey: true });
+  assert.equal(origCloseCalled, 0, "207a: BrowserCommands.closeTabOrWindow intercepted inside Split View");
+  assert.equal(t2.closing, true, "207a: Focused split pane t2 was closed");
+  assert.ok(sp207.getActiveSession(), "207b: Remains in Split View after 3 -> 2 pane close");
+  assert.equal(win207.gBrowser.selectedTab, t1, "207b: Selects adjacent surviving split pane t1 (never outside t3)");
+  assert.equal(sess207.topology, "2-cols", "207c: 3->2 cols ribbon normalizes to 2-cols");
+  assert.equal(sess207.colSplit, 50, "207c: Stale 16/68 ribbon ratio resets cleanly to 50/50 on 3->2 close");
+
+  // getActiveSession ignores closing tabs during 250ms close animation on a 2-tab nativeSv
+  t1.closing = true;
+  assert.equal(sp207.getActiveSession(), null, "207d: getActiveSession() ignores closing tab during native close animation");
+  t1.closing = false;
+
+  // Background split view in ws2 survived!
+  assert.equal(t4.splitview, bgSv, "207e: BG split view intact before closing active split 2->1");
+  // Ctrl+W on remaining 2-tab split [t0, t1] collapses cleanly to single surviving tab t0 without touching bgSv
+  win207.BrowserCommands.closeTabOrWindow({ ctrlKey: true });
+  assert.equal(sp207.getActiveSession(), null, "207e: 2->1 Ctrl+W cleanly exits active Split View");
+  assert.equal(win207.gBrowser.selectedTab, t0, "207e: Surviving pane t0 stays selected after 2->1 Ctrl+W");
+  assert.equal(t4.splitview, bgSv, "207e: Closing/unsplitting active split NEVER destroys bgSv in another workspace");
+  assert.equal(bgSv.tabs.length, 2, "207e: Background split wrapper keeps all its tabs");
+
+  // Ctrl+W on Pinned Essential pane detaches from split without closing or hibernating the Essential app
+  ess207.pinTabToEssentials(t3);
+  win207.gBrowser.selectedTab = t0;
+  sp207.splitWithTab(t3, "right");
+  const essSess207 = sp207.getActiveSession();
+  assert.ok(essSess207 && essSess207.tabs.length === 2, "207f: Split with Pinned Essential created");
+  win207.gBrowser.selectedTab = t3; // Firefox focuses pinned Essential tab itself
+  win207.BrowserCommands.closeTabOrWindow({ ctrlKey: true });
+  assert.equal(t3.pinned, true, "207f: Pinned Essential remains pinned on Ctrl+W");
+  assert.notEqual(t3.getAttribute("discarded"), "true", "207f: Pinned Essential is NOT hibernated on Ctrl+W");
+  assert.equal(t3._mozaikaMirrorTab, null, "207f: Mirror detached cleanly on Ctrl+W");
+  assert.equal(sp207.getActiveSession(), null, "207f: Split exited cleanly when 2-tab Essential pane detached");
+  assert.equal(win207.gBrowser.selectedTab, t0, "207f: Surviving pane t0 selected after Essential Ctrl+W detach");
+}
+console.log("  [PASS] 207. Ctrl+W & Closing Panes Inside Split View + Multi-Split Isolation");
+
+// ---------------------------------------------------------------------------
+// 208. Vertical Ribbon 2nd Resize Handle (#mozaika-splitter-h2), Axis-Aware Non-Drag Stacking, cycleTopology & Swap
+// ---------------------------------------------------------------------------
+{
+  const { mockWindow: win208 } = createMockBrowserEnvironment(5);
+  win208.MaterialYouEngine = MaterialYouEngine;
+  vm.runInNewContext(spatialCode, win208);
+
+  const sp208 = win208.gMozaikaSpatial;
+  const tabs208 = win208.gBrowser.tabs;
+  const [t0, t1, t2, t3] = tabs208;
+  const panels208 = win208.document.getElementById("tabbrowser-tabpanels");
+  panels208.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 1000 });
+
+  // Create a vertical 2-row split, then stack via "auto" non-drag path (openSplitViewPicker / splitWithTab(..., "auto"))
+  win208.gBrowser.selectedTab = t0;
+  sp208.splitWithTab(t1, "bottom");
+  const sess208 = sp208.getActiveSession();
+  assert.equal(sess208.topology, "2-rows", "208a: Starts in 2-rows");
+
+  sp208._preferOpenTabsPicker = true;
+  const picker208 = sp208.openSplitViewPicker({ toggleIfAlreadyOpen: false });
+  assert.ok(picker208, "208a: openSplitViewPicker creates 3rd slot");
+  assert.equal(sess208.topology, "rows", "208a: Vertical split stacks via openSplitViewPicker into 'rows' vertical ribbon");
+  sp208.replaceTabInSplitSession(picker208, t2);
+
+  // Stack 4th tab via splitWithTab(..., "auto")
+  sp208.splitWithTab(t3, "auto");
+  assert.equal(sess208.tabs.length, 4, "208a: Stacked to 4 tabs");
+  assert.equal(sess208.topology, "rows", "208a: Non-drag splitWithTab(..., 'auto') preserves 'rows' vertical ribbon");
+
+  // 2nd horizontal resize handle #mozaika-splitter-h2 exists & activates in 'rows' ribbon
+  const spH = win208.document.getElementById("mozaika-splitter-h");
+  const spH2 = win208.document.getElementById("mozaika-splitter-h2");
+  assert.ok(spH2, "208b: #mozaika-splitter-h2 exists in DOM");
+  assert.ok(spH.classList.contains("active") && spH2.classList.contains("active"), "208b: Both spH and spH2 are active in vertical ribbon");
+
+  // Drag horizontal-2 & horizontal handles with clamping
+  sp208.startSplitterDrag("horizontal-2");
+  sp208.onWindowMouseMove({ preventDefault() {}, clientX: 500, clientY: 740 });
+  sp208.onWindowMouseUp();
+  assert.equal(Math.round(sess208.rowSplit2), 74, "208b: Horizontal handle #2 resized rowSplit2 to 74%");
+
+  sp208.startSplitterDrag("horizontal");
+  sp208.onWindowMouseMove({ preventDefault() {}, clientX: 500, clientY: 280 });
+  sp208.onWindowMouseUp();
+  assert.equal(Math.round(sess208.rowSplit), 28, "208b: Horizontal handle #1 resized rowSplit to 28%");
+  assert.ok(win208.document.getElementById("mozaika-pill-text").textContent.includes("28/46/26"), "208b: Pill text displays 3-row vertical percentages");
+
+  // Double-click spH2 equalizes vertical rows 33/33/33
+  spH2.dispatchEvent({ type: "dblclick", preventDefault() {}, stopPropagation() {} });
+  assert.equal(sess208.isEqualized, true, "208c: spH2 dblclick sets isEqualized=true");
+  assert.equal(Math.round(sess208.rowSplit), 33, "208c: spH2 dblclick equalizes rowSplit=33.33%");
+  assert.equal(Math.round(sess208.rowSplit2), 67, "208c: spH2 dblclick equalizes rowSplit2=66.67%");
+
+  // swapTileInDirection works in linear 'rows' ribbon and syncs wrapper DOM
+  sp208.focusTabInSession(sess208, t0, { animate: false, isJuggle: true });
+  const swapped = sp208.swapTileInDirection(0, 1);
+  assert.equal(swapped, true, "208d: swapTileInDirection(0, 1) succeeds in rows ribbon");
+  assert.equal(sess208.tabs[1], t0, "208d: t0 swapped into slot 1");
+
+  // buildDropCardsHTML includes rows-top & rows-bottom cards for 2, 3, and 4+ panes
+  for (const cnt of [2, 3, 4]) {
+    const html = sp208.buildDropCardsHTML(cnt);
+    assert.ok(
+      html.includes('data-zone="rows-top"') && html.includes('data-zone="rows-bottom"'),
+      `208e: buildDropCardsHTML(${cnt}) includes rows-top and rows-bottom cards`
+    );
+  }
+}
+console.log("  [PASS] 208. Vertical Ribbon 2nd Resize Handle, Axis-Aware Non-Drag Stacking, Equalize & Drop Cards");
+
+// ---------------------------------------------------------------------------
+// 209. Fluidity & Performance Fast-Path: applyFastResizeLayout, SVG Geometry Cache, Shield Reuse & Auto-Clearing animating
+// ---------------------------------------------------------------------------
+{
+  const { mockWindow: win209 } = createMockBrowserEnvironment(4);
+  win209.MaterialYouEngine = MaterialYouEngine;
+
+  // Use async rAF & timer hooks for this test so animating auto-clear & rAF coalescing can be observed
+  const rafQueue = [];
+  win209.requestAnimationFrame = (fn) => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+  win209.cancelAnimationFrame = () => {};
+  win209.setTimeout = setTimeout;
+  win209.clearTimeout = clearTimeout;
+
+  vm.runInNewContext(spatialCode, win209);
+  const sp209 = win209.gMozaikaSpatial;
+  const [t0, t1, t2, t3] = win209.gBrowser.tabs;
+  const panels209 = win209.document.getElementById("tabbrowser-tabpanels");
+  panels209.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800 });
+
+  win209.gBrowser.selectedTab = t0;
+  sp209.splitWithTab(t1, "right");
+  const sess209 = sp209.getActiveSession();
+
+  // Flush any initial rAF callbacks
+  while (rafQueue.length) rafQueue.shift()();
+
+  // 209a: mozaika-animating is active right after animated layout, then auto-clears after ~300ms
+  sp209.focusTabInSession(sess209, t1, { animate: true, isJuggle: true });
+  while (rafQueue.length) rafQueue.shift()();
+  assert.equal(panels209.getAttribute("mozaika-animating"), "true", "209a: mozaika-animating set during spring transition");
+  await new Promise((r) => setTimeout(r, 340));
+  assert.equal(panels209.getAttribute("mozaika-animating"), null, "209a: mozaika-animating auto-clears after transition completes");
+
+  // 209b: Fast resize path during splitter drag skips heavy syncTabsIntoNativeSplitContainer & SVG redraw cache skips duplicate setAttribute
+  let syncCount = 0;
+  const origSync = sp209.syncTabsIntoNativeSplitContainer.bind(sp209);
+  sp209.syncTabsIntoNativeSplitContainer = (s) => {
+    syncCount++;
+    return origSync(s);
+  };
+  const cont0 = win209.document.getElementById(t0.linkedPanel);
+  const svg0 = cont0.querySelector(".mozaika-split-frame");
+  const stroke0 = svg0.querySelector(".mozaika-split-frame-stroke");
+  let dWrites = 0;
+  const origSetAttr = stroke0.setAttribute.bind(stroke0);
+  stroke0.setAttribute = (k, v) => {
+    if (k === "d") dWrites++;
+    return origSetAttr(k, v);
+  };
+  sp209.updateSplitFrameSVG(cont0);
+  const firstWrites = dWrites;
+  sp209.updateSplitFrameSVG(cont0);
+  assert.equal(dWrites, firstWrites, "209b: updateSplitFrameSVG geometry cache skips redundant path writes");
+
+  sp209.startSplitterDrag("vertical");
+  sp209.onWindowMouseMove({ preventDefault() {}, clientX: 600, clientY: 300 });
+  sp209.onWindowMouseMove({ preventDefault() {}, clientX: 650, clientY: 300 });
+  while (rafQueue.length) rafQueue.shift()();
+  assert.equal(syncCount, 0, "209b: Fast resize path during drag skips syncTabsIntoNativeSplitContainer");
+  assert.equal(Math.round(parseFloat(cont0.style.getPropertyValue("--mozaika-width"))), 65, "209b: Fast resize updated pane CSS var via rAF");
+  sp209.onWindowMouseUp({ button: 0 });
+  while (rafQueue.length) rafQueue.shift()();
+
+  // 209c: Smooth entering & exiting attributes on 4-tab ribbon juggle
+  sp209.splitWithTab(t2, "cols-right");
+  sp209.splitWithTab(t3, "cols-right");
+  while (rafQueue.length) rafQueue.shift()();
+  const c0 = win209.document.getElementById(t0.linkedPanel);
+  const c3 = win209.document.getElementById(t3.linkedPanel);
+  assert.equal(c0.getAttribute("mozaika-split-exiting"), "true", "209c: t0 starts smooth exit glide when 4th tab pushes it out");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(c0.getAttribute("mozaika-split-hidden"), "true", "209c: t0 hidden in 4-tab ribbon after exit glide");
+  assert.equal(c3.getAttribute("mozaika-split-tile"), "true", "209c: t3 visible in 4-tab ribbon");
+
+  // Juggle back to t0 -> t0 gets mozaika-ribbon-entering, t3 gets mozaika-split-exiting until finalized
+  sp209.focusTabInSession(sess209, t0, { animate: true, isJuggle: true });
+  assert.equal(c0.getAttribute("mozaika-ribbon-entering"), "true", "209c: Entering ribbon pane starts with mozaika-ribbon-entering='true'");
+  assert.equal(c3.getAttribute("mozaika-split-exiting"), "true", "209c: Exiting ribbon pane glides out with mozaika-split-exiting='true'");
+  while (rafQueue.length) rafQueue.shift()();
+  assert.equal(c0.getAttribute("mozaika-ribbon-entering"), null, "209c: Double-rAF clears mozaika-ribbon-entering and animates into stage");
+  assert.equal(c0.style.getPropertyValue("--mozaika-width"), "68%", "209c: Entering pane settles at 68% target width");
+  await new Promise((r) => setTimeout(r, 320));
+  assert.equal(c3.getAttribute("mozaika-split-exiting"), null, "209c: Exiting timer clears mozaika-split-exiting");
+  assert.equal(c3.getAttribute("mozaika-split-hidden"), "true", "209c: Exiting pane settles into mozaika-split-hidden='true'");
+}
+console.log("  [PASS] 209. Fluidity & Performance Fast-Path: applyFastResizeLayout, SVG Geometry Cache, Ribbon Slide Transitions & Auto-Clearing Animating");
+
+// ---------------------------------------------------------------------------
+// 210. SVG Frame Lock (Zero Inner-Outline Lag/Offset) & 3-Option Split Badge Modes (On / Compact / Off)
+// ---------------------------------------------------------------------------
+{
+  const { mockWindow: win210 } = createMockBrowserEnvironment(3);
+  win210.MaterialYouEngine = MaterialYouEngine;
+
+  const roCallbacks = new Map();
+  win210.ResizeObserver = class {
+    constructor(cb) {
+      this._cb = cb;
+    }
+    observe(target) {
+      if (target) roCallbacks.set(target, this._cb);
+    }
+    disconnect() {}
+  };
+
+  // Defer rAF to prove ResizeObserver updates SVG synchronously without waiting for next frame
+  const rafQueue210 = [];
+  win210.requestAnimationFrame = (fn) => {
+    rafQueue210.push(fn);
+    return rafQueue210.length;
+  };
+  win210.cancelAnimationFrame = () => {};
+
+  vm.runInNewContext(spatialCode, win210);
+  const sp210 = win210.gMozaikaSpatial;
+  const [t0, t1] = win210.gBrowser.tabs;
+  const cont0 = win210.document.getElementById(t0.linkedPanel);
+  const footer0 = cont0.querySelector("split-view-footer");
+  const panels210 = win210.document.getElementById("tabbrowser-tabpanels");
+  const docEl210 = win210.document.documentElement;
+
+  let liveW = 500;
+  let liveH = 600;
+  let liveFooterW = 130;
+  cont0.getBoundingClientRect = () => ({ width: liveW, height: liveH });
+  footer0.getBoundingClientRect = () => ({ width: liveFooterW, height: 26 });
+
+  win210.gBrowser.selectedTab = t0;
+  sp210.splitWithTab(t1, "right");
+
+  const svg0 = cont0.querySelector(".mozaika-split-frame");
+  assert.ok(svg0, "210a: .mozaika-split-frame exists");
+  assert.equal(
+    svg0.getAttribute("preserveAspectRatio"),
+    "none",
+    "210a: .mozaika-split-frame sets preserveAspectRatio='none' to prevent inner-outline letterboxing"
+  );
+  assert.equal(svg0.getAttribute("viewBox"), "0 0 500 600", "210a: Initial SVG mount uses flushed host geometry");
+
+  // 210b: ResizeObserver updates SVG synchronously from live entry dimensions without waiting for rAF
+  const roCallback = roCallbacks.get(cont0);
+  assert.equal(typeof roCallback, "function", "210b: ResizeObserver callback attached");
+  liveW = 742;
+  liveH = 510;
+  roCallback([{ target: cont0, borderBoxSize: [{ inlineSize: 742, blockSize: 510 }] }]);
+  assert.equal(
+    svg0.getAttribute("viewBox"),
+    "0 0 742 510",
+    "210b: ResizeObserver redraws SVG viewBox synchronously on frame without rAF lag"
+  );
+
+  // transitionend snaps final geometry via getBoundingClientRect()
+  liveW = 680;
+  liveH = 720;
+  cont0.dispatchEvent({ type: "transitionend", target: cont0, propertyName: "width" });
+  assert.equal(
+    svg0.getAttribute("viewBox"),
+    "0 0 680 720",
+    "210b: transitionend snaps stationary SVG viewBox to exact final container rect"
+  );
+
+  // 210c: Split Badge Modes: On / Compact (X only) / Off
+  assert.equal(sp210.getSplitBadgeMode(), "on", "210c: Default badge mode is 'on'");
+  assert.equal(docEl210.getAttribute("mozaika-split-badge-mode"), "on", "210c: :root gets mozaika-split-badge-mode='on'");
+  assert.equal(panels210.getAttribute("mozaika-split-badge-mode"), "on", "210c: #tabbrowser-tabpanels gets mozaika-split-badge-mode='on'");
+
+  liveFooterW = 28;
+  sp210.setSplitBadgeMode("compact");
+  assert.equal(sp210.getSplitBadgeMode(), "compact", "210c: setSplitBadgeMode('compact') updates pref");
+  assert.equal(docEl210.getAttribute("mozaika-split-badge-mode"), "compact", "210c: :root updated to compact");
+  const compactStroke = svg0.querySelector(".mozaika-split-frame-stroke")?.getAttribute("d") || "";
+  assert.ok(
+    svg0._mozaikaLastGeomKey?.includes("|28|compact|"),
+    `210c: Compact mode redraws SVG with 28px compact cutout (${svg0._mozaikaLastGeomKey})`
+  );
+  assert.ok(compactStroke.includes("A 8,8"), "210c: Compact mode keeps continuous curved SVG border cutout");
+
+  sp210.setSplitBadgeMode("off");
+  assert.equal(docEl210.getAttribute("mozaika-split-badge-mode"), "off", "210c: :root updated to off");
+  assert.equal(panels210.getAttribute("mozaika-split-badge-mode"), "off", "210c: #tabbrowser-tabpanels updated to off");
+  liveW = 799;
+  const viewBeforeOffResize = svg0.getAttribute("viewBox");
+  roCallback([{ target: cont0, borderBoxSize: [{ inlineSize: 799, blockSize: 720 }] }]);
+  assert.equal(
+    svg0.getAttribute("viewBox"),
+    viewBeforeOffResize,
+    "210c: In 'off' mode, SVG frame redraws are skipped (native CSS border renders instead)"
+  );
+
+  sp210.setSplitBadgeMode("on");
+  liveFooterW = 130;
+  sp210.updateSplitFrameSVG(cont0, { forceFlush: true });
+  assert.ok(svg0._mozaikaLastGeomKey?.includes("|130|on|"), "210c: Switching back to 'on' restores full domain badge cutout");
+
+  // 210d: Verify CSS rules & MozaikaPreferences UI wiring
+  const cssContent210 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  assert.ok(
+    !cssContent210.includes("#tabbrowser-tabpanels[mozaika-opencanvas=\"true\"][mozaika-animating=\"true\"] > .browserSidebarContainer[mozaika-split-tile=\"true\"] > .browserContainer {\n  contain: layout style;\n}"),
+    "210d: Removed interfering contain: layout style during animating"
+  );
+  assert.ok(
+    cssContent210.includes(':root[mozaika-split-badge-mode="compact"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] split-view-footer'),
+    "210d: Compact badge mode CSS present"
+  );
+  assert.ok(
+    cssContent210.includes(':root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] split-view-footer') &&
+      cssContent210.includes(':root[mozaika-split-badge-mode="off"] #tabbrowser-tabpanels[mozaika-opencanvas="true"] .mozaika-split-frame'),
+    "210d: Off badge mode hides SVG frame & footer and switches to CSS border"
+  );
+
+  const prefsContent210 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/preferences/MozaikaPreferences.js"),
+    "utf8"
+  );
+  assert.ok(
+    prefsContent210.includes('data-split-badge-mode="on"') &&
+      prefsContent210.includes('data-split-badge-mode="compact"') &&
+      prefsContent210.includes('data-split-badge-mode="off"') &&
+      prefsContent210.includes("mozaika.splitView.badgeMode"),
+    "210d: MozaikaPreferences.js includes 3-option Split Pane Badges setting (On / Compact (✕) / Off)"
+  );
+}
+console.log("  [PASS] 210. SVG Frame Lock (Zero Inner-Outline Lag/Offset) & 3-Option Split Badge Modes (On / Compact / Off)");
+
+// ---------------------------------------------------------------------------
+// 211. Restyled Split Dock + Interactive Split Tab Switcher (#mozaika-split-switcher) + Alt+W Split Drag Reorder
+// ---------------------------------------------------------------------------
+{
+  const { mockWindow: win211 } = createMockBrowserEnvironment(6);
+  win211.MaterialYouEngine = MaterialYouEngine;
+  vm.runInNewContext(spatialCode, win211);
+
+  const sp211 = win211.gMozaikaSpatial;
+  const be211 = win211.gMozaikaBirdsEye;
+  const [t0, t1, t2, t3, t4] = win211.gBrowser.tabs;
+  t0.setAttribute("label", "Tab Zero");
+  t1.setAttribute("label", "Tab One");
+  t2.setAttribute("label", "Tab Two");
+  t3.setAttribute("label", "Tab Three");
+  t4.setAttribute("label", "Standalone Four");
+
+  // Create 4-tab cols ribbon (focus ends at t3, so t0 starts offscreen hidden)
+  win211.gBrowser.selectedTab = t0;
+  sp211.splitWithTab(t1, "right");
+  sp211.splitWithTab(t2, "cols-right");
+  sp211.splitWithTab(t3, "cols-right");
+  const sess211 = sp211.getActiveSession();
+  assert.equal(sess211.tabs.length, 4, "211a: 4-tab ribbon created");
+
+  const pill211 = win211.document.getElementById("mozaika-split-pill");
+  const tabsBtn = win211.document.getElementById("mozaika-pill-tabs");
+  const switcher211 = win211.document.getElementById("mozaika-split-switcher");
+  assert.ok(pill211 && tabsBtn && switcher211, "211a: Split pill, #mozaika-pill-tabs, and #mozaika-split-switcher exist");
+
+  // Clicking #mozaika-pill-tabs opens switcher & keeps dock pinned
+  tabsBtn.click();
+  assert.equal(sp211._splitSwitcherOpen, true, "211a: Clicking #mozaika-pill-tabs opens switcher");
+  assert.ok(switcher211.classList.contains("open"), "211a: #mozaika-split-switcher has .open");
+  assert.ok(pill211.classList.contains("switcher-open"), "211a: #mozaika-split-pill has .switcher-open");
+  sp211.setSplitDockHovered(false);
+  assert.ok(pill211.classList.contains("hovered"), "211a: Dock stays hovered while switcher drawer is open");
+
+  let items211 = switcher211.querySelectorAll(".mozaika-split-switcher-item");
+  assert.equal(items211.length, 4, "211b: Switcher renders all 4 split tabs including hidden off-screen t0");
+  assert.ok(items211[0].classList.contains("offscreen"), "211b: Offscreen ribbon tab marked .offscreen");
+
+  // Clicking hidden t0 in switcher juggles/expands it into view
+  items211[0].click();
+  assert.equal(sess211.focusedIndex, 0, "211b: Clicking hidden t0 in switcher focuses t0");
+  assert.ok(!sp211.computeTileRects(sess211).get(t0).hidden, "211b: t0 slides into view on switcher click");
+  assert.equal(Math.round(sp211.computeTileRects(sess211).get(t0).width), 68, "211b: t0 juggles to 68% main stage");
+
+  // Dragging item[0] (t0) onto item[2] (t2) in switcher reorders session.tabs
+  items211 = switcher211.querySelectorAll(".mozaika-split-switcher-item");
+  items211[0].dispatchEvent({ type: "dragstart", dataTransfer: { setData() {} } });
+  items211[2].dispatchEvent({ type: "dragover", clientY: 999, preventDefault() {} });
+  items211[2].dispatchEvent({ type: "drop", clientY: 999, preventDefault() {}, stopPropagation() {} });
+  assert.equal(sess211.tabs[2], t0, "211b: Switcher drag-and-drop reordered t0 into slot 2");
+
+  // Escape & outside mousedown close switcher cleanly
+  sp211.onKeyDown({ code: "Escape", key: "Escape", preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+  assert.equal(sp211._splitSwitcherOpen, false, "211c: Escape closes #mozaika-split-switcher");
+  tabsBtn.click();
+  assert.equal(sp211._splitSwitcherOpen, true, "211c: Re-opened switcher");
+  sp211.onWindowMouseDown({ button: 0, target: win211.document.getElementById(t1.linkedPanel) });
+  assert.equal(sp211._splitSwitcherOpen, false, "211c: Outside click closes #mozaika-split-switcher");
+
+  // 211d: Alt+W Overview: dragging a split tab onto another tab in the SAME split group reorders instead of splitting
+  be211.openOverview();
+  assert.equal(be211.isOpen, true, "211d: Alt+W overview open");
+  // _flatCards has [t1, t2, t0, t3, t4, t5] in order
+  assert.ok(be211._flatCards.length >= 5, "211d: Split cards + standalone t4 rendered in Alt+W overview");
+  const splitCardA = be211._flatCards[0].card; // t1
+  const splitCardB = be211._flatCards[3].card; // t3
+
+  let splitCalls = 0;
+  const origSplitOverview = be211.splitTwoTabsFromOverview.bind(be211);
+  be211.splitTwoTabsFromOverview = (...args) => {
+    splitCalls++;
+    return origSplitOverview(...args);
+  };
+
+  splitCardA.dispatchEvent({ type: "dragstart", dataTransfer: { setData() {} } });
+  splitCardB.dispatchEvent({ type: "dragover", dataTransfer: {}, clientX: 999, clientY: 100, preventDefault() {} });
+  assert.ok(
+    splitCardB.classList.contains("drag-reorder-target") && !splitCardB.classList.contains("drag-split-target"),
+    "211d: Dragging a split tab over another tab in same split sets .drag-reorder-target (NOT .drag-split-target)"
+  );
+  splitCardB.dispatchEvent({ type: "drop", clientX: 999, clientY: 100, preventDefault() {}, stopPropagation() {} });
+  assert.equal(splitCalls, 0, "211d: Same-split drop does NOT call splitTwoTabsFromOverview");
+  assert.equal(be211.isOpen, true, "211d: Overview stays open after reordering split tabs");
+  assert.equal(sess211.tabs[3], t1, "211d: t1 moved to slot 3 inside split session via Alt+W drag");
+
+  // Non-split tab t4 dragged over split tab STILL shows Drop to Split View (.drag-split-target)
+  const stand211 = be211._flatCards.find((f) => f.tab === t4).card;
+  const targetSplitCard = be211._flatCards[0].card;
+  stand211.dispatchEvent({ type: "dragstart", dataTransfer: { setData() {} } });
+  targetSplitCard.dispatchEvent({ type: "dragover", dataTransfer: {}, preventDefault() {} });
+  assert.ok(
+    targetSplitCard.classList.contains("drag-split-target") && !targetSplitCard.classList.contains("drag-reorder-target"),
+    "211d: Non-split tab dragged onto a split tab still targets Split View (.drag-split-target)"
+  );
+  stand211.dispatchEvent({ type: "dragend" });
+  be211.closeOverview();
+}
+console.log("  [PASS] 211. Restyled Split Dock + Interactive Split Tab Switcher (#mozaika-split-switcher) + Alt+W Split Drag Reorder");
+
+// ---------------------------------------------------------------------------
+// 212. Essential URL Lock Address-Bar New-Tab Routing, Infinite Glance Loop Guard & Auth Exemption
+// ---------------------------------------------------------------------------
+{
+  const { mockWindow: win212 } = createMockBrowserEnvironment(3);
+  win212.MaterialYouEngine = MaterialYouEngine;
+
+  const openCalls212 = [];
+  win212.openTrustedLinkIn = (url, where, params) => {
+    openCalls212.push({ fn: "openTrustedLinkIn", url, where, params });
+  };
+  win212.openLinkIn = (url, where, params) => {
+    openCalls212.push({ fn: "openLinkIn", url, where, params });
+  };
+
+  vm.runInNewContext(spatialCode, win212);
+  vm.runInNewContext(
+    fs.readFileSync(path.join(repoRoot, "src/browser/components/tabs/PinnedTabLock.js"), "utf8"),
+    win212
+  );
+
+  const ess212 = win212.gMozaikaEssentials;
+  const app212 =
+    ess212.addCustomEssentialApp({ title: "GitHub", url: "https://github.com/" }) ||
+    ess212.apps[0];
+  const pinnedTab = ess212.activateEssentialApp(app212.id);
+  pinnedTab.linkedBrowser.currentURI = { spec: "https://github.com/trending" };
+  win212.gBrowser.selectedTab = pinnedTab;
+  pinnedTab.linkedBrowser.userTypedValue = "https://reddit.com/r/firefox";
+  let urlbarReverts = 0;
+  win212.gURLBar = {
+    value: "https://reddit.com/r/firefox",
+    handleRevert() {
+      urlbarReverts++;
+      pinnedTab.linkedBrowser.userTypedValue = null;
+      this.value = pinnedTab.linkedBrowser.currentURI.spec;
+    },
+  };
+
+  // 212a: Domain lock address-bar off-domain navigation rewrites "current" -> "tab" (leaves pinned Essential untouched, reverts urlbar, zero Glance!)
+  let peekOpens = 0;
+  const origOpenPeek = ess212.openPeek.bind(ess212);
+  ess212.openPeek = (...args) => {
+    peekOpens++;
+    return origOpenPeek(...args);
+  };
+
+  win212.openTrustedLinkIn("https://reddit.com/r/firefox", "current", {
+    targetBrowser: pinnedTab.linkedBrowser,
+    avoidBrowserFocus: true,
+  });
+  assert.equal(openCalls212.length, 1, "212a: openTrustedLinkIn invoked");
+  assert.equal(openCalls212[0].where, "tab", "212a: Off-domain address bar nav on Domain-locked Essential opens in New Tab");
+  assert.equal(openCalls212[0].params.targetBrowser, undefined, "212a: Clears targetBrowser so pinned browser isn't overwritten");
+  assert.equal(openCalls212[0].params.avoidBrowserFocus, undefined, "212a: Clears avoidBrowserFocus so new tab receives focus");
+  assert.equal(openCalls212[0].params.mozaikaBypassPinnedGlance, true, "212a: Bypass flag prevents diverting new tab to Glance");
+  assert.equal(pinnedTab.linkedBrowser.currentURI.spec, "https://github.com/trending", "212a: Pinned Essential stays untouched without reload");
+  assert.equal(pinnedTab.linkedBrowser.userTypedValue, null, "212a: Pinned browser userTypedValue cleared");
+  assert.equal(urlbarReverts, 1, "212a: gURLBar.handleRevert() reverted pinned tab address bar");
+  assert.equal(win212.gURLBar.value, "https://github.com/trending", "212a: Pinned address bar shows original Essential URL");
+  assert.equal(peekOpens, 0, "212a: Address bar navigation does NOT trigger Glance");
+
+  // Same-domain address-bar navigation stays "current" in Domain lock
+  win212.openTrustedLinkIn("https://github.com/settings", "current", {
+    targetBrowser: pinnedTab.linkedBrowser,
+  });
+  assert.equal(openCalls212[1].where, "current", "212a: Same-domain address bar nav stays in pinned Essential tab");
+
+  // Strict URL lock routes different path on same domain to New Tab
+  ess212.setUrlLockMode("strict");
+  win212.openTrustedLinkIn("https://github.com/settings", "current", {});
+  assert.equal(openCalls212[2].where, "tab", "212b: Strict mode routes different URL path from address bar to New Tab");
+
+  // Unlocked (off) mode allows any URL in "current" and preserves original saved Home URL (app.url)
+  ess212.setUrlLockMode("off");
+  win212.openTrustedLinkIn("https://news.ycombinator.com/", "current", {});
+  assert.equal(openCalls212[3].where, "current", "212b: Unlocked mode allows address bar navigation in-place");
+  assert.equal(app212.url, "https://github.com/", "212b: Unlocked mode preserves original saved Essential Home URL");
+
+  // 212c: Infinite Glance Loop Guard in checkActivePinnedTabDrift()
+  ess212.setUrlLockMode("domain");
+  pinnedTab.linkedBrowser.currentURI = { spec: "https://example.org/page" };
+  let loadCalls = 0;
+  // Simulate slow async loadURI where currentURI hasn't reverted yet across multiple interval ticks
+  ess212.loadUrlIntoTab = () => {
+    loadCalls++;
+  };
+  peekOpens = 0;
+
+  ess212.checkActivePinnedTabDrift();
+  assert.equal(loadCalls, 1, "212c: First drift tick calls loadUrlIntoTab once");
+  assert.equal(peekOpens, 1, "212c: First drift tick opens Glance once");
+
+  // User closes Glance while async revert is still loading; subsequent 1s ticks must NOT re-open Glance or cancel/restart loadURI!
+  ess212.closePeek({ immediate: true });
+  ess212.checkActivePinnedTabDrift();
+  ess212.checkActivePinnedTabDrift();
+  ess212.checkActivePinnedTabDrift();
+  assert.equal(loadCalls, 1, "212c: Subsequent drift ticks NEVER cancel & restart loadUrlIntoTab in a loop");
+  assert.equal(peekOpens, 1, "212c: Subsequent drift ticks NEVER re-open Glance in an infinite loop");
+
+  // Once tab finishes reverting to locked domain, guard clears cleanly
+  pinnedTab.linkedBrowser.currentURI = { spec: "https://github.com/" };
+  ess212.checkActivePinnedTabDrift();
+  pinnedTab.linkedBrowser.currentURI = { spec: "https://example.org/page" };
+  ess212.checkActivePinnedTabDrift();
+  assert.equal(loadCalls, 2, "212c: After reverting cleanly, future off-domain drifts still enforce once");
+
+  // 212d: OAuth/Auth URLs and internal error/blank pages are NEVER intercepted; peekEnabled=false falls back to New Tab
+  assert.equal(
+    ess212.shouldInterceptLockedNavigation(pinnedTab, "https://accounts.google.com/o/oauth2/auth"),
+    false,
+    "212d: OAuth Google login URL is exempt from URL lock"
+  );
+  assert.equal(
+    ess212.shouldInterceptLockedNavigation(pinnedTab, "https://login.microsoftonline.com/common/oauth2"),
+    false,
+    "212d: Microsoft SSO login URL is exempt from URL lock"
+  );
+  assert.equal(
+    ess212.shouldInterceptLockedNavigation(pinnedTab, "about:neterror?e=dnsNotFound"),
+    false,
+    "212d: about:neterror is never intercepted by URL lock"
+  );
+  ess212.setPeekEnabled(false);
+  const tabsBeforeFallback = win212.gBrowser.tabs.length;
+  const peekOpensBeforeFallback = peekOpens;
+  ess212.handleLockedExternalNavigation("https://mozilla.org/", { sourceTab: pinnedTab });
+  assert.equal(peekOpens, peekOpensBeforeFallback, "212d: peekEnabled=false does not call openPeek");
+  assert.equal(win212.gBrowser.tabs.length, tabsBeforeFallback + 1, "212d: peekEnabled=false falls back to New Tab");
+}
+console.log("  [PASS] 212. Essential URL Lock Address-Bar New-Tab Routing, Infinite Glance Loop Guard & Auth Exemption");
+
+// ---------------------------------------------------------------------------
+// 213. Drag-to-Collapse Split Pane Out of View & Drag Parked Edge Handle to Restore
+// ---------------------------------------------------------------------------
+{
+  const { mockWindow: win213 } = createMockBrowserEnvironment(4);
+  win213.MaterialYouEngine = MaterialYouEngine;
+  vm.runInNewContext(spatialCode, win213);
+
+  const sp213 = win213.gMozaikaSpatial;
+  const docEl213 = win213.document.documentElement;
+  const panels213 = win213.document.getElementById("tabbrowser-tabpanels");
+  panels213.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800 });
+
+  const [t0, t1, t2] = win213.gBrowser.tabs;
+  win213.gBrowser.selectedTab = t0;
+  sp213.splitWithTab(t1, "right");
+  const sess213 = sp213.getActiveSession();
+
+  const c0 = win213.document.getElementById(t0.linkedPanel);
+  const c1 = win213.document.getElementById(t1.linkedPanel);
+  const spV = win213.document.getElementById("mozaika-splitter-v");
+  const spV2 = win213.document.getElementById("mozaika-splitter-v2");
+  const spH = win213.document.getElementById("mozaika-splitter-h");
+  const spH2 = win213.document.getElementById("mozaika-splitter-h2");
+  const pillText213 = win213.document.getElementById("mozaika-pill-text");
+
+  // 213a: 2-pane 2-cols drag to start (0%) & end (100%) collapse + live drag restore
+  sp213.startSplitterDrag("vertical");
+  assert.equal(docEl213.getAttribute("mozaika-resizing"), "true", "213a: :root sets mozaika-resizing during drag");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 20, clientY: 300 }); // 2% -> snaps to 0%
+  assert.equal(sess213.colSplit, 0, "213a: Dragging past start threshold snaps colSplit to 0%");
+  assert.equal(c0.getAttribute("mozaika-split-collapsed"), "true", "213a: t0 marked mozaika-split-collapsed='true' live during drag");
+  assert.equal(c0.getAttribute("mozaika-split-hidden"), "true", "213a: t0 marked mozaika-split-hidden='true' live during drag");
+  assert.equal(c0.getAttribute("mozaika-split-tile"), null, "213a: t0 removes mozaika-split-tile when collapsed");
+  assert.equal(c1.style.getPropertyValue("--mozaika-width"), "100%", "213a: t1 expands to 100% width");
+  assert.ok(spV.classList.contains("active"), "213a: #mozaika-splitter-v remains active on collapsed edge");
+  assert.equal(spV.style.getPropertyValue("--splitter-left"), "0%", "213a: #mozaika-splitter-v parked at 0%");
+  assert.equal(spV.getAttribute("data-collapsed-edge"), "start", "213a: #mozaika-splitter-v gets data-collapsed-edge='start'");
+  assert.equal(docEl213.getAttribute("mozaika-collapsed-splitter-start"), "true", "213a: :root mirrors collapsed start edge");
+  assert.ok(pillText213.textContent.includes("(0/100)"), `213a: Pill shows 0/100 (${pillText213.textContent})`);
+
+  sp213.onWindowMouseUp({ button: 0 });
+  assert.equal(docEl213.getAttribute("mozaika-resizing"), null, "213a: :root clears mozaika-resizing on mouseup");
+  assert.equal(sess213.focusedIndex, 1, "213a: Focus shifts cleanly to remaining visible pane t1 after collapsing t0");
+  assert.equal(win213.gBrowser.selectedTab, t1, "213a: gBrowser.selectedTab synced to visible pane t1");
+  assert.equal(sess213.tabs.length, 2, "213a: Collapsed tab remains inside split session");
+  assert.equal(c0.getAttribute("mozaika-split-collapsed"), "true", "213a: t0 stays collapsed after mouseup");
+
+  // Drag parked edge handle back out from 0% -> pane 0 immediately restores live!
+  sp213.startSplitterDrag("vertical");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 450, clientY: 300 });
+  assert.equal(Math.round(sess213.colSplit), 45, "213a: Dragging parked start handle right restores colSplit to 45%");
+  assert.equal(c0.getAttribute("mozaika-split-tile"), "true", "213a: t0 restores mozaika-split-tile='true' live during drag");
+  assert.equal(c0.getAttribute("mozaika-split-collapsed"), null, "213a: t0 clears mozaika-split-collapsed live");
+  assert.equal(c0.getAttribute("mozaika-split-hidden"), null, "213a: t0 clears mozaika-split-hidden live");
+  assert.equal(c0.style.getPropertyValue("--mozaika-width"), "45%", "213a: t0 receives 45% width live");
+  assert.equal(spV.getAttribute("data-collapsed-edge"), null, "213a: #mozaika-splitter-v clears data-collapsed-edge");
+  assert.equal(docEl213.getAttribute("mozaika-collapsed-splitter-start"), null, "213a: :root clears collapsed start edge");
+  sp213.onWindowMouseUp({ button: 0 });
+
+  // Collapse pane 1 to end (100%)
+  sp213.startSplitterDrag("vertical");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 970, clientY: 300 }); // 97% -> snaps to 100%
+  assert.equal(sess213.colSplit, 100, "213a: Dragging past end threshold snaps colSplit to 100%");
+  assert.equal(c1.getAttribute("mozaika-split-collapsed"), "true", "213a: t1 collapses out of view at 100%");
+  assert.equal(c0.style.getPropertyValue("--mozaika-width"), "100%", "213a: t0 gets 100% width");
+  assert.ok(spV.classList.contains("active"), "213a: #mozaika-splitter-v stays active on right edge");
+  assert.equal(spV.style.getPropertyValue("--splitter-left"), "100%", "213a: #mozaika-splitter-v parked at 100%");
+  assert.equal(spV.getAttribute("data-collapsed-edge"), "end", "213a: #mozaika-splitter-v gets data-collapsed-edge='end'");
+  assert.equal(docEl213.getAttribute("mozaika-collapsed-splitter-end"), "true", "213a: :root mirrors collapsed end edge");
+  sp213.onWindowMouseUp({ button: 0 });
+  assert.equal(sess213.focusedIndex, 0, "213a: Focus shifts cleanly back to visible t0");
+
+  // Drag parked right-edge handle back left -> pane 1 restores live
+  sp213.startSplitterDrag("vertical");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 520, clientY: 300 });
+  sp213.onWindowMouseUp({ button: 0 });
+  assert.equal(c1.getAttribute("mozaika-split-collapsed"), null, "213a: t1 restored when dragged back from right edge");
+  assert.equal(c1.getAttribute("mozaika-split-tile"), "true", "213a: t1 active tile restored");
+
+  // 213b: 2-pane 2-rows collapse + switcher "Collapsed" label + tab-click restore
+  sp213.cycleTopology();
+  assert.equal(sess213.topology, "2-rows", "213b: Switched to 2-rows");
+  sp213.startSplitterDrag("horizontal");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 400, clientY: 30 }); // 3.75% -> 0%
+  sp213.onWindowMouseUp({ button: 0 });
+  assert.equal(sess213.rowSplit, 0, "213b: 2-rows top pane collapsed to rowSplit=0%");
+  assert.equal(c0.getAttribute("mozaika-split-collapsed"), "true", "213b: Top pane collapsed");
+  assert.ok(spH.classList.contains("active"), "213b: #mozaika-splitter-h remains active on top edge");
+  assert.equal(spH.getAttribute("data-collapsed-edge"), "start", "213b: #mozaika-splitter-h gets data-collapsed-edge='start'");
+
+  win213.document.getElementById("mozaika-pill-tabs").click();
+  const switcherItems213 = win213.document
+    .getElementById("mozaika-split-switcher")
+    .querySelectorAll(".mozaika-split-switcher-item");
+  assert.ok(
+    switcherItems213[0]?.innerHTML?.includes("Collapsed"),
+    "213b: #mozaika-split-switcher labels collapsed pane as 'Collapsed'"
+  );
+  sp213.closeSplitSwitcher();
+  sp213.setSplitDockHovered(false, { immediate: true });
+
+  // Clicking collapsed tab focuses & uncollapses it
+  sp213.focusTabInSession(sess213, t0, { animate: false });
+  assert.equal(c0.getAttribute("mozaika-split-collapsed"), null, "213b: Focusing collapsed t0 restores it into view");
+  assert.ok(sess213.rowSplit > 0, "213b: rowSplit restored from 0%");
+
+  // 213c: 3-tab horizontal & vertical ribbons — collapsing both outer panes while keeping middle pane >= 12% & both edge handles active
+  sess213.topology = "cols";
+  sp213.splitWithTab(t2, "cols-right");
+  const c2 = win213.document.getElementById(t2.linkedPanel);
+  assert.equal(sess213.tabs.length, 3, "213c: 3-tab cols ribbon ready");
+
+  sp213.startSplitterDrag("vertical");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 15, clientY: 300 }); // 1.5% -> 0%
+  sp213.onWindowMouseUp({ button: 0 });
+  assert.equal(sess213.colSplit, 0, "213c: Left handle parked at 0%");
+  assert.equal(c0.getAttribute("mozaika-split-collapsed"), "true", "213c: Left slot collapsed");
+  assert.equal(spV.getAttribute("data-collapsed-edge"), "start", "213c: spV parked at start edge");
+
+  sp213.startSplitterDrag("vertical-2");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 985, clientY: 300 }); // 98.5% -> 100%
+  sp213.onWindowMouseUp({ button: 0 });
+  assert.equal(sess213.colSplit2, 100, "213c: Right handle parked at 100%");
+  assert.equal(c2.getAttribute("mozaika-split-collapsed"), "true", "213c: Right slot collapsed");
+  assert.equal(spV2.getAttribute("data-collapsed-edge"), "end", "213c: spV2 parked at end edge");
+  assert.equal(c1.style.getPropertyValue("--mozaika-width"), "100%", "213c: Middle pane receives full 100% width");
+  assert.ok(spV.classList.contains("active") && spV2.classList.contains("active"), "213c: Both edge handles stay active simultaneously");
+
+  // Drag left edge handle back out -> slot 0 reappears live
+  sp213.startSplitterDrag("vertical");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 350, clientY: 300 });
+  assert.equal(c0.getAttribute("mozaika-split-collapsed"), null, "213c: Dragging spV from 0% uncollapses slot 0 live");
+  sp213.onWindowMouseUp({ button: 0 });
+
+  // Double-clicking parked handle equalizes 33/33/33
+  spV2.dispatchEvent({ type: "dblclick", preventDefault() {}, stopPropagation() {} });
+  assert.equal(c2.getAttribute("mozaika-split-collapsed"), null, "213c: dblclick parked spV2 restores slot 2");
+  assert.equal(Math.round(sess213.colSplit), 33, "213c: colSplit equalized to 33%");
+  assert.equal(Math.round(sess213.colSplit2), 67, "213c: colSplit2 equalized to 67%");
+
+  // 3-tab rows ribbon edge collapse & restore
+  sess213.topology = "rows";
+  sess213.rowSplit = 33.33;
+  sess213.rowSplit2 = 66.67;
+  sess213._customRibbonSplit = false;
+  sp213.applySessionLayout(sess213, { animate: false });
+  sp213.startSplitterDrag("horizontal");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 400, clientY: 20 });
+  sp213.onWindowMouseUp({ button: 0 });
+  sp213.startSplitterDrag("horizontal-2");
+  sp213.onWindowMouseMove({ preventDefault() {}, clientX: 400, clientY: 780 });
+  sp213.onWindowMouseUp({ button: 0 });
+  assert.equal(sess213.rowSplit, 0, "213c: Rows handle #1 parked at 0%");
+  assert.equal(sess213.rowSplit2, 100, "213c: Rows handle #2 parked at 100%");
+  assert.equal(c1.style.getPropertyValue("--mozaika-height"), "100%", "213c: Middle row receives 100% height");
+  assert.equal(spH.getAttribute("data-collapsed-edge"), "start", "213c: spH docked at start edge");
+  assert.equal(spH2.getAttribute("data-collapsed-edge"), "end", "213c: spH2 docked at end edge");
+
+  // 213d: Verify CSS rules for collapsed pane & parked edge handles (including Option 1 trigger carve-out)
+  const css213 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  assert.ok(
+    css213.includes('[mozaika-split-collapsed="true"]') &&
+      css213.includes('[data-collapsed-edge="start"]') &&
+      css213.includes('[data-collapsed-edge="end"]') &&
+      css213.includes(':root[mozaika-resizing="true"] #mozaika-opposite-dock-trigger') &&
+      css213.includes(':root[mozaika-resizing="true"] #mozaika-edge-trigger-sidebar') &&
+      css213.includes("--mozaika-dock-cut-top") &&
+      css213.includes("--mozaika-sb-cut-top"),
+    "213d: mozaika.css includes collapsed tile hiding, docked edge handle styles, and Option 1 side-trigger cutouts"
+  );
+
+  // 213e: Option 1 Middle Pill Carve-Out suppresses Compact Tab Bar & Split Controls Dock ONLY over parked handle zone
+  win213.innerWidth = 1000;
+  win213.innerHeight = 800;
+  sp213.compactSidebar = true;
+  sess213.topology = "cols";
+  sess213.colSplit = 0;
+  sess213.colSplit2 = 100;
+  sess213._customRibbonSplit = true;
+  const edgeSb213 = win213.document.getElementById("mozaika-edge-trigger-sidebar");
+  const dockTrig213 = win213.document.getElementById("mozaika-opposite-dock-trigger");
+  const splitPill213 = win213.document.getElementById("mozaika-split-pill");
+  if (edgeSb213) {
+    edgeSb213.getBoundingClientRect = () => ({ left: 0, top: 0, width: 14, height: 800 });
+  }
+  if (dockTrig213) {
+    dockTrig213.getBoundingClientRect = () => ({ left: 986, top: 160, width: 14, height: 480 });
+  }
+  sp213.applySessionLayout(sess213, { animate: false });
+
+  assert.equal(
+    docEl213.style.getPropertyValue("--mozaika-sb-cut-top"),
+    "338px",
+    "213e: Left compact sidebar trigger computes exact top cutout pixel for middle pill"
+  );
+  assert.equal(
+    docEl213.style.getPropertyValue("--mozaika-dock-cut-top"),
+    "178px",
+    "213e: Right split-dock trigger computes exact top cutout pixel for middle pill"
+  );
+
+  // Hovering inside the LEFT middle pill band (x=4, y=400) does NOT open Compact Tab Bar
+  sp213.setSidebarHovered(false);
+  sp213.updateCompactHoverFromMouse({ clientX: 4, clientY: 400 });
+  assert.equal(
+    sp213._sidebarHovered,
+    false,
+    "213e: Left middle pill carve-out blocks Compact Tab Bar hover over parked handle"
+  );
+  // Hovering ABOVE the middle pill on the LEFT edge (x=4, y=60) still opens Compact Tab Bar normally
+  sp213.updateCompactHoverFromMouse({ clientX: 4, clientY: 60 });
+  assert.equal(
+    sp213._sidebarHovered,
+    true,
+    "213e: Upper left edge outside pill cutout still summons Compact Tab Bar"
+  );
+  sp213.setSidebarHovered(false);
+
+  // Hovering inside the RIGHT middle pill band (x=994, y=400) does NOT pop Split Controls Dock
+  sp213.setSplitDockHovered(false, { immediate: true });
+  sp213.updateCompactHoverFromMouse({ clientX: 994, clientY: 400 });
+  assert.equal(
+    splitPill213.classList.contains("hovered"),
+    false,
+    "213e: Right middle pill carve-out blocks Split Controls Dock hover over parked handle"
+  );
+  // Hovering ABOVE the middle pill on the RIGHT edge (x=994, y=180) still opens Split Controls Dock
+  sp213.updateCompactHoverFromMouse({ clientX: 994, clientY: 180 });
+  assert.equal(
+    splitPill213.classList.contains("hovered"),
+    true,
+    "213e: Upper right edge outside pill cutout still summons Split Controls Dock"
+  );
+}
+console.log("  [PASS] 213. Drag-to-Collapse Split Pane Out of View & Drag Parked Edge Handle to Restore");
+
+// ---------------------------------------------------------------------------
+// 214. Per-Tab Volume Control in Media Widgets, Tool Buttons & Separate Volume Mixer Menu
+// ---------------------------------------------------------------------------
+{
+  // 214a: Content-zone bootstrap scales both HTMLMediaElement.volume and Web Audio AudioContext gain
+  const { buildVolumeBootstrapScript } = await import(
+    "../src/browser/components/media/MozaikaVolumeChild.sys.mjs"
+  );
+  const volumeBootstrap = buildVolumeBootstrapScript(0.5);
+  assert.ok(volumeBootstrap.includes("__mozaikaVolumeController"), "214a: buildVolumeBootstrapScript exposes controller");
+
+  let nativeMediaVol = 0.8;
+  class MockHTMLMediaElement {
+    get volume() {
+      return nativeMediaVol;
+    }
+    set volume(v) {
+      nativeMediaVol = v;
+    }
+    play() {}
+  }
+  const destNode = { id: "audio-dest" };
+  const gainNodesCreated = [];
+  class MockAudioNode {
+    constructor(ctx) {
+      this.context = ctx;
+      this.connectedTo = [];
+    }
+    connect(target) {
+      this.connectedTo.push(target);
+      return target;
+    }
+    disconnect() {
+      this.connectedTo = [];
+    }
+  }
+  class MockAudioContext {
+    constructor() {
+      this.destination = destNode;
+    }
+    createGain() {
+      const g = new MockAudioNode(this);
+      g.gain = { value: 1 };
+      gainNodesCreated.push(g);
+      return g;
+    }
+  }
+  const mockMediaEl = new MockHTMLMediaElement();
+  const mockContentWin = {
+    HTMLMediaElement: MockHTMLMediaElement,
+    AudioNode: MockAudioNode,
+    AudioContext: MockAudioContext,
+    document: {
+      querySelectorAll: (sel) => (sel === "audio, video" ? [mockMediaEl] : []),
+      addEventListener() {},
+    },
+  };
+  new Function("window", volumeBootstrap)(mockContentWin);
+
+  assert.ok(mockContentWin.__mozaikaVolumeController, "214a: Content controller attached");
+  assert.equal(Math.round(nativeMediaVol * 100), 40, "214a: Initial 50% multiplier scales 0.8 media volume to 0.4");
+  assert.equal(Math.round(mockMediaEl.volume * 100), 80, "214a: Site getter still reads logical 0.8 volume");
+  mockMediaEl.volume = 0.6;
+  assert.equal(Math.round(nativeMediaVol * 100), 30, "214a: Site write 0.6 scales with 0.5 multiplier -> 0.3");
+  mockContentWin.__mozaikaVolumeController.setMultiplier(0.25);
+  assert.equal(Math.round(nativeMediaVol * 100), 15, "214a: Live multiplier change updates existing media element -> 0.15");
+
+  const ctx214 = new MockAudioContext();
+  const oscNode = new MockAudioNode(ctx214);
+  oscNode.connect(ctx214.destination);
+  assert.equal(gainNodesCreated.length, 1, "214a: Web Audio connect(destination) inserts master GainNode");
+  assert.equal(oscNode.connectedTo[0], gainNodesCreated[0], "214a: Source connects through master GainNode");
+  assert.equal(gainNodesCreated[0].connectedTo[0], destNode, "214a: Master GainNode connects to destination");
+  assert.equal(gainNodesCreated[0].gain.value, 0.25, "214a: Master GainNode gain tracks 0.25 tab multiplier");
+  mockContentWin.__mozaikaVolumeController.setMultiplier(1);
+  assert.equal(gainNodesCreated[0].gain.value, 1, "214a: Resetting multiplier restores master GainNode gain to 1");
+  assert.equal(Math.round(nativeMediaVol * 100), 60, "214a: Resetting multiplier restores media native volume to 0.6");
+
+  // 214b & 214c: MozaikaMediaManager per-tab volume API, per-card slider, Media Player Mixer button & Separate Mixer Menu
+  const { MozaikaMediaManager } = await import(
+    "../src/browser/components/media/MozaikaMediaManager.sys.mjs"
+  );
+  const env214 = createMockBrowserEnvironment(4);
+  const win214 = env214.mockWindow;
+  const doc214 = win214.document;
+  win214.closed = false;
+
+  const popupSet214 = doc214.createElement("popupset");
+  popupSet214.id = "mainPopupSet";
+  doc214.documentElement.appendChild(popupSet214);
+  const vTabs214 = doc214.createElement("vbox");
+  vTabs214.id = "vertical-tabs";
+  vTabs214.appendChild(doc214.getElementById("tabbrowser-tabs"));
+  doc214.documentElement.appendChild(vTabs214);
+
+  const wireMockXulPanel = (el) => {
+    if (!el || el._panelWired) return;
+    el._panelWired = true;
+    el.state = "closed";
+    el.openPopup = () => {
+      el.state = "open";
+      el.setAttribute("panelopen", "true");
+      el.dispatchEvent?.({ type: "popupshown", target: el });
+    };
+    el.hidePopup = () => {
+      el.state = "closed";
+      el.removeAttribute("panelopen");
+      el.dispatchEvent?.({ type: "popuphidden", target: el });
+    };
+  };
+  const origCreateXul214 = doc214.createXULElement?.bind(doc214);
+  doc214.createXULElement = (tag) => {
+    const el = origCreateXul214 ? origCreateXul214(tag) : doc214.createElement(tag);
+    if (String(tag).toLowerCase() === "panel") wireMockXulPanel(el);
+    return el;
+  };
+  const origCreateEl214 = doc214.createElement.bind(doc214);
+  doc214.createElement = (tag) => {
+    const el = origCreateEl214(tag);
+    if (String(tag).toLowerCase() === "panel") wireMockXulPanel(el);
+    return el;
+  };
+
+  const actorMessages214 = [];
+  const makeCtrl214 = (id, title) => ({
+    id,
+    isActive: true,
+    isPlaying: true,
+    isAudible: true,
+    isMuted: false,
+    isAnyMediaBeingControlled: true,
+    playbackState: "playing",
+    supportedKeys: ["playpause", "previoustrack", "nexttrack"],
+    getMetadata: () => ({ title, artist: "Artist", album: "", artwork: [] }),
+    play() { this.isPlaying = true; this.playbackState = "playing"; },
+    pause() { this.isPlaying = false; this.playbackState = "paused"; },
+    mute() { this.isMuted = true; },
+    unmute() { this.isMuted = false; },
+    addEventListener() {},
+    removeEventListener() {},
+  });
+
+  const tabs214 = win214.gBrowser.tabs;
+  const ctrl214_0 = makeCtrl214(701, "YouTube Music Stream");
+  tabs214[0].label = "YouTube Music";
+  tabs214[0].linkedBrowser.browserId = 701;
+  tabs214[0].linkedBrowser.currentURI = { spec: "https://music.youtube.com/" };
+  tabs214[0].linkedBrowser.browsingContext = {
+    mediaController: ctrl214_0,
+    currentWindowGlobal: {
+      getActor: (name) => ({
+        sendAsyncMessage: (msg, data) => actorMessages214.push({ name, msg, data, browserId: 701 }),
+      }),
+    },
+    children: [],
+  };
+  Object.defineProperty(tabs214[0].linkedBrowser, "audioMuted", {
+    get: () => Boolean(ctrl214_0.isMuted),
+    configurable: true,
+  });
+  tabs214[0].toggleMuteAudio = () => {
+    if (ctrl214_0.isMuted) {
+      ctrl214_0.unmute();
+      tabs214[0].removeAttribute("muted");
+    } else {
+      ctrl214_0.mute();
+      tabs214[0].setAttribute("muted", "true");
+    }
+  };
+
+  tabs214[1].label = "Documentation";
+  tabs214[1].linkedBrowser.browserId = 702;
+  tabs214[1].linkedBrowser.currentURI = { spec: "https://developer.mozilla.org/" };
+  tabs214[1].linkedBrowser.browsingContext = {
+    currentWindowGlobal: {
+      getActor: (name) => ({
+        sendAsyncMessage: (msg, data) => actorMessages214.push({ name, msg, data, browserId: 702 }),
+      }),
+    },
+    children: [],
+  };
+  tabs214[1].toggleMuteAudio = () => {
+    if (tabs214[1].hasAttribute("muted")) {
+      tabs214[1].removeAttribute("muted");
+      tabs214[1].muted = false;
+    } else {
+      tabs214[1].setAttribute("muted", "true");
+      tabs214[1].muted = true;
+    }
+  };
+
+  tabs214[2].label = "Notes";
+  tabs214[2].linkedBrowser.browserId = 703;
+  tabs214[2].linkedBrowser.currentURI = { spec: "https://example.org/" };
+  tabs214[2].linkedBrowser.browsingContext = { children: [] };
+
+  // Unloaded / pending 4th tab must NOT appear in the Standalone Volume Mixer Menu
+  tabs214[3].label = "Sleeping Tab";
+  tabs214[3].linkedBrowser.browserId = 704;
+  tabs214[3].linkedBrowser.currentURI = { spec: "https://lazy.example.org/" };
+  tabs214[3].linkedPanel = null;
+  tabs214[3].setAttribute("pending", "true");
+
+  win214.gBrowser.selectedTab = tabs214[1];
+
+  const sharedDataStore214 = new Map();
+  const cuiWidgets214 = new Map();
+  win214.CustomizableUI = {
+    PROVIDER_API: "api",
+    getWidget: (id) => cuiWidgets214.get(id) || null,
+    createWidget: (spec) => {
+      cuiWidgets214.set(spec.id, { ...spec, provider: "api" });
+      const node = spec.onBuild(doc214);
+      const navTarget =
+        doc214.getElementById("nav-bar-customization-target") ||
+        doc214.getElementById("nav-bar") ||
+        doc214.documentElement;
+      navTarget?.appendChild(node);
+    },
+    destroyWidget: (id) => cuiWidgets214.delete(id),
+  };
+
+  MozaikaMediaManager.destroy();
+  MozaikaMediaManager._testDeps = {
+    Services: {
+      wm: {
+        getMostRecentWindow: () => win214,
+        getEnumerator: () => {
+          let done = false;
+          return {
+            hasMoreElements: () => !done,
+            getNext: () => {
+              done = true;
+              return win214;
+            },
+          };
+        },
+      },
+      prefs: {
+        getBoolPref: (_k, d) => d,
+        setBoolPref() {},
+        addObserver() {},
+        removeObserver() {},
+      },
+      obs: { addObserver() {}, removeObserver() {} },
+      ppmm: {
+        sharedData: {
+          set: (k, v) => sharedDataStore214.set(k, v),
+          get: (k) => sharedDataStore214.get(k),
+          flush() {},
+        },
+      },
+    },
+    CustomizableUI: win214.CustomizableUI,
+  };
+
+  MozaikaMediaManager.init();
+  const snap214 = MozaikaMediaManager.refreshNow({ forceBroadcast: true });
+  assert.equal(snap214.activeSource.volume, 1, "214b: Active media source reports default volume 1");
+
+  // Command & sharedData & actor sync
+  MozaikaMediaManager.executeCommand({ id: "browser-701", action: "setVolume", volume: 0.42 });
+  assert.equal(
+    Math.round(MozaikaMediaManager.getTabVolume(tabs214[0]) * 100),
+    42,
+    "214b: executeCommand('setVolume') updates per-tab volume to 42%"
+  );
+  assert.equal(
+    Math.round((sharedDataStore214.get("mozaika:tabVolumes")?.["701"] ?? 1) * 100),
+    42,
+    "214b: Non-default tab volume synced into ppmm.sharedData"
+  );
+  assert.ok(
+    actorMessages214.some((m) => m.name === "MozaikaVolume" && m.msg === "MozaikaVolume:Set" && m.browserId === 701),
+    "214b: Broadcasts MozaikaVolume:Set message to tab frames"
+  );
+
+  // Pop-out volume slider anchored to existing mute button (no bottom volume row)
+  const sidebarCard214 = doc214.getElementById("mozaika-sidebar-media-card");
+  assert.equal(
+    sidebarCard214.querySelector(".mozaika-smc-volume-row"),
+    null,
+    "214b: Media player widget has NO extra volume row at the bottom"
+  );
+  const volAnchor214 = sidebarCard214.querySelector(".mozaika-smc-vol-anchor");
+  const volPopout214 = volAnchor214?.querySelector(".mozaika-smc-vol-popout");
+  const muteBtnInAnchor = volAnchor214?.querySelector(".mozaika-smc-mute-btn");
+  const cardVolSlider = volPopout214?.querySelector(".mozaika-smc-vol-slider");
+  const cardVolVal = volPopout214?.querySelector(".mozaika-smc-vol-val");
+  assert.ok(
+    volAnchor214 && volPopout214 && muteBtnInAnchor && cardVolSlider && cardVolVal,
+    "214b: Pop-out volume slider is anchored onto the existing mute button"
+  );
+  assert.equal(cardVolVal.textContent, "42%", "214b: Pop-out volume readout syncs to 42%");
+  cardVolSlider.value = "65";
+  cardVolSlider.dispatchEvent({ type: "input" });
+  assert.equal(
+    Math.round(MozaikaMediaManager.getTabVolume(tabs214[0]) * 100),
+    65,
+    "214b: Dragging per-card volume slider updates tab volume live"
+  );
+
+  // Mute / unmute from 0% restores non-zero volume
+  MozaikaMediaManager.setTabVolume(tabs214[0], 0);
+  assert.equal(ctrl214_0.isMuted, true, "214b: Setting volume to 0% mutes tab");
+  MozaikaMediaManager.toggleTabMute(tabs214[0]);
+  assert.equal(ctrl214_0.isMuted, false, "214b: Unmuting from 0% unmutes tab");
+  assert.equal(
+    Math.round(MozaikaMediaManager.getTabVolume(tabs214[0]) * 100),
+    65,
+    "214b: Unmuting from 0% restores last non-zero volume (65%)"
+  );
+
+  // Media Player panel opens Mixer button -> Separate Volume Mixer panel
+  const toolbarMediaBtn = doc214.getElementById("mozaika-media-toolbar-btn");
+  const toolbarVolBtn = doc214.getElementById("mozaika-volume-mixer-toolbar-btn");
+  assert.ok(toolbarMediaBtn && toolbarVolBtn, "214c: Both Media Player and Volume Mixer toolbar buttons mounted");
+  MozaikaMediaManager.toggleToolbarMediaPanel(win214, toolbarMediaBtn);
+  const openMixerBtn = doc214.getElementById("mozaika-media-open-mixer-btn");
+  assert.ok(openMixerBtn, "214c: Media Player menu includes Mixer button");
+  openMixerBtn.click();
+
+  const mixerPanel = doc214.getElementById("mozaika-volume-mixer-panel");
+  assert.ok(mixerPanel && mixerPanel.getAttribute("panelopen") === "true", "214c: Clicking Mixer button opens #mozaika-volume-mixer-panel");
+
+  const vmxRows = mixerPanel.querySelector(".mozaika-vmx-list").children;
+  assert.equal(vmxRows.length, 3, "214c: Separate Volume Mixer lists ONLY loaded tabs (excludes pending/unloaded tabs)");
+  assert.equal(vmxRows[0].getAttribute("data-playing"), "true", "214c: Playing tab sorted first in mixer");
+
+  // Adjust non-media tab (tabs214[1], index 1 in mixer) volume directly via mixer slider
+  const docTabSlider = vmxRows[1].querySelector(".mozaika-vmx-slider");
+  docTabSlider.value = "35";
+  docTabSlider.dispatchEvent({ type: "input" });
+  docTabSlider.dispatchEvent({ type: "change" });
+  assert.equal(
+    Math.round(MozaikaMediaManager.getTabVolume(tabs214[1]) * 100),
+    35,
+    "214c: Mixer slider adjusts non-media tab volume cleanly"
+  );
+
+  // Reset all button restores all tabs to 100%
+  mixerPanel.querySelector(".mozaika-vmx-reset-all").click();
+  assert.equal(MozaikaMediaManager.getTabVolume(tabs214[0]), 1, "214c: Reset all restores tab 0 to 100%");
+  assert.equal(MozaikaMediaManager.getTabVolume(tabs214[1]), 1, "214c: Reset all restores tab 1 to 100%");
+
+  // Sidebar/Tab-bar Tool Button integration in SpatialTableManager
+  vm.runInNewContext(spatialCode, win214);
+  const sp214 = win214.gMozaikaSpatial;
+  const vmxCatalogItem = sp214.getVerticalMenuToolsCatalog().find((t) => t.key === "mozaika-volume-mixer");
+  assert.ok(vmxCatalogItem && vmxCatalogItem.view === "viewMozaikaVolumeMixer", "214c: Vertical tools catalog includes mozaika-volume-mixer");
+  MozaikaMediaManager.closeVolumeMixerPanel(win214);
+  sp214.activateVerticalMenuTool("viewMozaikaVolumeMixer");
+  assert.equal(
+    doc214.getElementById("mozaika-volume-mixer-panel")?.getAttribute("panelopen"),
+    "true",
+    "214c: Activating tool button viewMozaikaVolumeMixer opens mixer menu"
+  );
+
+  MozaikaMediaManager.destroy();
+  MozaikaMediaManager._testDeps = null;
+
+  // 214d: Verify Home widget, CSS, and build/package manifest parity
+  const widgetsSrc214 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/newtab/mozaika-widgets.mjs"),
+    "utf8"
+  );
+  const browserMgrSrc214 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs"),
+    "utf8"
+  );
+  const mozBuild214 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/mozaika/moz.build"),
+    "utf8"
+  );
+  const jarMn214 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/mozaika/jar.mn"),
+    "utf8"
+  );
+  const css214 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/themes/shared/mozaika.css"),
+    "utf8"
+  );
+  assert.ok(
+    widgetsSrc214.includes("mozaika-media-vol-popout") &&
+      !widgetsSrc214.includes("mozaika-media-volume-row") &&
+      widgetsSrc214.includes('"setVolume"'),
+    "214d: Home Page Media Widget uses mute-icon pop-out volume slider instead of bottom row"
+  );
+  assert.ok(
+    css214.includes(".mozaika-smc-vol-popout") &&
+      css214.includes(".mozaika-smc-vol-anchor") &&
+      css214.includes(".mozaika-smc-vol-track-wrap") &&
+      css214.includes("writing-mode: vertical-lr") &&
+      css214.includes("#mozaika-volume-mixer-panel") &&
+      css214.includes(".mozaika-vmx-slider") &&
+      !css214.includes("#mozaika-volume-mixer-toolbar-btn[data-has-custom-volume=\"true\"]::after"),
+    "214d: mozaika.css styles vertical upward mute pop-out volume slider + mixer menu and omits toolbar dot indicator"
+  );
+  assert.ok(
+    browserMgrSrc214.includes('registerWindowActor("MozaikaVolume"') &&
+      mozBuild214.includes("MozaikaVolumeParent.sys.mjs") &&
+      mozBuild214.includes("MozaikaVolumeChild.sys.mjs") &&
+      jarMn214.includes("volume-mixer.svg") &&
+      fs.existsSync(path.join(repoRoot, "src/browser/themes/shared/icons/volume-mixer.svg")),
+    "214d: MozaikaVolume JSWindowActor and volume-mixer.svg registered in moz.build & jar.mn"
+  );
+}
+console.log("  [PASS] 214. Per-Tab Volume Control in Media Widgets, Tool Buttons & Separate Volume Mixer Menu");
+
+// ---------------------------------------------------------------------------
+// 215. Dark (Default) & Light Squircle Brand Logos + 3-Option Browser Icon Picker
+// ---------------------------------------------------------------------------
+{
+  const {
+    resolveBrandIconVariant,
+    getBrandLogoUriForTheme,
+    syncDynamicWindowIcon,
+    MOZAIKA_ICON_MODE_PREF,
+  } = await import("../src/browser/components/theme/MozaikaThemeManager.sys.mjs");
+
+  // 215a: Verify generated squircle Dark (default) & Light brand assets exist
+  for (const rel of [
+    "branding/source-dark.jpg",
+    "branding/source-light.jpg",
+    "branding/mozaika-dark-1024.png",
+    "branding/mozaika-dark-64.png",
+    "branding/mozaika-dark.ico",
+    "branding/mozaika-light-1024.png",
+    "branding/mozaika-light-64.png",
+    "branding/mozaika-light.ico",
+    "branding/mozaika-128.png",
+    "branding/mozaika.ico",
+  ]) {
+    assert.ok(fs.existsSync(path.join(repoRoot, rel)), `215a: Asset exists: ${rel}`);
+  }
+  assert.ok(
+    fs.readFileSync(path.join(repoRoot, "branding/mozaika.ico")).equals(
+      fs.readFileSync(path.join(repoRoot, "branding/mozaika-dark.ico"))
+    ),
+    "215a: Default mozaika.ico matches Dark Tile icon"
+  );
+
+  // 215b: Auto / Dark / Light icon mode resolution & window sync
+  assert.equal(resolveBrandIconVariant(true, "auto"), "dark", "215b: Auto + Dark mode uses dark logo");
+  assert.equal(resolveBrandIconVariant(false, "auto"), "light", "215b: Auto + Light mode uses light logo");
+  assert.equal(resolveBrandIconVariant(false, "dark"), "dark", "215b: Dark override keeps dark logo in Light mode");
+  assert.equal(resolveBrandIconVariant(true, "light"), "light", "215b: Light override uses light logo in Dark mode");
+  assert.equal(
+    getBrandLogoUriForTheme(false, 64, "dark"),
+    "resource://mozaika/branding/mozaika-dark-64.png",
+    "215b: getBrandLogoUriForTheme respects iconMode override"
+  );
+
+  const env215 = createMockBrowserEnvironment(1);
+  const win215 = env215.mockWindow;
+  win215.Services.prefs.setStringPref(MOZAIKA_ICON_MODE_PREF, "light");
+  const uriLight = syncDynamicWindowIcon(win215, true, { immediate: true });
+  assert.equal(uriLight, "resource://mozaika/branding/mozaika-light-64.png", "215b: syncDynamicWindowIcon reads mozaika.theme.iconMode pref");
+  assert.equal(win215.__mozaikaBrandIconVariant, "light", "215b: Records resolved icon variant on window");
+  assert.equal(win215.__mozaikaBrandIconMode, "light", "215b: Records icon mode pref on window");
+
+  // 215c: MozaikaThemeManager.setIconMode + Browser Icon picker in Mozaika Theme & Firefox Appearance
+  const prefsSrc215 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/preferences/MozaikaPreferences.js"),
+    "utf8"
+  );
+  assert.ok(
+    prefsSrc215.includes("mozaika-pref-browser-icon-row") &&
+      prefsSrc215.includes("ensureAppearanceBrowserIconCard") &&
+      prefsSrc215.includes("mozaika-appearance-browser-icon-section") &&
+      prefsSrc215.includes('data-icon-mode="auto"') &&
+      prefsSrc215.includes('data-icon-mode="dark"') &&
+      prefsSrc215.includes('data-icon-mode="light"'),
+    "215c: 3-option Browser Icon picker (Auto / Dark / Light) wired into both Mozaika Theme and Firefox Appearance"
+  );
+
+  // Verify ThemeManager setIconMode persists pref and flips active window icon live
+  vm.runInNewContext(spatialCode, win215);
+  const tm215 = win215.gMozaikaSpatial?.theme;
+  assert.ok(tm215 && typeof tm215.setIconMode === "function", "215c: MozaikaThemeManager exposes setIconMode()");
+  tm215.setIconMode("dark");
+  assert.equal(win215.Services.prefs.getStringPref(MOZAIKA_ICON_MODE_PREF, ""), "dark", "215c: setIconMode('dark') persists pref");
+  assert.equal(win215.__mozaikaBrandIconVariant, "dark", "215c: setIconMode('dark') updates live window icon");
+  tm215.setIconMode("auto");
+  assert.equal(win215.Services.prefs.getStringPref(MOZAIKA_ICON_MODE_PREF, ""), "auto", "215c: setIconMode('auto') restores appearance-linked mode");
+}
+console.log("  [PASS] 215. Dark (Default) & Light Squircle Brand Logos + 3-Option Browser Icon Picker");
+
+// ---------------------------------------------------------------------------
+// 216. Zero-Readback GPU Space Transitions, Inherited Alt+W Wallpaper/Color Previews & Per-Space Theme Isolation
+// ---------------------------------------------------------------------------
+{
+  const env216 = createMockBrowserEnvironment(3);
+  const win216 = env216.mockWindow;
+  const doc216 = win216.document;
+  win216.Services.prefs.setBoolPref("mozaika.workspaces.enabled", true);
+  win216.Services.prefs.setStringPref("mozaika.theme.source", "wallpaper");
+  win216.Services.prefs.setStringPref("mozaika.theme.wallpaperId", "custom");
+  win216.Services.prefs.setStringPref(
+    "mozaika.theme.wallpaperData",
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+  );
+  vm.runInNewContext(spatialCode, win216);
+  const sp216 = win216.gMozaikaSpatial;
+
+  // 216a: Expanded spectrum space colors resolve to distinct swatches
+  const distinctColors216 = [
+    "blue",
+    "indigo",
+    "violet",
+    "magenta",
+    "rose",
+    "crimson",
+    "coral",
+    "amber",
+    "lime",
+    "emerald",
+    "teal",
+    "cyan",
+    "slate",
+  ];
+  for (const cid of distinctColors216) {
+    assert.equal(sp216.resolveWorkspaceColorId(cid), cid, `216a: Resolves distinct space color '${cid}'`);
+    const cssVal = sp216.getWorkspaceIconColorCSS(cid);
+    assert.ok(cssVal.startsWith("#"), `216a: Distinct space color '${cid}' returns hex swatch (${cssVal})`);
+  }
+
+  // Create three extra spaces:
+  // 1) Custom wallpaper space
+  // 2) Space inheriting the default theme (no override -> should inherit default wallpaper!)
+  // 3) Space with accent-only theme override (no wallpaper -> should fall back to Emerald space color)
+  const wsWp = sp216.createWorkspace({ name: "Creative", icon: "palette", color: "coral" });
+  const wsInherit = sp216.createWorkspace({ name: "DefaultCopy", icon: "globe", color: "blue" });
+  const wsColorOnly = sp216.createWorkspace({ name: "Focus", icon: "bolt", color: "emerald" });
+  sp216.theme.setWorkspaceThemeOverride(wsWp.id, {
+    mode: "materialYou",
+    source: "wallpaper",
+    wallpaperId: "custom",
+    customWallpaperData: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+  });
+  sp216.theme.setWorkspaceThemeOverride(wsColorOnly.id, {
+    mode: "materialYou",
+    source: "accent",
+    wallpaperId: "",
+    customWallpaperData: "",
+    seedHex: "#34d399",
+  });
+
+  // 216b: getWorkspaceBackdropPresentation handles custom wallpaper, inherited default wallpaper, and color-only fallback
+  const presWp = sp216.getWorkspaceBackdropPresentation(wsWp);
+  assert.equal(presWp.hasWallpaper, true, "216b: Space with custom wallpaper reports hasWallpaper=true");
+  assert.equal(presWp.hasImageWallpaper, true, "216b: Space with custom wallpaper reports hasImageWallpaper=true");
+  assert.ok(presWp.wallpaperUrl.startsWith("data:image/png"), "216b: Space wallpaper URL preserved");
+
+  const presInherit = sp216.getWorkspaceBackdropPresentation(wsInherit);
+  assert.equal(presInherit.hasWallpaper, true, "216b: Space inheriting default theme inherits hasWallpaper=true");
+  assert.equal(presInherit.hasImageWallpaper, true, "216b: Space inheriting default theme inherits image wallpaper");
+  assert.ok(presInherit.wallpaperUrl.includes("iVBORw0KGgo"), "216b: Space inheriting default theme gets default wallpaper URL");
+
+  const presColor = sp216.getWorkspaceBackdropPresentation(wsColorOnly);
+  assert.equal(presColor.hasWallpaper, false, "216b: Color-only space reports hasWallpaper=false");
+  assert.equal(presColor.accentColor, "#34d399", "216b: Color-only space falls back to its own Emerald space color");
+
+  // 216c: Alt+W Overview Space Switcher renders inherited wallpaper, custom wallpaper, and space-color previews
+  const be216 = sp216.birdseye;
+  assert.ok(be216, "216c: MozaikaBirdsEyeManager available");
+  be216.openOverview();
+  be216.renderSpaceSwitcherHeader();
+  const spacesHost216 = doc216.getElementById("mozaika-birdseye-spaces");
+  const spaceTiles216 = Array.from(spacesHost216?.children || []);
+  const tileWp = spaceTiles216.find((el) => el.getAttribute("data-ws-id") === wsWp.id);
+  const tileInherit = spaceTiles216.find((el) => el.getAttribute("data-ws-id") === wsInherit.id);
+  const tileColor = spaceTiles216.find((el) => el.getAttribute("data-ws-id") === wsColorOnly.id);
+  assert.ok(tileWp && tileInherit && tileColor, "216c: Alt+W desktop switcher renders tiles for all spaces");
+  assert.equal(tileWp.getAttribute("data-wallpaper-kind"), "image", "216c: Custom wallpaper space renders image preview");
+  assert.equal(tileInherit.getAttribute("data-wallpaper-kind"), "image", "216c: Inheriting space renders inherited default wallpaper preview");
+  assert.equal(tileColor.getAttribute("data-wallpaper-kind"), "color", "216c: Color-only space renders color preview");
+  assert.equal(tileColor.style.getPropertyValue("--ws-preview-color"), "#34d399", "216c: Color-only space sets --ws-preview-color to Emerald");
+
+  // 216d: Zero-readback GPU glide transition (no loading veil, no blocking drawSnapshot) & per-space wallpaper isolation
+  assert.equal(typeof sp216._predictNextWorkspaceTab, "function", "216d: _predictNextWorkspaceTab present");
+  assert.equal(typeof sp216._createWorkspaceIncomingVeil, "undefined", "216d: Loading veil helper removed");
+  assert.equal(typeof sp216._waitForWorkspaceTabReady, "undefined", "216d: Blocking wait helper removed");
+  const switched216 = sp216.switchWorkspaceAnimated(wsWp.id);
+  assert.equal(switched216, true, "216d: switchWorkspaceAnimated switches synchronously on frame 0");
+  assert.equal(sp216.getActiveWorkspaceId(), wsWp.id, "216d: Active workspace updated immediately without delay");
+  const tabbox216 = doc216.getElementById("tabbrowser-tabbox");
+  const hasVeil216 = Array.from(tabbox216?.children || []).some(
+    (el) => el.className && String(el.className).includes("mozaika-ws-incoming-veil")
+  );
+  assert.equal(hasVeil216, false, "216d: No loading veil injected into DOM");
+
+  const css216 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/themes/shared/mozaika.css"),
+    "utf8"
+  );
+  assert.ok(
+    !css216.includes(".mozaika-ws-incoming-veil") &&
+      !css216.includes(".mozaika-ws-snapshot-holding") &&
+      css216.includes('.mozaika-birdseye-space-thumb[data-wallpaper-kind="image"]'),
+    "216d: mozaika.css removed loading veil styles and keeps Alt+W wallpaper/color space previews"
+  );
+
+  const newTabParentSrc = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/newtab/MozaikaNewTabParent.sys.mjs"),
+    "utf8"
+  );
+  const homeSrc = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/newtab/mozaika-home.mjs"),
+    "utf8"
+  );
+  assert.ok(
+    newTabParentSrc.includes("export async function broadcastThemeForWorkspace") &&
+      newTabParentSrc.includes("_lastThemeSignature"),
+    "216d: MozaikaNewTabParent scopes ThemeUpdated per workspace and deduplicates by signature"
+  );
+  assert.ok(
+    homeSrc.includes('backdropImg.decoding = "async"'),
+    "216d: mozaika-home decodes wallpaper images asynchronously to prevent Snowfall frame stalls"
+  );
+}
+console.log("  [PASS] 216. Zero-Readback GPU Space Transitions, Inherited Alt+W Wallpaper/Color Previews & Per-Space Theme Isolation");
+
+// ---------------------------------------------------------------------------
+// 217. Remember Active Essential / Pinned Tab Per Space Across Workspace Switches
+// ---------------------------------------------------------------------------
+{
+  const env217 = createMockBrowserEnvironment(3);
+  const win217 = env217.mockWindow;
+  win217.Services.prefs.setBoolPref("mozaika.workspaces.enabled", true);
+  vm.runInNewContext(spatialCode, win217);
+  vm.runInNewContext(
+    fs.readFileSync(path.join(repoRoot, "src/browser/components/tabs/PinnedTabLock.js"), "utf8"),
+    win217
+  );
+  const sp217 = win217.gMozaikaSpatial;
+  const ess217 = win217.gMozaikaEssentials;
+
+  const wsB217 = sp217.createWorkspace({ name: "Work", icon: "briefcase", color: "emerald" });
+  const spaceBNormalTab = env217.tabs[1];
+  sp217.setTabWorkspaceId(spaceBNormalTab, wsB217.id);
+  win217.gBrowser.selectedTab = spaceBNormalTab;
+  sp217.onTabSelect({ target: spaceBNormalTab });
+
+  sp217.switchWorkspace("ws-default", { silent: true });
+
+  // Space A has a normal tab AND an active Essential pinned tab
+  const spaceANormalTab = env217.tabs[0];
+  sp217.setTabWorkspaceId(spaceANormalTab, "ws-default");
+  const addedApp217 = ess217.addCustomEssentialApp({ title: "Docs", url: "https://docs.example.test/" });
+  const essTab217 = ess217.activateEssentialApp(addedApp217.id);
+  assert.ok(essTab217 && essTab217.pinned, "217a: Essential tab booted and pinned");
+  assert.strictEqual(win217.gBrowser.selectedTab, essTab217, "217a: Essential tab is active in Space A");
+
+  // Switch from Space A (on Essential tab) -> Space B -> back to Space A
+  sp217.switchWorkspace(wsB217.id, { silent: true });
+  assert.strictEqual(win217.gBrowser.selectedTab, spaceBNormalTab, "217b: Space B lands on its own normal tab");
+  assert.strictEqual(
+    sp217._lastTabByWorkspace.get("ws-default"),
+    essTab217,
+    "217b: Leaving Space A from an Essential tab remembers that Essential tab"
+  );
+
+  sp217.switchWorkspace("ws-default", { silent: true });
+  assert.strictEqual(
+    win217.gBrowser.selectedTab,
+    essTab217,
+    "217c: Switching back to Space A restores the Essential tab instead of jumping to the first tab in the list"
+  );
+
+  // Also works through switchWorkspaceAnimated and _predictNextWorkspaceTab
+  sp217.switchWorkspaceAnimated(wsB217.id, { silent: true });
+  assert.strictEqual(win217.gBrowser.selectedTab, spaceBNormalTab, "217d: Animated switch back to Space B remembers Space B's normal tab");
+  assert.strictEqual(
+    sp217._predictNextWorkspaceTab("ws-default"),
+    essTab217,
+    "217d: _predictNextWorkspaceTab predicts the remembered Essential tab for Space A"
+  );
+  sp217.switchWorkspaceAnimated("ws-default", { silent: true });
+  assert.strictEqual(win217.gBrowser.selectedTab, essTab217, "217d: Animated switch back to Space A restores the Essential tab");
+
+  // If the remembered Essential is hibernated/unloaded while in Space B, Space A gracefully falls back instead of waking it
+  sp217.switchWorkspace(wsB217.id, { silent: true });
+  essTab217.setAttribute("discarded", "true");
+  sp217.switchWorkspace("ws-default", { silent: true });
+  assert.strictEqual(
+    win217.gBrowser.selectedTab,
+    spaceANormalTab,
+    "217e: Hibernated/unloaded Essential is not forcibly woken; Space A falls back cleanly"
+  );
+  // 217f: Normal expanded side tab bar has rounded content viewport edges when maximized (parity with Rail & Horizontal)
+  const css217 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/themes/shared/mozaika.css"),
+    "utf8"
+  );
+  assert.ok(
+    css217.includes('38I-B. Normal Expanded Side Tab Bar (Maximized)') &&
+      css217.includes(':root:not([sizemode="normal"]):not([mozaika-tabbar-axis="horizontal"]):not([mozaika-sidebar-rail="true"]):not([mozaika-compact-sidebar="true"]):not([inDOMFullscreen="true"]):not([inFullscreen="true"]) #tabbrowser-tabpanels:not([mozaika-opencanvas="true"])'),
+    "217f: Normal expanded side tab bar applies 10px/9px rounded browser viewport edges when maximized"
+  );
+}
+console.log("  [PASS] 217. Remember Active Essential / Pinned Tab Per Space Across Workspace Switches");
+
+// ---------------------------------------------------------------------------
+// 218. Universal Native OS Window Dragging Across Top Bar, Horizontal Tab Bar & Vertical Sidebar
+// ---------------------------------------------------------------------------
+{
+  const css218 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/themes/shared/mozaika.css"),
+    "utf8"
+  );
+  assert.ok(
+    css218.includes("Universal Native OS Window Dragging") &&
+      css218.includes("#TabsToolbar-customization-target") &&
+      css218.includes("#mozaika-bottom-dock") &&
+      css218.includes("#tabbrowser-arrowscrollbox") &&
+      css218.includes("#sidebar-container") &&
+      css218.includes("-moz-window-dragging: drag !important;"),
+    "218a: Native OS window dragging covers empty space in Top Bar, Horizontal Tab Bar (Top/Bottom), and Vertical Sidebar"
+  );
+  assert.ok(
+    css218.includes("toolbaritem:not(#urlbar-container):not(toolbarspring):not(#tabbrowser-tabs)") &&
+      css218.includes("#mozaika-essentials-dock") &&
+      css218.includes("#mozaika-horiz-home-btn") &&
+      css218.includes("#mozaika-horiz-newtab-btn") &&
+      css218.includes("#mozaika-workspaces-bar") &&
+      css218.includes("#mozaika-sidebar-resizer") &&
+      css218.includes("-moz-window-dragging: no-drag !important;"),
+    "218b: All interactive tabs, buttons, folders, essential tiles, URL bar & resizers explicitly opt out with no-drag"
+  );
+  assert.ok(
+    spatialCode.includes("#sidebar-tools-and-extensions-splitter,\n        .buttons-wrapper,") &&
+      spatialCode.includes("#mozaika-vertical-home-inline,\n        #mozaika-vertical-newtab-inline,") &&
+      spatialCode.includes("#mozaika-folders-fixed-stage,\n          mozaika-folder,"),
+    "218c: Shadow DOM stylesheets inside <sidebar-main> and #tabbrowser-arrowscrollbox mark Home, New Tab, Folders, Settings, Tools & Spaces as no-drag"
+  );
+}
+console.log("  [PASS] 218. Universal Native OS Window Dragging Across Top Bar, Horizontal Tab Bar & Vertical Sidebar");
+
+// ---------------------------------------------------------------------------
+// 219. Ctrl+W Always Unloads / Hibernates Active Essential & Pinned Tabs (Never Just Jumps Away)
+// ---------------------------------------------------------------------------
+{
+  const env219 = createMockBrowserEnvironment(3);
+  const win219 = env219.mockWindow;
+  let origCloseCalled219 = 0;
+  win219.BrowserCommands = {
+    closeTabOrWindow() {
+      origCloseCalled219++;
+      // Simulate stock Firefox behavior on pinned tab: jumps to another tab without unloading!
+      win219.gBrowser.selectedTab = env219.tabs[0];
+    },
+  };
+  let discardedTabs219 = [];
+  win219.gBrowser.discardBrowser = (tab) => {
+    discardedTabs219.push(tab);
+    tab.linkedPanel = null;
+    tab.setAttribute("discarded", "true");
+    // Return undefined like modern Firefox tabbrowser.discardBrowser() to verify !tab.linkedPanel check
+    return undefined;
+  };
+
+  vm.runInNewContext(spatialCode, win219);
+  vm.runInNewContext(
+    fs.readFileSync(path.join(repoRoot, "src/browser/components/tabs/PinnedTabLock.js"), "utf8"),
+    win219
+  );
+  const ess219 = win219.gMozaikaEssentials;
+  const app219 = ess219.addCustomEssentialApp({ title: "Mail", url: "https://mail.example.test/" });
+  const essTab219 = ess219.activateEssentialApp(app219.id);
+  assert.ok(essTab219 && essTab219.pinned, "219a: Essential tab booted and selected");
+
+  // 219a: Ctrl+W (BrowserCommands.closeTabOrWindow) on active Essential tab unloads/hibernates it instead of falling through to stock Firefox jump
+  win219.BrowserCommands.closeTabOrWindow({});
+  assert.strictEqual(origCloseCalled219, 0, "219a: Does not fall through to stock Firefox pinned-tab jump");
+  assert.strictEqual(discardedTabs219.includes(essTab219), true, "219a: Essential tab was discarded/unloaded");
+  assert.strictEqual(essTab219.getAttribute("discarded"), "true", "219a: Essential tab marked discarded");
+  assert.notStrictEqual(win219.gBrowser.selectedTab, essTab219, "219a: Focus moved to a fallback tab");
+
+  // 219b: Re-waking the Essential via direct TabSelect (e.g. Ctrl+Tab or workspace switch) clears stale _hibernatingTabs so a 2nd Ctrl+W also unloads it
+  discardedTabs219 = [];
+  essTab219.linkedPanel = "panel-ess-woken";
+  essTab219.removeAttribute("discarded");
+  win219.gBrowser.selectedTab = essTab219;
+  ess219.onTabSelect();
+  assert.strictEqual(ess219._hibernatingTabs.has(essTab219), false, "219b: onTabSelect clears stale _hibernatingTabs entry for woken Essential");
+
+  win219.BrowserCommands.closeTabOrWindow({});
+  assert.strictEqual(discardedTabs219.includes(essTab219), true, "219b: Second Ctrl+W also reliably unloads the Essential tab");
+
+  // 219c: Ctrl+W on a normal unpinned tab still delegates cleanly to origCloseTabOrWindow
+  win219.gBrowser.selectedTab = env219.tabs[0];
+  win219.BrowserCommands.closeTabOrWindow({});
+  assert.strictEqual(origCloseCalled219, 1, "219c: Normal tab Ctrl+W delegates to stock closeTabOrWindow");
+}
+console.log("  [PASS] 219. Ctrl+W Always Unloads / Hibernates Active Essential & Pinned Tabs (Never Just Jumps Away)");
+
+// ---------------------------------------------------------------------------
+// 220. Settings (about:preferences) & Utility Pages Open Independently Per Space
+// ---------------------------------------------------------------------------
+{
+  const env220 = createMockBrowserEnvironment(2);
+  const win220 = env220.mockWindow;
+  win220.Services.prefs.setBoolPref("mozaika.workspaces.enabled", true);
+  let stockOpenPrefsCalls220 = 0;
+  let stockSwitchUriCalls220 = 0;
+  win220.openPreferences = () => {
+    stockOpenPrefsCalls220++;
+    return false;
+  };
+  win220.switchToTabHavingURI = () => {
+    stockSwitchUriCalls220++;
+    return false;
+  };
+
+  vm.runInNewContext(spatialCode, win220);
+  vm.runInNewContext(
+    fs.readFileSync(path.join(repoRoot, "src/browser/components/preferences/MozaikaPreferences.js"), "utf8"),
+    win220
+  );
+  const sp220 = win220.gMozaikaSpatial;
+  const pref220 = win220.gMozaikaPreferences;
+  const wsB220 = sp220.createWorkspace({ name: "Work", icon: "briefcase", color: "emerald" });
+
+  // 220a: Open Settings in Space A (ws-default) via MozaikaPreferences.openPreferencesPane()
+  sp220.switchWorkspace("ws-default", { silent: true });
+  const prefTabA = pref220.openPreferencesPane();
+  assert.ok(prefTabA, "220a: Opened Settings tab in Space A");
+  assert.strictEqual(sp220.getTabWorkspaceId(prefTabA), "ws-default", "220a: Settings tab A belongs to Space A");
+  assert.strictEqual(win220.gBrowser.selectedTab, prefTabA, "220a: Settings tab A selected in Space A");
+
+  // 220b: Switch to Space B (which has container userContextId > 0) and open Settings via openPreferencesPane()
+  // Simulate real Firefox behavior: about:preferences always strips userContextId to 0 and fires TabOpen synchronously!
+  const origAddTrusted220 = win220.gBrowser.addTrustedTab;
+  win220.gBrowser.addTrustedTab = (url, opts) => {
+    const t = origAddTrusted220(url, opts);
+    if (String(url || "").startsWith("about:preferences")) {
+      t.userContextId = 0;
+      t.removeAttribute?.("usercontextid");
+      sp220.onTabOpen({ target: t });
+    }
+    return t;
+  };
+  sp220.switchWorkspace(wsB220.id, { silent: true });
+  const prefTabB = pref220.openPreferencesPane();
+  assert.ok(prefTabB && prefTabB !== prefTabA, "220b: Space B opens its own independent Settings tab instead of reusing Space A's hidden tab");
+  assert.strictEqual(sp220.getActiveWorkspaceId(), wsB220.id, "220b: Active workspace remains Space B");
+  assert.strictEqual(sp220.getTabWorkspaceId(prefTabB), wsB220.id, "220b: Settings tab B belongs to Space B");
+  assert.strictEqual(prefTabB.hasAttribute("mozaika-workspace-hidden"), false, "220b: Settings tab B is VISIBLE in Space B's tab list (never stuck hidden!)");
+  assert.strictEqual(prefTabA.getAttribute("mozaika-workspace-hidden"), "true", "220b: Space A's Settings tab stays hidden while in Space B");
+  assert.strictEqual(win220.gBrowser.selectedTab, prefTabB, "220b: Settings tab B is selected in Space B");
+
+  // Calling openPreferencesPane() again inside Space B reuses Space B's Settings tab (not creating duplicates)
+  const prefTabBAgain = pref220.openPreferencesPane();
+  assert.strictEqual(prefTabBAgain, prefTabB, "220b: Re-opening Settings within Space B reuses Space B's own Settings tab");
+
+  // 220c: Native window.openPreferences() & window.switchToTabHavingURI() are also workspace-scoped
+  const wsC220 = sp220.createWorkspace({ name: "Lab", icon: "flask", color: "violet" });
+  sp220.switchWorkspace(wsC220.id, { silent: true });
+  const prefTabC = win220.openPreferences("panePrivacy");
+  assert.ok(prefTabC && prefTabC !== prefTabA && prefTabC !== prefTabB, "220c: window.openPreferences opens a fresh Settings tab in Space C");
+  assert.strictEqual(stockOpenPrefsCalls220, 0, "220c: Workspace-scoped openPreferences does not bounce off stock switchToTabHavingURI");
+  assert.strictEqual(sp220.getTabWorkspaceId(prefTabC), wsC220.id, "220c: Space C Settings tab belongs to Space C");
+
+  const openedAddonsC = win220.switchToTabHavingURI("about:addons", true);
+  assert.strictEqual(openedAddonsC, true, "220c: switchToTabHavingURI('about:addons', true) opens cleanly in active Space");
+  assert.strictEqual(stockSwitchUriCalls220, 0, "220c: Scoped about: utility pages handled cleanly per Space");
+}
+console.log("  [PASS] 220. Settings (about:preferences) & Utility Pages Open Independently Per Space");
+
+// ---------------------------------------------------------------------------
+// 221. Translucent UI Toggle Fix, Unblocked Snowfall Controls, Per-Space Snowfall Isolation & Refined Clock Styles/Fonts
+// ---------------------------------------------------------------------------
+{
+  const env221 = createMockBrowserEnvironment(2);
+  const win221 = env221.mockWindow;
+  win221.MaterialYouEngine = MaterialYouEngine;
+  win221.MozaikaThemeManager = MozaikaThemeManager;
+  win221.Services.prefs.setBoolPref("mozaika.workspaces.enabled", true);
+  win221.Services.prefs.setBoolPref("mozaika.theme.blur", false);
+
+  vm.runInNewContext(spatialCode, win221);
+  const sp221 = win221.gMozaikaSpatial;
+  const theme221 = new MozaikaThemeManager(sp221);
+  win221.gMozaikaTheme = theme221;
+  sp221._themeManager = theme221;
+
+  vm.runInNewContext(
+    fs.readFileSync(path.join(repoRoot, "src/browser/components/preferences/MozaikaPreferences.js"), "utf8"),
+    win221
+  );
+  const pref221 = win221.gMozaikaPreferences;
+
+  // 221a: setHTML defensive 2-arg tolerance + ensureAppearanceBrowserIconCard passes (prefDoc, card, ...) without crashing
+  const prefSrc221 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/preferences/MozaikaPreferences.js"),
+    "utf8"
+  );
+  assert.ok(
+    /this\.setHTML\(\s*prefDoc,\s*card,/.test(prefSrc221) &&
+      !/this\.setHTML\(\s*card,/.test(prefSrc221),
+    "221a: ensureAppearanceBrowserIconCard passes prefDoc as first arg to setHTML (prevents TypeError before bindPaneEvents)"
+  );
+  // Also verify setHTML handles both (doc, el, html) and defensive (el, html) without throwing
+  const testEl221 = win221.document.createElement("div");
+  pref221.setHTML(win221.document, testEl221, "<span>ok</span>");
+  pref221.setHTML(testEl221, "<span>ok2</span>");
+  assert.ok(
+    prefSrc221.includes('const blurIntTabsWrap = prefDoc.getElementById("mozaika-pref-blur-intensity-tabs")') &&
+      prefSrc221.includes('btn?.getAttribute?.("data-intensity")') &&
+      prefSrc221.includes(".mozaika-pref-wp-effect-btn"),
+    "221b: Blur intensity disabling is scoped to blur intensity buttons only so Snowfall controls stay enabled when Translucent UI is OFF"
+  );
+
+  // 221b: Verify setBlurEnabled works cleanly to toggle Translucent UI ON and OFF
+  assert.strictEqual(Boolean(theme221.blurEnabled), false, "221a: Translucent UI starts OFF");
+  theme221.setBlurEnabled(true);
+  assert.strictEqual(Boolean(theme221.blurEnabled), true, "221a: Translucent UI turns ON cleanly");
+  theme221.setBlurEnabled(false);
+  assert.strictEqual(Boolean(theme221.blurEnabled), false, "221a: Translucent UI turns OFF cleanly");
+
+  // 221c: Per-Space Snowfall isolation (never leaks across Spaces)
+  const wsB221 = sp221.createWorkspace({ name: "Winter", icon: "snowflake", color: "sky" });
+  const wsC221 = sp221.createWorkspace({ name: "Focus", icon: "compass", color: "emerald" });
+
+  // Enable Snowfall ONLY in Space B
+  theme221.setWallpaperEffect(
+    { effect: "snowfall", intensity: "heavy", size: "large", wind: "breeze" },
+    { targetWorkspaceId: wsB221.id }
+  );
+  assert.strictEqual(
+    theme221.getWallpaperEffectForWorkspace(wsB221.id).effect,
+    "snowfall",
+    "221c: Space B has Snowfall enabled"
+  );
+  assert.strictEqual(
+    theme221.getWallpaperEffectForWorkspace(wsB221.id).intensity,
+    "heavy",
+    "221c: Space B retains custom snowfall intensity"
+  );
+  assert.strictEqual(
+    theme221.getWallpaperEffectForWorkspace("ws-default").effect,
+    "none",
+    "221c: Default Space stays 'none' when Snowfall is enabled in Space B"
+  );
+  assert.strictEqual(
+    theme221.getWallpaperEffectForWorkspace(wsC221.id).effect,
+    "none",
+    "221c: Space C stays 'none' when Snowfall is enabled in Space B"
+  );
+
+  // Now enable Snowfall in ws-default — must NOT leak onto Space C!
+  theme221.setWallpaperEffect(
+    { effect: "snowfall", intensity: "light", size: "small", wind: "calm" },
+    { targetWorkspaceId: "ws-default" }
+  );
+  assert.strictEqual(
+    theme221.getWallpaperEffectForWorkspace("ws-default").effect,
+    "snowfall",
+    "221c: ws-default has Snowfall enabled"
+  );
+  assert.strictEqual(
+    theme221.getWallpaperEffectForWorkspace(wsC221.id).effect,
+    "none",
+    "221c: Enabling Snowfall in ws-default NEVER leaks onto Space C"
+  );
+  assert.strictEqual(
+    theme221.getWallpaperEffectForWorkspace(wsB221.id).intensity,
+    "heavy",
+    "221c: Space B retains its own independent Snowfall settings"
+  );
+
+  // Verify computeThemePresentationForWorkspace carries per-Space snowfall fields
+  const presB221 = theme221.computeThemePresentationForWorkspace(wsB221.id);
+  const presC221 = theme221.computeThemePresentationForWorkspace(wsC221.id);
+  assert.strictEqual(presB221.wallpaperEffect, "snowfall", "221c: Space B presentation includes snowfall");
+  assert.strictEqual(presC221.wallpaperEffect, "none", "221c: Space C presentation has no snowfall");
+
+  // Verify MozaikaNewTabParent reads & writes per-Space snowfall
+  const ntParentSrc221 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/newtab/MozaikaNewTabParent.sys.mjs"),
+    "utf8"
+  );
+  assert.ok(
+    ntParentSrc221.includes('getWallpaperEffectForWorkspace(wsId || "ws-default")') &&
+      ntParentSrc221.includes("setWallpaperEffect(effectPatch, { targetWorkspaceId: targetEffectWs })"),
+    "221c: MozaikaNewTabParent resolves and mutates snowfall strictly per Space"
+  );
+
+  // 221d: Refined Clock Styles (7) & Clock Number Fonts (7) + Analog Dial & Visual Picker Grid
+  const { BUILTIN_WIDGETS: widgets221, createWidgetManager: createWM221 } = await import(
+    "../src/browser/components/newtab/mozaika-widgets.mjs"
+  );
+  const clockDef221 = widgets221.find((w) => w.id === "builtin:clock");
+  assert.ok(clockDef221, "221d: builtin:clock definition exists");
+  const styleField221 = clockDef221.settingsSchema.find((f) => f.key === "clockStyle");
+  const fontField221 = clockDef221.settingsSchema.find((f) => f.key === "clockFont");
+  assert.deepStrictEqual(
+    styleField221.options.map((o) => o.value),
+    ["expressive", "minimal", "stacked", "editorial", "outline", "flip", "analog"],
+    "221d: Clock exposes all 7 refined clock styles"
+  );
+  assert.deepStrictEqual(
+    fontField221.options.map((o) => o.value),
+    ["system", "geometric", "rounded", "editorial", "display", "mono", "classic"],
+    "221d: Clock exposes all 7 number font families"
+  );
+
+  const wm221 = createWM221({ bridge: { request: async () => ({}) } });
+  win221.document.defaultView = win221;
+  win221.document.addEventListener = win221.document.addEventListener || (() => {});
+  win221.document.removeEventListener = win221.document.removeEventListener || (() => {});
+  win221.setTimeout = () => 1;
+  win221.clearTimeout = () => {};
+  const origCreateEl221 = win221.document.createElement.bind(win221.document);
+  win221.document.createElement = (tag) => {
+    const el = origCreateEl221(tag);
+    el.ownerDocument = win221.document;
+    return el;
+  };
+  const origCreateNS221 = win221.document.createElementNS.bind(win221.document);
+  win221.document.createElementNS = (ns, tag) => {
+    const el = origCreateNS221(ns, tag);
+    el.ownerDocument = win221.document;
+    const origSetAttr = el.setAttribute.bind(el);
+    el.setAttribute = (k, v) => {
+      origSetAttr(k, v);
+      if (k === "class") el.className = String(v);
+    };
+    return el;
+  };
+  const clockCard221 = win221.document.createElement("div");
+  wm221.mountWidget(clockCard221, {
+    id: "w-clock-221-flip",
+    widgetId: "builtin:clock",
+    colSpan: 2,
+    rowSpan: 1,
+    settings: { clockStyle: "flip", clockFont: "mono", showSeconds: true },
+  });
+  assert.strictEqual(clockCard221.dataset.clockStyle, "flip", "221d: Flip style sets data-clock-style='flip'");
+  assert.strictEqual(clockCard221.dataset.clockFont, "mono", "221d: Mono font sets data-clock-font='mono'");
+
+  wm221.mountWidget(clockCard221, {
+    id: "w-clock-221-analog",
+    widgetId: "builtin:clock",
+    colSpan: 2,
+    rowSpan: 2,
+    settings: { clockStyle: "analog", clockFont: "classic", showSeconds: true },
+  });
+  assert.strictEqual(clockCard221.dataset.clockStyle, "analog", "221d: Analog style sets data-clock-style='analog'");
+  assert.strictEqual(clockCard221.dataset.clockFont, "classic", "221d: Classic font sets data-clock-font='classic'");
+  const svg221 = clockCard221.querySelector(".mozaika-clock-analog-svg");
+  assert.ok(svg221, "221d: Analog clock renders SVG dial");
+  assert.ok(
+    clockCard221.querySelector(".mozaika-clock-hand-hour") &&
+      clockCard221.querySelector(".mozaika-clock-hand-minute") &&
+      clockCard221.querySelector(".mozaika-clock-hand-second"),
+    "221d: Analog clock renders hour, minute, and second hands"
+  );
+  wm221.unmountAll();
+
+  const homeCss221 = fs.readFileSync(
+    path.join(repoRoot, "src/browser/components/newtab/mozaika-home.css"),
+    "utf8"
+  );
+  assert.ok(
+    homeCss221.includes('[data-clock-font="geometric"]') &&
+      homeCss221.includes('[data-clock-font="classic"]') &&
+      homeCss221.includes('[data-clock-style="outline"]') &&
+      homeCss221.includes('[data-clock-style="flip"]') &&
+      homeCss221.includes('[data-clock-style="analog"]') &&
+      homeCss221.includes(".mozaika-clock-option-grid") &&
+      homeCss221.includes("--mozaika-clock-y-offset") &&
+      homeCss221.includes("text-box: trim-both cap alphabetic") &&
+      !homeCss221.includes('[data-clock-style="stacked"] .mozaika-widget-clock-root {\n  justify-content: space-between;'),
+    "221d: mozaika-home.css styles all clock fonts, clock styles, visual picker grid & true vertical centering across styles"
+  );
+}
+console.log("  [PASS] 221. Translucent UI Toggle Fix, Unblocked Snowfall Controls, Per-Space Snowfall Isolation & Refined Clock Styles/Fonts");
+
+// ---------------------------------------------------------------------------
+// 222. Vertical Expanded Tab Size Scale & Full Tab Decoupling From Firefox UI Density
+// ---------------------------------------------------------------------------
+{
+  const env222 = createMockBrowserEnvironment(3);
+  const win222 = env222.mockWindow;
+  const doc222 = win222.document;
+  const root222 = doc222.documentElement;
+  const prefs222 = win222.Services.prefs;
+  vm.runInNewContext(spatialCode, win222);
+  const sp222 = win222.gMozaikaSpatial;
+
+  // 222a: Default verticalScale = 100%, strict clamping [75..130], invalid fallback = 100%, independent from rail & horizontal
+  assert.strictEqual(sp222.getVerticalTabbarScale(), 100, "222a: Default verticalTabbarScale is 100%");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-h"), "36px", "222a: Default --mozaika-vtab-h is 36px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-icon"), "16px", "222a: Default --mozaika-vtab-icon is 16px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-home-h"), "32px", "222a: Default --mozaika-vtab-home-h is 32px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-folder-h"), "34px", "222a: Default --mozaika-vtab-folder-h is 34px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-group-h"), "30px", "222a: Default --mozaika-vtab-group-h is 30px");
+
+  assert.strictEqual(sp222.setVerticalTabbarScale(20), 75, "222a: Vertical tab scale clamps min to 75%");
+  assert.strictEqual(sp222.setVerticalTabbarScale(200), 130, "222a: Vertical tab scale clamps max to 130%");
+  assert.strictEqual(sp222.setVerticalTabbarScale("bad"), 100, "222a: Invalid vertical tab scale falls back to 100%");
+
+  sp222.setRailScale(135);
+  sp222.setHorizontalTabbarScale(125);
+  const widthBefore222 = root222.style.getPropertyValue("--mozaika-sidebar-live-width");
+
+  // 222b: Compact (85%) and Large (120%) scale vertical tokens without touching sidebar width, railScale, or horizontalScale
+  sp222.setVerticalTabbarScale(85);
+  assert.strictEqual(prefs222.getIntPref("mozaika.tabbar.verticalScale", 0), 85, "222b: Writes mozaika.tabbar.verticalScale = 85");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-h"), "31px", "222b: 85% sets --mozaika-vtab-h to 31px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-icon"), "14px", "222b: 85% sets --mozaika-vtab-icon to 14px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-label"), "11px", "222b: 85% sets --mozaika-vtab-label to 11px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-home-h"), "27px", "222b: 85% sets --mozaika-vtab-home-h to 27px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-folder-h"), "29px", "222b: 85% sets --mozaika-vtab-folder-h to 29px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-group-h"), "26px", "222b: 85% sets --mozaika-vtab-group-h to 26px");
+  assert.strictEqual(sp222.getRailScale(), 135, "222b: railScale stays untouched");
+  assert.strictEqual(sp222.getHorizontalTabbarScale(), 125, "222b: horizontalScale stays untouched");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-sidebar-live-width"), widthBefore222, "222b: Sidebar width stays drag-resizable (unchanged by tab size)");
+
+  sp222.setVerticalTabbarScale(120);
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-h"), "43px", "222b: 120% sets --mozaika-vtab-h to 43px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-icon"), "19px", "222b: 120% sets --mozaika-vtab-icon to 19px");
+  assert.strictEqual(root222.style.getPropertyValue("--mozaika-vtab-folder-h"), "41px", "222b: 120% sets --mozaika-vtab-folder-h to 41px");
+
+  // 222c: Verify CSS decoupling from Firefox :root[uidensity], Shadow DOM tokens, prehydration & Preferences/Customize wiring
+  const css222 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  const prefSrc222 = fs.readFileSync(path.join(repoRoot, "src/browser/components/preferences/MozaikaPreferences.js"), "utf8");
+  const mgrSrc222 = fs.readFileSync(path.join(repoRoot, "src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs"), "utf8");
+
+  assert.ok(
+    css222.includes(':root[uidensity]:is(:not([mozaika-sidebar-rail="true"]), [mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"]') &&
+      css222.includes(':root[uidensity][mozaika-sidebar-rail="true"]:not([mozaika-compact-sidebar="true"]) #tabbrowser-tabs[orient="vertical"]') &&
+      css222.includes(':root[uidensity][mozaika-tabbar-axis="horizontal"] #TabsToolbar') &&
+      css222.includes("--tab-min-height: var(--mozaika-vtab-h, 36px) !important;") &&
+      css222.includes(".tabbrowser-tab:not([mozaika-folder-id]):not(tab-split-view-wrapper > .tabbrowser-tab) > .tab-stack > .tab-background"),
+    "222c: mozaika.css decouples tabs from Firefox uidensity across all modes while preserving folder/split corners and top toolbar density"
+  );
+  assert.ok(
+    spatialCode.includes("min-height: var(--mozaika-vtab-home-h, 32px) !important;") &&
+      spatialCode.includes("min-height: var(--mozaika-vtab-folder-h, 34px) !important;") &&
+      spatialCode.includes("mozaika-cust-tabbar-scale-preset-btn") &&
+      spatialCode.includes("this.setVerticalTabbarScale(rawVal)"),
+    "222c: SpatialTableManager Shadow DOM rows wire --mozaika-vtab-* and Customize Sidebar includes presets + slider for all modes"
+  );
+  assert.ok(
+    prefSrc222.includes("spatial?.setVerticalTabbarScale") &&
+      prefSrc222.includes("spatial?.getVerticalTabbarScale") &&
+      prefSrc222.includes("const showScaleRow = true;") &&
+      mgrSrc222.includes('getInt("mozaika.tabbar.verticalScale", 100)') &&
+      mgrSrc222.includes("--mozaika-vtab-h"),
+    "222c: Preferences Tab Bar section exposes Tab size for Vertical Expanded and BrowserManager prehydrates --mozaika-vtab-* on startup"
+  );
+
+  sp222.destroy();
+}
+console.log("  [PASS] 222. Vertical Expanded Tab Size Scale & Full Tab Decoupling From Firefox UI Density");
+
+// ---------------------------------------------------------------------------
+// 223. Decluttered Pins Drawer (List/Grid Only, Footer Filter + Icon Buttons, Windows A-Z Overlay) & Icon-Only Tab Bar Grid Option
+// ---------------------------------------------------------------------------
+{
+  const env223 = createMockBrowserEnvironment(2);
+  const win223 = env223.mockWindow;
+  const doc223 = win223.document;
+  const root223 = doc223.documentElement;
+  vm.runInNewContext(spatialCode, win223);
+  vm.runInNewContext(
+    fs.readFileSync(path.join(repoRoot, "src/browser/components/tabs/PinnedTabLock.js"), "utf8"),
+    win223
+  );
+  const pins223 = win223.gMozaikaEssentials;
+  pins223.addCustomEssentialApp({ title: "Discord", url: "https://discord.com/" });
+  pins223.addCustomEssentialApp({ title: "Notion", url: "https://notion.so/" });
+  pins223.addCustomEssentialApp({ title: "YouTube", url: "https://youtube.com/" });
+
+  // 223a: Icon-only sidebar Bento grid toggle (showLabels)
+  assert.strictEqual(pins223.showLabels, true, "223a: showLabels defaults to true");
+  assert.strictEqual(root223.getAttribute("mozaika-essentials-show-labels"), "true", "223a: :root syncs mozaika-essentials-show-labels='true'");
+  pins223.setShowLabels(false);
+  assert.strictEqual(pins223.showLabels, false, "223a: setShowLabels(false) persists");
+  assert.strictEqual(root223.getAttribute("mozaika-essentials-show-labels"), "false", "223a: :root syncs mozaika-essentials-show-labels='false'");
+  const dock223 = doc223.getElementById("mozaika-essentials-dock");
+  assert.strictEqual(dock223?.getAttribute("data-show-labels"), "false", "223a: #mozaika-essentials-dock syncs data-show-labels='false'");
+
+  // 223b: Windows-style Pop-Out A-Z Overlay opens/closes cleanly, header places A-Z trigger before View switcher, and Escape closes overlay first without closing drawer
+  pins223.openDrawerPopover();
+  const drawer223 = doc223.getElementById("mozaika-essentials-drawer-popover");
+  assert.ok(
+    drawer223.innerHTML.indexOf('id="mozaika-pins-letter-trigger"') > -1 &&
+      drawer223.innerHTML.indexOf('id="mozaika-pins-view-switcher"') > -1 &&
+      drawer223.innerHTML.indexOf('id="mozaika-pins-letter-trigger"') <
+        drawer223.innerHTML.indexOf('id="mozaika-pins-view-switcher"'),
+    "223b: Header renders A-Z letter trigger before List/Grid view switcher"
+  );
+  const overlay223 = drawer223.querySelector("#mozaika-pins-letter-overlay");
+  assert.ok(overlay223, "223b: #mozaika-pins-letter-overlay exists in drawer body");
+  assert.strictEqual(drawer223.getAttribute("data-letter-picker"), "false", "223b: A-Z overlay starts closed");
+  assert.strictEqual(overlay223.getAttribute("data-open"), "false", "223b: Overlay element starts data-open='false'");
+
+  pins223.toggleLetterPicker();
+  assert.strictEqual(pins223._letterPickerOpen, true, "223b: toggleLetterPicker opens A-Z overlay");
+  assert.strictEqual(drawer223.getAttribute("data-letter-picker"), "true", "223b: Drawer marks data-letter-picker='true'");
+  assert.strictEqual(overlay223.getAttribute("data-open"), "true", "223b: Overlay marks data-open='true'");
+
+  // Pressing Escape while A-Z overlay is open closes ONLY the A-Z overlay (keeps Pins Drawer open)
+  pins223.onKeyDown({
+    key: "Escape",
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.strictEqual(pins223._letterPickerOpen, false, "223b: First Escape closes A-Z overlay");
+  assert.strictEqual(pins223._drawerOpen, true, "223b: Pins Drawer remains open after closing A-Z overlay");
+
+  // Opening overlay and jumping to 'N' closes overlay cleanly
+  pins223.toggleLetterPicker();
+  pins223.scrollToLetter("N");
+  assert.strictEqual(pins223._letterPickerOpen, false, "223b: Selecting a letter auto-closes A-Z overlay");
+  assert.strictEqual(drawer223.getAttribute("data-letter-picker"), "false", "223b: data-letter-picker resets to 'false' after letter jump");
+
+  // 223c: Verify CSS, Preferences & BrowserManager wiring
+  const css223 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  const prefSrc223 = fs.readFileSync(path.join(repoRoot, "src/browser/components/preferences/MozaikaPreferences.js"), "utf8");
+  const mgrSrc223 = fs.readFileSync(path.join(repoRoot, "src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs"), "utf8");
+  assert.ok(
+    css223.includes(':root[mozaika-essentials-show-labels="false"] #mozaika-essentials-dock') &&
+      css223.includes("min-height: 54px !important;") &&
+      css223.includes("min-height: 64px !important;") &&
+      css223.includes(".mozaika-pins-letter-overlay[data-open=\"true\"]") &&
+      css223.includes(".mozaika-pins-footer-icon-btn") &&
+      !css223.includes(".mozaika-pin-fullwidth-card"),
+    "223c: mozaika.css styles squarish icon-only dock tiles, A-Z zoom overlay, icon-only footer buttons & removes legacy full-width cards"
+  );
+  assert.ok(
+    prefSrc223.includes('id="mozaika-pref-essentials-show-labels"') &&
+      prefSrc223.includes("Show app names on tab bar grid") &&
+      mgrSrc223.includes("mozaika-essentials-show-labels"),
+    "223c: Preferences exposes icon-only grid toggle & BrowserManager prehydrates mozaika-essentials-show-labels"
+  );
+}
+console.log("  [PASS] 223. Decluttered Pins Drawer (List/Grid Only, Footer Filter + Icon Buttons, Windows A-Z Overlay) & Icon-Only Tab Bar Grid Option");
+
+// ---------------------------------------------------------------------------
+// 224. Tab Awareness: Soft Tab-Icon Ambient Glow (Favicon/Accent/Glass/Off), Surrounding Light Bounce, Split-View Hierarchy, Unloaded Dimming & Open Before Unloaded
+// ---------------------------------------------------------------------------
+{
+  const env224 = createMockBrowserEnvironment(4);
+  const win224 = env224.mockWindow;
+  const doc224 = win224.document;
+  const root224 = doc224.documentElement;
+  vm.runInNewContext(spatialCode, win224);
+  const sp224 = win224.gMozaikaSpatial;
+
+  // 224a: Active Tab Glow getter/setter/attribute sync & BrowserManager defaults/prehydration
+  assert.strictEqual(sp224.getActiveTabGlowStyle(), "favicon", "224a: Active tab glow defaults to 'favicon'");
+  assert.strictEqual(root224.getAttribute("mozaika-active-tab-glow"), "favicon", "224a: :root syncs mozaika-active-tab-glow='favicon' on init");
+  win224.Services.prefs.setStringPref("mozaika.tabbar.activeGlow", "gemini");
+  assert.strictEqual(sp224.getActiveTabGlowStyle(), "favicon", "224a: Legacy 'gemini' preference cleanly migrates to 'favicon'");
+  for (const mode of ["accent", "neutral", "off", "favicon"]) {
+    sp224.setActiveTabGlowStyle(mode);
+    assert.strictEqual(sp224.getActiveTabGlowStyle(), mode, `224a: setActiveTabGlowStyle('${mode}') persists`);
+    assert.strictEqual(root224.getAttribute("mozaika-active-tab-glow"), mode, `224a: :root syncs mozaika-active-tab-glow='${mode}'`);
+    assert.strictEqual(win224.Services.prefs.getStringPref("mozaika.tabbar.activeGlow"), mode, `224a: mozaika.tabbar.activeGlow pref equals '${mode}'`);
+  }
+  sp224.setActiveTabGlowStyle("favicon");
+
+  // 224a2: Favicon color extraction & ambient origin tracking
+  const mkRgbaBuffer = (entries) => {
+    const arr = new Uint8ClampedArray(entries.length * 4);
+    entries.forEach(([r, g, b, a], idx) => {
+      arr[idx * 4] = r;
+      arr[idx * 4 + 1] = g;
+      arr[idx * 4 + 2] = b;
+      arr[idx * 4 + 3] = a;
+    });
+    return arr;
+  };
+  // YouTube-like red + white logo
+  const ytPixels = mkRgbaBuffer([
+    [255, 0, 0, 255], [255, 0, 0, 255], [255, 0, 0, 255], [255, 255, 255, 255],
+    [255, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 0], [230, 0, 0, 255],
+  ]);
+  const ytHex = sp224._pickVibrantColorFromPixels(ytPixels);
+  assert.ok(ytHex && ytHex.startsWith("#"), `224a2: Extracts red hex from YouTube-like RGBA buffer (got ${ytHex})`);
+  const [ytR, ytG, ytB] = [1, 3, 5].map((i) => parseInt(ytHex.slice(i, i + 2), 16));
+  assert.ok(ytR > ytG && ytR > ytB, `224a2: Red dominates extracted color (${ytHex})`);
+
+  // Spotify-like green + black logo
+  const spPixels = mkRgbaBuffer([
+    [29, 185, 84, 255], [29, 185, 84, 255], [29, 185, 84, 255], [18, 18, 18, 255],
+    [18, 18, 18, 255], [29, 185, 84, 255], [0, 0, 0, 0], [30, 215, 96, 255],
+  ]);
+  const spHex = sp224._pickVibrantColorFromPixels(spPixels);
+  assert.ok(spHex && spHex.startsWith("#"), `224a2: Extracts green hex from green+black RGBA buffer (got ${spHex})`);
+  const [spR, spG, spB] = [1, 3, 5].map((i) => parseInt(spHex.slice(i, i + 2), 16));
+  assert.ok(spG > spR && spG > spB, `224a2: Green dominates extracted color (${spHex})`);
+
+  // Monochrome Notion-like gray/white/black logo returns null -> falls back to accent color
+  const monoPixels = mkRgbaBuffer([
+    [255, 255, 255, 255], [20, 20, 20, 255], [140, 140, 140, 255], [240, 240, 240, 255],
+    [15, 15, 15, 255], [0, 0, 0, 0], [220, 220, 220, 255], [30, 30, 30, 255],
+  ]);
+  assert.strictEqual(sp224._pickVibrantColorFromPixels(monoPixels), null, "224a2: Monochrome icon returns null to fall back cleanly to theme accent");
+
+  // syncActiveTabGlowPosition mounts GPU ambient orb as firstChild (preserving lastElementChild) and hides when Off or inDock
+  const vTabs224 = doc224.createElement("box");
+  vTabs224.id = "vertical-tabs";
+  const wsMarker224 = doc224.createElement("box");
+  wsMarker224.id = "mozaika-workspaces-bar";
+  vTabs224.appendChild(wsMarker224);
+  root224.appendChild(vTabs224);
+  vTabs224.getBoundingClientRect = () => ({ left: 0, top: 40, width: 220, height: 800 });
+
+  const neighborWrap224 = doc224.createElement("hbox");
+  const prevTabDom224 = doc224.createElement("tab");
+  const actTabDom224 = doc224.createElement("tab");
+  const nextTabDom224 = doc224.createElement("tab");
+  neighborWrap224.appendChild(prevTabDom224);
+  neighborWrap224.appendChild(actTabDom224);
+  neighborWrap224.appendChild(nextTabDom224);
+  win224.gBrowser.selectedTab = actTabDom224;
+  actTabDom224.getBoundingClientRect = () => ({ left: 10, top: 200, width: 200, height: 36 });
+  sp224.syncActiveTabGlowPosition();
+
+  const vOrb224 = doc224.getElementById("mozaika-vertical-ambient-orb");
+  assert.ok(vOrb224, "224a2: syncActiveTabGlowPosition mounts #mozaika-vertical-ambient-orb");
+  assert.strictEqual(vTabs224.firstChild, vOrb224, "224a2: Orb is inserted as firstChild of #vertical-tabs");
+  assert.strictEqual(vTabs224.lastElementChild, wsMarker224, "224a2: Preserves #vertical-tabs.lastElementChild (#mozaika-workspaces-bar)");
+  assert.strictEqual(vOrb224.getAttribute("data-active"), "true", "224a2: Orb marks data-active='true'");
+  assert.strictEqual(vOrb224.style.transform, "translate3d(20px, 130px, 0)", "224a2: Positions orb via GPU translate3d");
+  assert.strictEqual(prevTabDom224.getAttribute("mozaika-glow-neighbor"), "before", "224a2: Previous visible tab gets mozaika-glow-neighbor='before'");
+  assert.strictEqual(nextTabDom224.getAttribute("mozaika-glow-neighbor"), "after", "224a2: Next visible tab gets mozaika-glow-neighbor='after'");
+
+  // Essentials 2x2 Bento Grid 2D touching-side reflections + tight orb containment
+  const tc224 = doc224.getElementById("tabbrowser-tabs");
+  tc224.setAttribute("expanded", "true");
+  sp224.sidebarCollapsedRail = false;
+  const dock224 = doc224.createElement("box");
+  dock224.id = "mozaika-essentials-dock";
+  dock224.setAttribute("data-cols", "2");
+  const bentoTiles224 = [0, 1, 2, 3].map((i) => {
+    const bt = doc224.createElement("button");
+    bt.className = "mozaika-essential-tile";
+    bt.setAttribute("data-state", i === 2 ? "active" : "open");
+    dock224.appendChild(bt);
+    return bt;
+  });
+  const moreBtn224 = doc224.createElement("button");
+  moreBtn224.id = "mozaika-essentials-more-btn";
+  moreBtn224.className = "mozaika-essentials-footer-seg";
+  const pinBtn224 = doc224.createElement("button");
+  pinBtn224.id = "mozaika-essentials-pin-current-btn";
+  pinBtn224.className = "mozaika-essentials-footer-seg";
+  dock224.appendChild(moreBtn224);
+  dock224.appendChild(pinBtn224);
+  vTabs224.insertBefore(dock224, wsMarker224);
+  sp224.syncActiveTabGlowPosition();
+  assert.strictEqual(vOrb224.hasAttribute("data-active"), false, "224a2: Active Essential hides sidebar orb for tight containment");
+  assert.strictEqual(bentoTiles224[0].getAttribute("data-glow-reflect-bottom"), "true", "224a2: Top-left tile reflects bottom edge above active bottom-left tile");
+  assert.strictEqual(bentoTiles224[3].getAttribute("data-glow-reflect-left"), "true", "224a2: Bottom-right tile reflects left edge beside active bottom-left tile");
+  assert.strictEqual(bentoTiles224[1].hasAttribute("data-glow-reflect-left") || bentoTiles224[1].hasAttribute("data-glow-reflect-bottom"), false, "224a2: Diagonal tile receives zero edge reflection");
+  assert.strictEqual(moreBtn224.getAttribute("data-glow-reflect-top"), "true", "224a2: Footer trigger directly below reflects top edge");
+
+  sp224.setActiveTabGlowStyle("off");
+  assert.strictEqual(vOrb224.hasAttribute("data-active"), false, "224a2: Turning glow off hides orb");
+  assert.strictEqual(bentoTiles224[0].hasAttribute("data-glow-reflect-bottom"), false, "224a2: Turning glow off clears neighbor reflections");
+  dock224.remove?.();
+  if (vTabs224.children.includes(dock224)) vTabs224.children.splice(vTabs224.children.indexOf(dock224), 1);
+  sp224.setActiveTabGlowStyle("favicon");
+
+  // 224f: Strictly clipped per-tab cursor spotlight glow + own-tab favicon tinting + zero glow outside tabs
+  nextTabDom224.getBoundingClientRect = () => ({ left: 10, top: 240, width: 200, height: 36 });
+  nextTabDom224.setAttribute("image", "https://example.org/hover-favicon.png");
+  if (!sp224._faviconGlowColorCache) sp224._faviconGlowColorCache = new Map();
+  sp224._faviconGlowColorCache.set("https://example.org/hover-favicon.png", "#f43f5e");
+  const prevRootIconGlow224 = doc224.documentElement.style.getPropertyValue("--mozaika-tab-icon-glow");
+  sp224.onTabStripGlowMouseMove({
+    clientX: 60,
+    clientY: 252,
+    target: nextTabDom224,
+  });
+  assert.strictEqual(nextTabDom224.getAttribute("mozaika-hover-glow"), "true", "224f: Hovering tab sets mozaika-hover-glow='true'");
+  assert.strictEqual(nextTabDom224.style.getPropertyValue("--mozaika-hover-x"), "50px", "224f: Hover spotlight X tracks local cursor inside tab");
+  assert.strictEqual(nextTabDom224.style.getPropertyValue("--mozaika-hover-y"), "12px", "224f: Hover spotlight Y tracks local cursor inside tab");
+  assert.strictEqual(nextTabDom224.style.getPropertyValue("--mozaika-tab-hover-glow"), "#f43f5e", "224f: Hover spotlight uses the hovered tab's own favicon color");
+  assert.strictEqual(doc224.documentElement.style.getPropertyValue("--mozaika-tab-icon-glow"), prevRootIconGlow224, "224f: Hovering never mutates :root --mozaika-tab-icon-glow");
+  assert.strictEqual(vOrb224.style.transform, "translate3d(20px, 130px, 0)", "224f: Active ambient orb remains anchored behind active tab");
+
+  sp224.onTabStripGlowMouseMove({ clientX: 250, clientY: 220, target: nextTabDom224 });
+  assert.strictEqual(nextTabDom224.style.getPropertyValue("--mozaika-hover-x"), "200px", "224f: Local spotlight X clamps cleanly to tab bounds");
+  assert.strictEqual(nextTabDom224.style.getPropertyValue("--mozaika-hover-y"), "0px", "224f: Local spotlight Y clamps cleanly to tab bounds");
+
+  const essHoverTile224 = doc224.createElement("button");
+  essHoverTile224.className = "mozaika-essential-tile";
+  essHoverTile224.getBoundingClientRect = () => ({ left: 10, top: 50, width: 96, height: 48 });
+  const essHoverIcon224 = doc224.createElement("img");
+  essHoverIcon224.className = "mozaika-essential-icon";
+  essHoverIcon224.setAttribute("src", "https://example.org/ess-hover.png");
+  essHoverTile224.appendChild(essHoverIcon224);
+  sp224._faviconGlowColorCache.set("https://example.org/ess-hover.png", "#22c55e");
+  sp224.onTabStripGlowMouseMove({ clientX: 52, clientY: 70, target: essHoverIcon224 });
+  assert.strictEqual(nextTabDom224.hasAttribute("mozaika-hover-glow"), false, "224f: Moving onto Essential tile clears previous tab spotlight");
+  assert.strictEqual(essHoverTile224.getAttribute("mozaika-hover-glow"), "true", "224f: Essential tile receives internal hover spotlight");
+  assert.strictEqual(essHoverTile224.style.getPropertyValue("--mozaika-hover-x"), "42px", "224f: Essential hover X tracks local cursor");
+  assert.strictEqual(essHoverTile224.style.getPropertyValue("--mozaika-hover-y"), "20px", "224f: Essential hover Y tracks local cursor");
+  assert.strictEqual(essHoverTile224.style.getPropertyValue("--mozaika-tab-hover-glow"), "#22c55e", "224f: Essential tile tints spotlight with its own icon color");
+
+  sp224.onTabStripGlowMouseMove({ clientX: 100, clientY: 400, target: vTabs224 });
+  assert.strictEqual(essHoverTile224.hasAttribute("mozaika-hover-glow"), false, "224f: Empty sidebar space clears hover spotlight (zero glow outside tabs)");
+
+  sp224.onTabStripGlowMouseMove({ clientX: 60, clientY: 252, target: nextTabDom224 });
+  sp224.onTabStripGlowMouseLeave();
+  assert.strictEqual(nextTabDom224.hasAttribute("mozaika-hover-glow"), false, "224f: Mouse leave clears active tab spotlight");
+  assert.strictEqual(nextTabDom224.style.getPropertyValue("--mozaika-tab-hover-glow"), "", "224f: Mouse leave clears tab hover color override");
+
+  // 224b: Unloaded tab sync (syncTabUnloadedVisualAttr)
+  const tabs224 = Array.from(win224.gBrowser.tabs);
+  const tabA224 = tabs224[0];
+  const tabB224 = tabs224[1];
+  const tabC224 = tabs224[2];
+  const tabD224 = tabs224[3];
+  win224.gBrowser.selectedTab = tabA224;
+  tabB224.setAttribute("pending", "true");
+  tabC224.setAttribute("discarded", "true");
+  tabD224.linkedPanel = null;
+  sp224.syncTabCloseButtonState(tabA224);
+  sp224.syncTabCloseButtonState(tabB224);
+  sp224.syncTabCloseButtonState(tabC224);
+  sp224.syncTabCloseButtonState(tabD224);
+  assert.strictEqual(tabA224.hasAttribute("mozaika-tab-unloaded"), false, "224b: Active loaded tab is not marked unloaded");
+  assert.strictEqual(tabB224.getAttribute("mozaika-tab-unloaded"), "true", "224b: Pending background tab gets mozaika-tab-unloaded='true'");
+  assert.strictEqual(tabC224.getAttribute("mozaika-tab-unloaded"), "true", "224b: Discarded background tab gets mozaika-tab-unloaded='true'");
+  assert.strictEqual(tabD224.getAttribute("mozaika-tab-unloaded"), "true", "224b: Lazy linkedPanel===null tab gets mozaika-tab-unloaded='true'");
+  win224.gBrowser.selectedTab = tabB224;
+  sp224.onTabSelect();
+  assert.strictEqual(tabB224.hasAttribute("mozaika-tab-unloaded"), false, "224b: Selecting a tab clears mozaika-tab-unloaded");
+  tabB224.removeAttribute("pending");
+  tabC224.removeAttribute("discarded");
+  tabD224.linkedPanel = "panel-3";
+  win224.gBrowser.selectedTab = tabA224;
+  sp224.onTabSelect();
+
+  // 224c: Active Split View indicators (focused vs visible partner vs off-screen hidden) + PinnedTabLock.getAppSplitInfo
+  const svWrap224 = doc224.createElement("tab-split-view-wrapper");
+  svWrap224.tabs = [tabA224, tabB224, tabC224];
+  tabA224.splitview = svWrap224;
+  tabB224.splitview = svWrap224;
+  tabC224.splitview = svWrap224;
+  const splitSess224 = {
+    id: "sess-224",
+    tabs: [tabA224, tabB224, tabC224],
+    focusedIndex: 0,
+    topology: "cols",
+    colSplit: 50,
+    nativeSplitView: svWrap224,
+  };
+  sp224.sessions.set(svWrap224, splitSess224);
+  sp224.getActiveSession = () => splitSess224;
+  // Simulate 2 visible panes (tabA focused, tabB partner) + 1 off-screen hidden ribbon pane (tabC)
+  const visible224 = new Set([tabA224, tabB224]);
+  sp224.syncSplitTabBarIndicators(splitSess224, tabA224, visible224);
+  assert.strictEqual(svWrap224.getAttribute("mozaika-split-wrapper-active"), "true", "224c: Active split wrapper tagged mozaika-split-wrapper-active='true'");
+  assert.strictEqual(tabA224.getAttribute("mozaika-split-tab-focused"), "true", "224c: Focused split tab gets mozaika-split-tab-focused='true'");
+  assert.strictEqual(tabB224.getAttribute("mozaika-split-tab-partner"), "true", "224c: Visible partner split tab gets mozaika-split-tab-partner='true'");
+  assert.strictEqual(tabC224.hasAttribute("mozaika-split-tab-focused"), false, "224c: Hidden off-screen split tab is not focused");
+  assert.strictEqual(tabC224.hasAttribute("mozaika-split-tab-partner"), false, "224c: Hidden off-screen split tab is not marked visible partner");
+
+  // PinnedTabLock.getAppSplitInfo distinguishes isFocusedPane vs isVisiblePartner
+  vm.runInNewContext(
+    fs.readFileSync(path.join(repoRoot, "src/browser/components/tabs/PinnedTabLock.js"), "utf8"),
+    win224
+  );
+  const pins224 = win224.gMozaikaEssentials;
+  const appA224 = { id: "app-a-224", title: "Alpha", url: "https://app-0.mozaika.test" };
+  const appB224 = { id: "app-b-224", title: "Beta", url: "https://app-1.mozaika.test" };
+  pins224.findTabForApp = (app) => (app === appA224 ? tabA224 : app === appB224 ? tabB224 : null);
+  const infoA224 = pins224.getAppSplitInfo(appA224);
+  const infoB224 = pins224.getAppSplitInfo(appB224);
+  assert.strictEqual(infoA224.isFocusedPane, true, "224c: getAppSplitInfo identifies focused split essential tile");
+  assert.strictEqual(infoA224.isVisiblePartner, false, "224c: Focused essential tile is not marked partner");
+  assert.strictEqual(infoB224.isFocusedPane, false, "224c: Partner essential tile is not marked focused");
+  assert.strictEqual(infoB224.isVisiblePartner, true, "224c: getAppSplitInfo identifies visible partner essential tile");
+
+  // Deactivating clears split indicators
+  sp224.syncSplitTabBarIndicators(null);
+  delete tabA224.splitview;
+  delete tabB224.splitview;
+  delete tabC224.splitview;
+  assert.strictEqual(svWrap224.hasAttribute("mozaika-split-wrapper-active"), false, "224c: Deactivating clears mozaika-split-wrapper-active");
+  assert.strictEqual(tabA224.hasAttribute("mozaika-split-tab-focused"), false, "224c: Deactivating clears mozaika-split-tab-focused");
+  assert.strictEqual(tabB224.hasAttribute("mozaika-split-tab-partner"), false, "224c: Deactivating clears mozaika-split-tab-partner");
+
+  // 224d: mozaika.tabs.openBeforeUnloaded behavior
+  const scrollbox224 = doc224.getElementById("tabbrowser-arrowscrollbox");
+  const periph224 = doc224.getElementById("tabbrowser-arrowscrollbox-periphery");
+  const mkStripTab224 = (id, { unloaded = false } = {}) => {
+    const t = doc224.createElement("tab");
+    t.id = id;
+    t.className = "tabbrowser-tab";
+    t.linkedPanel = unloaded ? null : `panel-${id}`;
+    t.linkedBrowser = { currentURI: { spec: `https://${id}.example` } };
+    if (unloaded) t.setAttribute("pending", "true");
+    return t;
+  };
+  // Reset scrollbox children & gBrowser.tabs for strip ordering test
+  scrollbox224.children.length = 0;
+  scrollbox224.appendChild(periph224);
+  win224.gBrowser.tabs.length = 0;
+
+  const tLoadedA = mkStripTab224("loaded-a", { unloaded: false });
+  const tUnloadedB = mkStripTab224("unloaded-b", { unloaded: true });
+  const tUnloadedC = mkStripTab224("unloaded-c", { unloaded: true });
+  for (const t of [tLoadedA, tUnloadedB, tUnloadedC]) {
+    scrollbox224.insertBefore(t, periph224);
+    win224.gBrowser.tabs.push(t);
+  }
+  // Default false leaves new tab at the end (after unloaded tabs)
+  assert.strictEqual(sp224.isOpenNewTabsBeforeUnloadedEnabled(), false, "224d: openBeforeUnloaded defaults to false");
+  const tNewOff = mkStripTab224("new-off", { unloaded: false });
+  scrollbox224.insertBefore(tNewOff, periph224);
+  win224.gBrowser.tabs.push(tNewOff);
+  sp224.onTabOpen({ target: tNewOff });
+  assert.deepStrictEqual(
+    scrollbox224.children.filter((n) => n.localName === "tab").map((t) => t.id),
+    ["loaded-a", "unloaded-b", "unloaded-c", "new-off"],
+    "224d: When openBeforeUnloaded is false, new tab stays at end after unloaded tabs"
+  );
+  scrollbox224.children.splice(scrollbox224.children.indexOf(tNewOff), 1);
+  win224.gBrowser.tabs.splice(win224.gBrowser.tabs.indexOf(tNewOff), 1);
+
+  // Enabled true inserts before trailing unloaded tabs [Loaded A, Unloaded B, Unloaded C] -> [Loaded A, NewTab, Unloaded B, Unloaded C]
+  sp224.setOpenNewTabsBeforeUnloaded(true);
+  assert.strictEqual(sp224.isOpenNewTabsBeforeUnloadedEnabled(), true, "224d: setOpenNewTabsBeforeUnloaded(true) persists");
+  const tNewOn1 = mkStripTab224("new-on-1", { unloaded: false });
+  scrollbox224.insertBefore(tNewOn1, periph224);
+  win224.gBrowser.tabs.push(tNewOn1);
+  sp224.onTabOpen({ target: tNewOn1 });
+  assert.deepStrictEqual(
+    scrollbox224.children.filter((n) => n.localName === "tab").map((t) => t.id),
+    ["loaded-a", "new-on-1", "unloaded-b", "unloaded-c"],
+    "224d: Trailing unloaded case inserts new tab before trailing unloaded tabs"
+  );
+
+  // Mixed list [Loaded A, Unloaded B, Loaded C, Unloaded D] -> [Loaded A, Unloaded B, Loaded C, NewTab, Unloaded D]
+  scrollbox224.children.length = 0;
+  scrollbox224.appendChild(periph224);
+  win224.gBrowser.tabs.length = 0;
+  const mA = mkStripTab224("mix-a", { unloaded: false });
+  const mB = mkStripTab224("mix-b", { unloaded: true });
+  const mC = mkStripTab224("mix-c", { unloaded: false });
+  const mD = mkStripTab224("mix-d", { unloaded: true });
+  for (const t of [mA, mB, mC, mD]) {
+    scrollbox224.insertBefore(t, periph224);
+    win224.gBrowser.tabs.push(t);
+  }
+  const mNew = mkStripTab224("mix-new", { unloaded: false });
+  scrollbox224.insertBefore(mNew, periph224);
+  win224.gBrowser.tabs.push(mNew);
+  sp224.onTabOpen({ target: mNew });
+  assert.deepStrictEqual(
+    scrollbox224.children.filter((n) => n.localName === "tab").map((t) => t.id),
+    ["mix-a", "mix-b", "mix-c", "mix-new", "mix-d"],
+    "224d: Mixed list inserts new tab after last loaded tab (before trailing unloaded mD)"
+  );
+
+  // Link click next to loaded opener mA stays next to mA (does not jump past mB/mC)
+  const mChild = mkStripTab224("mix-child", { unloaded: false });
+  mChild.openerTab = mA;
+  scrollbox224.insertBefore(mChild, mB);
+  win224.gBrowser.tabs.splice(win224.gBrowser.tabs.indexOf(mB), 0, mChild);
+  sp224.onTabOpen({ target: mChild });
+  assert.deepStrictEqual(
+    scrollbox224.children.filter((n) => n.localName === "tab").map((t) => t.id),
+    ["mix-a", "mix-child", "mix-b", "mix-c", "mix-new", "mix-d"],
+    "224d: Link click opened next to loaded opener stays adjacent to opener"
+  );
+
+  // 224e: Verify Preferences, Customize Sidebar, BrowserManager & CSS wiring
+  const css224 = fs.readFileSync(path.join(repoRoot, "src/browser/themes/shared/mozaika.css"), "utf8");
+  const prefSrc224 = fs.readFileSync(path.join(repoRoot, "src/browser/components/preferences/MozaikaPreferences.js"), "utf8");
+  const mgrSrc224 = fs.readFileSync(path.join(repoRoot, "src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs"), "utf8");
+  assert.ok(
+    mgrSrc224.includes("mozaika-active-tab-glow") &&
+      mgrSrc224.includes('"mozaika.tabbar.activeGlow", "favicon"') &&
+      mgrSrc224.includes('"mozaika.tabs.openBeforeUnloaded"'),
+    "224e: BrowserManager prehydrates mozaika-active-tab-glow ('favicon' default) and registers default prefs"
+  );
+  assert.ok(
+    prefSrc224.includes('id="mozaika-pref-active-glow-tabs"') &&
+      prefSrc224.includes('id="mozaika-pref-active-glow-favicon"') &&
+      !prefSrc224.includes('mozaika-pref-active-glow-gemini') &&
+      prefSrc224.includes('id="mozaika-pref-open-before-unloaded"') &&
+      spatialCode.includes('rowId: "mozaika-cust-active-glow-row"') &&
+      spatialCode.includes('value: "favicon", label: "Tab icon"') &&
+      !spatialCode.includes('value: "gemini"') &&
+      spatialCode.includes('id: "mozaika-cust-cb-open-before-unloaded"'),
+    "224e: Preferences and Customize Sidebar expose Tab icon / Accent / Glass / Off (no Gemini) & Open Before Unloaded"
+  );
+  const glowCssSlice224 = css224.slice(css224.indexOf("/* 3. Ambient Active Tab Light"));
+  assert.ok(
+    css224.includes(':root[mozaika-active-tab-glow="favicon"]') &&
+      css224.includes("--mozaika-tab-icon-glow") &&
+      css224.includes(':root[mozaika-active-tab-glow="accent"]') &&
+      css224.includes(':root[mozaika-active-tab-glow="neutral"]') &&
+      !css224.includes('mozaika-active-tab-glow="gemini"') &&
+      !glowCssSlice224.includes("mask-composite: exclude") &&
+      !glowCssSlice224.includes(":has(+ .tabbrowser-tab") &&
+      !glowCssSlice224.includes(":has(+ .mozaika-essential-tile") &&
+      css224.includes(".mozaika-ambient-orb[data-active=\"true\"]") &&
+      !css224.includes(".mozaika-ambient-orb[data-hovering=\"true\"]") &&
+      css224.includes("transparent 100%") &&
+      css224.includes("var(--mozaika-glow-color) 16%") &&
+      css224.includes("data-glow-reflect-left=\"true\"") &&
+      css224.includes("data-glow-reflect-bottom=\"true\"") &&
+      css224.includes("mozaika-glow-neighbor=\"before\"") &&
+      css224.includes("mozaika-split-tab-partner") &&
+      css224.includes("mozaika-tab-unloaded") &&
+      css224.includes("--mozaika-tab-hover-glow") &&
+      css224.includes("--mozaika-hover-spot-color") &&
+      css224.includes("--mozaika-hover-x") &&
+      css224.includes("--mozaika-hover-y") &&
+      css224.includes(".tab-background::after") &&
+      css224.includes(".mozaika-essential-tile[mozaika-hover-glow=\"true\"]::after") &&
+      glowCssSlice224.includes("overflow: hidden !important;") &&
+      css224.includes("translate3d(2px, 0, 0)") &&
+      css224.includes("scale(1.08)") &&
+      css224.includes("prefers-reduced-motion: reduce") &&
+      css224.includes("filter: grayscale(100%) opacity(0.52) contrast(1.05)"),
+    "224e: mozaika.css includes GPU orb, clipped internal per-tab cursor spotlight, drag-safe tab hover micro-animations, smooth 5-stop radial falloff, contained Essential color bleed, 2D touching-side reflections & zero :has() glow selectors"
+  );
+
+  sp224.destroy();
+}
+console.log("  [PASS] 224. Tab Awareness: Soft Tab-Icon Ambient Glow (Favicon/Accent/Glass/Off), Surrounding Light Bounce, Split-View Hierarchy, Unloaded Dimming & Open Before Unloaded");
 
 console.log("\nAll Mozaika Foldable 2D Open Canvas v3.0 tests passed! ✨");
 

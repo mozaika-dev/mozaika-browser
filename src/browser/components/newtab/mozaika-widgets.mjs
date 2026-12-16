@@ -67,6 +67,25 @@ export const BUILTIN_WIDGETS = Object.freeze([
           { value: "expressive", label: "Expressive" },
           { value: "minimal", label: "Minimal" },
           { value: "stacked", label: "Stacked" },
+          { value: "editorial", label: "Editorial" },
+          { value: "outline", label: "Outline" },
+          { value: "flip", label: "Split Flip" },
+          { value: "analog", label: "Analog" },
+        ],
+      },
+      {
+        key: "clockFont",
+        type: "select",
+        label: "Number font",
+        default: "system",
+        options: [
+          { value: "system", label: "Clean Sans" },
+          { value: "geometric", label: "Geometric" },
+          { value: "rounded", label: "Soft Rounded" },
+          { value: "editorial", label: "Editorial Serif" },
+          { value: "display", label: "Bold Poster" },
+          { value: "mono", label: "Tech Mono" },
+          { value: "classic", label: "Classic Roman" },
         ],
       },
     ],
@@ -320,6 +339,43 @@ export function resolveMediaLayout(colSpan, rowSpan) {
   if (r === 1 && c >= 4) return "wide";
   if (r >= 2 && c >= 2) return "expanded";
   return "compact";
+}
+
+const CLOCK_VALID_STYLES = [
+  "expressive",
+  "minimal",
+  "stacked",
+  "editorial",
+  "outline",
+  "flip",
+  "analog",
+];
+
+const CLOCK_VALID_FONTS = [
+  "system",
+  "geometric",
+  "rounded",
+  "editorial",
+  "display",
+  "mono",
+  "classic",
+];
+
+function createSvgEl(doc, tag, attrs = {}, children = []) {
+  const el =
+    typeof doc.createElementNS === "function"
+      ? doc.createElementNS("http://www.w3.org/2000/svg", tag)
+      : doc.createElement(tag);
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined || val === null) continue;
+    el.setAttribute(key, String(val));
+  }
+  for (const child of children) {
+    if (child !== null && child !== undefined) {
+      el.appendChild(child);
+    }
+  }
+  return el;
 }
 
 function createEl(doc, tag, props = {}, children = []) {
@@ -1275,6 +1331,7 @@ WidgetManager.prototype.mountWidget = function (containerEl, rawInstance, option
     delete card.dataset.searchOpen;
     delete card.dataset.showDate;
     delete card.dataset.clockStyle;
+    delete card.dataset.clockFont;
     delete card.dataset.clockLayout;
     delete card.dataset.weatherLayout;
     delete card.dataset.mediaLayout;
@@ -1422,9 +1479,12 @@ WidgetManager.prototype._mountClockWidget = function (doc, card, bodyHost, insta
   const showDate = s.showDate !== false;
   const noContainer = Boolean(s.transparentBackground);
   const clockScale = Math.max(60, Math.min(220, Math.round(Number(s.clockScale ?? 100) || 100)));
-  const clockStyle = ["expressive", "minimal", "stacked"].includes(s.clockStyle)
+  const clockStyle = CLOCK_VALID_STYLES.includes(s.clockStyle)
     ? s.clockStyle
     : "expressive";
+  const clockFont = CLOCK_VALID_FONTS.includes(s.clockFont)
+    ? s.clockFont
+    : "system";
   const colSpan = Math.max(1, Number(instance.colSpan) || 2);
   const rowSpan = Math.max(1, Number(instance.rowSpan) || 1);
   const size = instance.size;
@@ -1438,13 +1498,21 @@ WidgetManager.prototype._mountClockWidget = function (doc, card, bodyHost, insta
       rowspan: String(rowSpan),
       clockLayout,
       clockStyle,
+      clockFont,
       showDate: showDate ? "true" : "false",
       noContainer: noContainer ? "true" : "false",
     },
   });
-  const clockCharCqi =
+  let clockCharCqi =
     showSeconds && !format24h ? 17.5 : showSeconds ? 21 : !format24h ? 22.5 : 27;
-  const clockHFit =
+  if (clockStyle === "stacked") {
+    clockCharCqi = !format24h || showSeconds ? 26 : 32;
+  } else if (clockStyle === "flip") {
+    clockCharCqi = Math.round(clockCharCqi * 0.82 * 10) / 10;
+  } else if (clockFont === "mono" || clockFont === "display") {
+    clockCharCqi = Math.round(clockCharCqi * 0.92 * 10) / 10;
+  }
+  let clockHFit =
     !showDate || noContainer
       ? 62
       : clockLayout === "wide"
@@ -1452,6 +1520,16 @@ WidgetManager.prototype._mountClockWidget = function (doc, card, bodyHost, insta
         : clockLayout === "tall"
           ? 44
           : 38;
+  if (clockStyle === "stacked") {
+    clockHFit =
+      !showDate || noContainer
+        ? 40
+        : clockLayout === "tall"
+          ? 34
+          : 28;
+  } else if (clockStyle === "flip") {
+    clockHFit = Math.round(clockHFit * 0.86);
+  }
 
   root.style?.setProperty?.("--mozaika-clock-scale", String(clockScale / 100));
   root.style?.setProperty?.("--mozaika-clock-cqi", String(clockCharCqi));
@@ -1462,6 +1540,7 @@ WidgetManager.prototype._mountClockWidget = function (doc, card, bodyHost, insta
     card.dataset.rowspan = String(rowSpan);
     card.dataset.clockLayout = clockLayout;
     card.dataset.clockStyle = clockStyle;
+    card.dataset.clockFont = clockFont;
     card.dataset.showDate = showDate ? "true" : "false";
     card.dataset.noContainer = noContainer ? "true" : "false";
     card.style?.setProperty?.("--mozaika-clock-scale", String(clockScale / 100));
@@ -1469,23 +1548,137 @@ WidgetManager.prototype._mountClockWidget = function (doc, card, bodyHost, insta
     card.style?.setProperty?.("--mozaika-clock-h-fit", `${clockHFit}cqh`);
   }
 
-  const hoursEl = createEl(doc, "span", { className: "mozaika-clock-hours" });
-  const colonEl = createEl(doc, "span", { className: "mozaika-clock-colon", textContent: ":" });
-  const minutesEl = createEl(doc, "span", { className: "mozaika-clock-minutes" });
-  const secondsEl = showSeconds
-    ? createEl(doc, "span", { className: "mozaika-clock-seconds" })
-    : null;
-  const ampmEl = !format24h
-    ? createEl(doc, "span", { className: "mozaika-clock-ampm" })
-    : null;
+  let hoursEl = null;
+  let colonEl = null;
+  let minutesEl = null;
+  let secondsEl = null;
+  let ampmEl = null;
+  let analogHourHand = null;
+  let analogMinuteHand = null;
+  let analogSecondHand = null;
+  let mainEl = null;
 
-  const timeEl = createEl(
-    doc,
-    "div",
-    { className: "mozaika-clock-time" },
-    [hoursEl, colonEl, minutesEl, secondsEl, ampmEl]
-  );
-  const mainEl = createEl(doc, "div", { className: "mozaika-clock-main" }, [timeEl]);
+  if (clockStyle === "analog") {
+    const svgChildren = [
+      createSvgEl(doc, "circle", {
+        class: "mozaika-clock-dial-bg",
+        cx: "60",
+        cy: "60",
+        r: "54",
+      }),
+      createSvgEl(doc, "circle", {
+        class: "mozaika-clock-dial-ring",
+        cx: "60",
+        cy: "60",
+        r: "54",
+      }),
+    ];
+    for (let i = 0; i < 12; i++) {
+      const isCardinal = i % 3 === 0;
+      const angle = i * 30;
+      svgChildren.push(
+        createSvgEl(doc, "line", {
+          class: isCardinal
+            ? "mozaika-clock-dial-tick mozaika-clock-dial-tick-major"
+            : "mozaika-clock-dial-tick",
+          x1: "60",
+          y1: isCardinal ? "11" : "13",
+          x2: "60",
+          y2: isCardinal ? "19" : "17",
+          transform: `rotate(${angle} 60 60)`,
+        })
+      );
+    }
+    const cardinalLabels = [
+      { label: "12", x: "60", y: "28" },
+      { label: "3", x: "94", y: "63.5" },
+      { label: "6", x: "60", y: "98" },
+      { label: "9", x: "26", y: "63.5" },
+    ];
+    for (const item of cardinalLabels) {
+      const t = createSvgEl(doc, "text", {
+        class: "mozaika-clock-dial-numeral",
+        x: item.x,
+        y: item.y,
+        "text-anchor": "middle",
+      });
+      t.textContent = item.label;
+      svgChildren.push(t);
+    }
+
+    analogHourHand = createSvgEl(doc, "line", {
+      class: "mozaika-clock-hand mozaika-clock-hand-hour",
+      x1: "60",
+      y1: "64",
+      x2: "60",
+      y2: "34",
+      "stroke-linecap": "round",
+    });
+    analogMinuteHand = createSvgEl(doc, "line", {
+      class: "mozaika-clock-hand mozaika-clock-hand-minute",
+      x1: "60",
+      y1: "65",
+      x2: "60",
+      y2: "22",
+      "stroke-linecap": "round",
+    });
+    svgChildren.push(analogHourHand, analogMinuteHand);
+
+    if (showSeconds) {
+      analogSecondHand = createSvgEl(doc, "line", {
+        class: "mozaika-clock-hand mozaika-clock-hand-second",
+        x1: "60",
+        y1: "71",
+        x2: "60",
+        y2: "18",
+        "stroke-linecap": "round",
+      });
+      svgChildren.push(analogSecondHand);
+    }
+
+    svgChildren.push(
+      createSvgEl(doc, "circle", {
+        class: "mozaika-clock-dial-hub",
+        cx: "60",
+        cy: "60",
+        r: "3.4",
+      })
+    );
+
+    const dialSvg = createSvgEl(
+      doc,
+      "svg",
+      {
+        class: "mozaika-clock-analog-svg",
+        viewBox: "0 0 120 120",
+        role: "img",
+        "aria-label": "Analog clock",
+      },
+      svgChildren
+    );
+    const dialWrap = createEl(doc, "div", { className: "mozaika-clock-analog" }, [dialSvg]);
+    mainEl = createEl(doc, "div", { className: "mozaika-clock-main mozaika-clock-main-analog" }, [
+      dialWrap,
+    ]);
+  } else {
+    hoursEl = createEl(doc, "span", { className: "mozaika-clock-hours" });
+    colonEl = createEl(doc, "span", { className: "mozaika-clock-colon", textContent: ":" });
+    minutesEl = createEl(doc, "span", { className: "mozaika-clock-minutes" });
+    secondsEl = showSeconds
+      ? createEl(doc, "span", { className: "mozaika-clock-seconds" })
+      : null;
+    ampmEl = !format24h
+      ? createEl(doc, "span", { className: "mozaika-clock-ampm" })
+      : null;
+
+    const timeEl = createEl(
+      doc,
+      "div",
+      { className: "mozaika-clock-time" },
+      [hoursEl, colonEl, minutesEl, secondsEl, ampmEl]
+    );
+    mainEl = createEl(doc, "div", { className: "mozaika-clock-main" }, [timeEl]);
+  }
 
   const dateEl = showDate ? createEl(doc, "span", { className: "mozaika-clock-date" }) : null;
   const dayBadgeEl =
@@ -1509,26 +1702,37 @@ WidgetManager.prototype._mountClockWidget = function (doc, card, bodyHost, insta
     if (disposed) return;
     const now = new Date();
     const rawHours = now.getHours();
-    const mins = String(now.getMinutes()).padStart(2, "0");
-    const secs = String(now.getSeconds()).padStart(2, "0");
+    const rawMinutes = now.getMinutes();
+    const rawSeconds = now.getSeconds();
+    const mins = String(rawMinutes).padStart(2, "0");
+    const secs = String(rawSeconds).padStart(2, "0");
 
-    let displayHours;
-    let period = "";
-    if (format24h) {
-      displayHours = String(rawHours).padStart(2, "0");
+    if (clockStyle === "analog") {
+      const hourAngle = ((rawHours % 12) + rawMinutes / 60) * 30;
+      const minAngle = (rawMinutes + rawSeconds / 60) * 6;
+      const secAngle = rawSeconds * 6;
+      analogHourHand?.setAttribute("transform", `rotate(${hourAngle.toFixed(2)} 60 60)`);
+      analogMinuteHand?.setAttribute("transform", `rotate(${minAngle.toFixed(2)} 60 60)`);
+      analogSecondHand?.setAttribute("transform", `rotate(${secAngle.toFixed(2)} 60 60)`);
     } else {
-      period = rawHours >= 12 ? "PM" : "AM";
-      const h12 = rawHours % 12 || 12;
-      displayHours =
-        clockStyle === "stacked" || rowSpan >= 2
-          ? String(h12).padStart(2, "0")
-          : String(h12);
-    }
+      let displayHours;
+      let period = "";
+      if (format24h) {
+        displayHours = String(rawHours).padStart(2, "0");
+      } else {
+        period = rawHours >= 12 ? "PM" : "AM";
+        const h12 = rawHours % 12 || 12;
+        displayHours =
+          clockStyle === "stacked" || clockStyle === "flip" || rowSpan >= 2
+            ? String(h12).padStart(2, "0")
+            : String(h12);
+      }
 
-    hoursEl.textContent = displayHours;
-    minutesEl.textContent = mins;
-    if (secondsEl) secondsEl.textContent = `:${secs}`;
-    if (ampmEl) ampmEl.textContent = period;
+      hoursEl.textContent = displayHours;
+      minutesEl.textContent = mins;
+      if (secondsEl) secondsEl.textContent = clockStyle === "stacked" ? secs : `:${secs}`;
+      if (ampmEl) ampmEl.textContent = period;
+    }
 
     if (dateEl) {
       if (clockLayout === "wide") {
@@ -1563,7 +1767,9 @@ WidgetManager.prototype._mountClockWidget = function (doc, card, bodyHost, insta
     const now = new Date();
     const delay = showSeconds
       ? Math.max(50, 1000 - now.getMilliseconds() + 20)
-      : Math.max(200, (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50);
+      : clockStyle === "analog"
+        ? Math.max(200, (15 - (now.getSeconds() % 15)) * 1000 - now.getMilliseconds() + 50)
+        : Math.max(200, (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50);
 
     timerId = win.setTimeout(() => {
       renderNow();
@@ -2300,6 +2506,12 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
   }
 
   const backdropEl = createEl(doc, "div", { className: "mozaika-media-backdrop", "aria-hidden": "true" });
+  const backdropClip = createEl(
+    doc,
+    "div",
+    { className: "mozaika-media-backdrop-clip", "aria-hidden": "true" },
+    [backdropEl]
+  );
 
   // Top utility bar (source switcher + mute + focus tab)
   const sourceDot = createEl(doc, "span", { className: "mozaika-media-source-dot" });
@@ -2323,9 +2535,48 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
       type: "button",
       className: "mozaika-media-icon-btn mozaika-media-mute-btn",
       "aria-label": "Mute tab audio",
-      title: "Mute / Unmute",
+      title: "Mute / Unmute · Hover for volume",
     },
     [muteIcon.svg]
+  );
+
+  const volSliderEl = createEl(doc, "input", {
+    type: "range",
+    className: "mozaika-media-volume-slider",
+    min: "0",
+    max: "100",
+    step: "1",
+    value: "100",
+    "aria-label": "Tab volume",
+    title: "Adjust tab volume",
+  });
+  const volTrackWrap = createEl(doc, "div", { className: "mozaika-media-vol-track-wrap" }, [
+    volSliderEl,
+  ]);
+  const volValEl = createEl(doc, "button", {
+    type: "button",
+    className: "mozaika-media-volume-val",
+    textContent: "100%",
+    title: "Click to reset volume to 100%",
+  });
+  const volPopout = createEl(
+    doc,
+    "div",
+    {
+      className: "mozaika-media-vol-popout",
+      role: "group",
+      "aria-label": "Tab volume",
+    },
+    [volValEl, volTrackWrap]
+  );
+  const volAnchor = createEl(
+    doc,
+    "div",
+    {
+      className: "mozaika-media-vol-anchor",
+      "data-vol-open": "false",
+    },
+    [volPopout, muteBtn]
   );
 
   const focusIcon = createMediaIconSvg(doc, "focusTab");
@@ -2342,7 +2593,7 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
   );
 
   const topActions = createEl(doc, "div", { className: "mozaika-media-top-actions" }, [
-    muteBtn,
+    volAnchor,
     focusBtn,
   ]);
   const topRow = createEl(doc, "div", { className: "mozaika-media-top-row" }, [
@@ -2502,7 +2753,7 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
     progressWrap,
   ]);
 
-  root.replaceChildren(backdropEl, contentEl);
+  root.replaceChildren(backdropClip, contentEl);
   bodyHost.replaceChildren(root);
 
   let disposed = false;
@@ -2526,6 +2777,9 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
     seekFwdBtn,
     nextBtn,
     scrubberEl,
+    volPopout,
+    volSliderEl,
+    volValEl,
   ]) {
     stopInteractiveBubble(interactive);
   }
@@ -2631,6 +2885,13 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
       seekFwdBtn.disabled = true;
       nextBtn.disabled = true;
       scrubberEl.disabled = true;
+      volSliderEl.disabled = true;
+      volValEl.disabled = true;
+      volSliderEl.value = "100";
+      volSliderEl.style.setProperty("--mozaika-media-vol", "100%");
+      volValEl.textContent = "100%";
+      volAnchor.dataset.disabled = "true";
+      volAnchor.setAttribute("data-vol-open", "false");
       playIcon.path.setAttribute("d", MEDIA_SVG_PATHS.play);
       playPauseBtn.setAttribute("aria-label", "Play");
       playPauseBtn.title = "Play";
@@ -2678,6 +2939,15 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
     seekFwdBtn.disabled = false;
     nextBtn.disabled = false;
     scrubberEl.disabled = !active.positionState?.duration;
+    volSliderEl.disabled = false;
+    volValEl.disabled = false;
+    volAnchor.dataset.disabled = "false";
+
+    const volRatio = Math.max(0, Math.min(1, Number(active.volume ?? 1)));
+    const displayVolPct = active.isMuted ? 0 : Math.round(volRatio * 100);
+    volSliderEl.value = String(displayVolPct);
+    volSliderEl.style.setProperty("--mozaika-media-vol", `${displayVolPct}%`);
+    volValEl.textContent = `${displayVolPct}%`;
 
     playIcon.path.setAttribute(
       "d",
@@ -2686,13 +2956,14 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
     playPauseBtn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
     playPauseBtn.title = isPlaying ? "Pause" : "Play";
 
+    const effectiveMuted = Boolean(active.isMuted || displayVolPct === 0);
     muteIcon.path.setAttribute(
       "d",
-      active.isMuted ? MEDIA_SVG_PATHS.muteOn : MEDIA_SVG_PATHS.muteOff
+      effectiveMuted ? MEDIA_SVG_PATHS.muteOn : MEDIA_SVG_PATHS.muteOff
     );
-    muteBtn.setAttribute("aria-label", active.isMuted ? "Unmute tab" : "Mute tab");
-    muteBtn.title = active.isMuted ? "Unmute" : "Mute";
-    muteBtn.classList.toggle("active", Boolean(active.isMuted));
+    muteBtn.setAttribute("aria-label", effectiveMuted ? "Unmute tab" : "Mute tab");
+    muteBtn.title = effectiveMuted ? "Unmute · Hover for volume" : `Mute (${displayVolPct}%) · Hover for volume`;
+    muteBtn.classList.toggle("active", effectiveMuted);
 
     const keys = new Set(active.supportedKeys || []);
     prevBtn.title =
@@ -2754,7 +3025,13 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
   });
   muteBtn.addEventListener("click", (e) => {
     e.stopPropagation();
+    muteBtn.blur?.();
     sendCommand("toggleMute");
+  });
+  muteBtn.addEventListener("dblclick", (e) => {
+    e.stopPropagation();
+    muteBtn.blur?.();
+    sendCommand("resetVolume");
   });
   focusBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -2804,6 +3081,44 @@ WidgetManager.prototype._mountMediaWidget = function (doc, card, bodyHost, insta
     e.stopPropagation();
     commitScrub();
   });
+  const endVolDrag = () => {
+    volAnchor.setAttribute("data-vol-open", "false");
+    volSliderEl.blur?.();
+  };
+  volSliderEl.addEventListener("pointerdown", () => {
+    volAnchor.setAttribute("data-vol-open", "true");
+  });
+  volSliderEl.addEventListener("mousedown", () => {
+    volAnchor.setAttribute("data-vol-open", "true");
+  });
+  volSliderEl.addEventListener("input", (e) => {
+    e.stopPropagation();
+    volAnchor.setAttribute("data-vol-open", "true");
+    const val = Math.max(0, Math.min(100, Math.round(Number(volSliderEl.value) || 0)));
+    volSliderEl.style.setProperty("--mozaika-media-vol", `${val}%`);
+    volValEl.textContent = `${val}%`;
+    sendCommand("setVolume", { volume: val / 100 });
+  });
+  volSliderEl.addEventListener("change", endVolDrag);
+  volSliderEl.addEventListener("pointerup", endVolDrag);
+  volSliderEl.addEventListener("mouseup", endVolDrag);
+  volValEl.addEventListener("click", (e) => {
+    e.stopPropagation();
+    volValEl.blur?.();
+    sendCommand("resetVolume");
+  });
+  volAnchor.addEventListener("wheel", (e) => {
+    if (volSliderEl.disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const curPct = Math.max(0, Math.min(100, Math.round(Number(volSliderEl.value) || 0)));
+    const delta = (Number(e.deltaY) || 0) < 0 ? 5 : -5;
+    const nextPct = Math.max(0, Math.min(100, curPct + delta));
+    volSliderEl.value = String(nextPct);
+    volSliderEl.style.setProperty("--mozaika-media-vol", `${nextPct}%`);
+    volValEl.textContent = `${nextPct}%`;
+    sendCommand("setVolume", { volume: nextPct / 100 });
+  }, { passive: false });
 
   const onVisibilityChange = () => {
     if (disposed) return;
@@ -3894,7 +4209,90 @@ WidgetManager.prototype.openSettingsModal = function (rawInstance, options = {})
       );
       const curVal = String(instance.settings[field.key] ?? field.options[0]?.value ?? "");
 
-      if (field.options.length > 0 && field.options.length <= 4) {
+      if (field.key === "clockStyle" || field.key === "clockFont") {
+        const grid = createEl(doc, "div", {
+          className: `mozaika-clock-option-grid mozaika-clock-option-grid-${field.key === "clockStyle" ? "style" : "font"}`,
+        });
+        const cardBtns = [];
+        for (const opt of field.options) {
+          const active = opt.value === curVal;
+          let previewEl;
+          if (field.key === "clockStyle" && opt.value === "analog") {
+            previewEl = createEl(doc, "span", {
+              className: "mozaika-clock-option-preview",
+              dataset: { clockStyle: "analog" },
+            }, [
+              createSvgEl(doc, "svg", {
+                class: "mozaika-clock-option-analog-svg",
+                viewBox: "0 0 36 36",
+                "aria-hidden": "true",
+              }, [
+                createSvgEl(doc, "circle", { cx: "18", cy: "18", r: "14", fill: "none", stroke: "currentColor", "stroke-width": "1.6", opacity: "0.75" }),
+                createSvgEl(doc, "line", { x1: "18", y1: "18", x2: "18", y2: "10", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round" }),
+                createSvgEl(doc, "line", { x1: "18", y1: "18", x2: "25", y2: "18", stroke: "var(--mozaika-home-accent-text, currentColor)", "stroke-width": "1.8", "stroke-linecap": "round" }),
+                createSvgEl(doc, "circle", { cx: "18", cy: "18", r: "1.8", fill: "currentColor" }),
+              ]),
+            ]);
+          } else if (field.key === "clockStyle" && opt.value === "stacked") {
+            previewEl = createEl(doc, "span", {
+              className: "mozaika-clock-option-preview",
+              dataset: { clockStyle: "stacked" },
+            }, [
+              createEl(doc, "span", { className: "mozaika-clock-opt-h", textContent: "12" }),
+              createEl(doc, "span", { className: "mozaika-clock-opt-m", textContent: "45" }),
+            ]);
+          } else if (field.key === "clockStyle" && opt.value === "flip") {
+            previewEl = createEl(doc, "span", {
+              className: "mozaika-clock-option-preview",
+              dataset: { clockStyle: "flip" },
+            }, [
+              createEl(doc, "span", { className: "mozaika-clock-opt-tile", textContent: "12" }),
+              createEl(doc, "span", { className: "mozaika-clock-opt-tile", textContent: "45" }),
+            ]);
+          } else {
+            previewEl = createEl(doc, "span", {
+              className: "mozaika-clock-option-preview",
+              dataset:
+                field.key === "clockStyle"
+                  ? { clockStyle: opt.value }
+                  : { clockFont: opt.value },
+            }, [
+              createEl(doc, "span", { className: "mozaika-clock-opt-h", textContent: "12" }),
+              createEl(doc, "span", { className: "mozaika-clock-opt-c", textContent: ":" }),
+              createEl(doc, "span", { className: "mozaika-clock-opt-m", textContent: "45" }),
+            ]);
+          }
+
+          const b = createEl(
+            doc,
+            "button",
+            {
+              type: "button",
+              className: `mozaika-clock-option-card${active ? " active" : ""}`,
+              "aria-pressed": active ? "true" : "false",
+              dataset: { value: opt.value },
+            },
+            [
+              previewEl,
+              createEl(doc, "span", {
+                className: "mozaika-clock-option-label",
+                textContent: opt.label,
+              }),
+            ]
+          );
+          b.addEventListener("click", () => {
+            for (const other of cardBtns) {
+              const isAct = other === b;
+              other.classList.toggle("active", isAct);
+              other.setAttribute("aria-pressed", isAct ? "true" : "false");
+            }
+            commitSettings({ [field.key]: opt.value });
+          });
+          cardBtns.push(b);
+          grid.appendChild(b);
+        }
+        fieldEl.appendChild(grid);
+      } else if (field.options.length > 0 && field.options.length <= 4) {
         const seg = createEl(doc, "div", { className: "mozaika-m3-segmented" });
         const segBtns = [];
         for (const opt of field.options) {

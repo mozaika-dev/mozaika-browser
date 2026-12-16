@@ -20,13 +20,14 @@ console.log("===================================================================
 console.log("  Mozaika Browser — Native Binary Build & Packaging");
 console.log("===================================================================\n");
 
-// 1. Verify Branding & Icon Assets (sync from mosaic_globe_icon.png when newer)
+// 1. Verify Branding & Icon Assets (sync from source-dark.jpg / source-light.jpg when newer)
 const icoPath = path.join(repoRoot, "branding", "mozaika.ico");
-const rootMasterPng = path.join(repoRoot, "mosaic_globe_icon.png");
+const darkSrc = path.join(repoRoot, "branding", "source-dark.jpg");
+const lightSrc = path.join(repoRoot, "branding", "source-light.jpg");
 const needsIconGen =
   !fs.existsSync(icoPath) ||
-  (fs.existsSync(rootMasterPng) &&
-    fs.statSync(rootMasterPng).mtimeMs > fs.statSync(icoPath).mtimeMs);
+  (fs.existsSync(darkSrc) && fs.statSync(darkSrc).mtimeMs > fs.statSync(icoPath).mtimeMs) ||
+  (fs.existsSync(lightSrc) && fs.statSync(lightSrc).mtimeMs > fs.statSync(icoPath).mtimeMs);
 if (needsIconGen) {
   console.log("[1/4] Generating branding assets from icon master...");
   execSync("python tools/generate-icon.py", { cwd: repoRoot, stdio: "inherit" });

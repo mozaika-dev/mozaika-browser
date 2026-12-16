@@ -122,7 +122,7 @@ export class MozaikaDebloatManager {
       "ui.key.menuAccessKey": 0,
       "browser.tabs.inTitlebar": 1,
       "browser.tabs.min_inactive_duration_before_unload": 300000,
-      "browser.sessionstore.interval": 15000,
+      "browser.sessionstore.interval": 3000,
       "security.OCSP.enabled": 0,
     };
 
@@ -504,19 +504,16 @@ export class MozaikaDebloatManager {
             cui.createWidget({
               id: spec.id,
               type: "custom",
-              defaultArea: cui.AREA_NAVBAR || "nav-bar",
               removable: true,
               label: spec.label,
               tooltiptext: spec.title,
               onBuild: (targetDoc) => this._buildManagedToolbarButton(targetDoc, spec),
             });
           }
+          // Keep Mozaika tool buttons in the Customize Toolbar palette by default so
+          // only Extensions sits to the right of the search bar on a clean setup.
           const placedPref = `mozaika.toolbar.placed.${spec.id}`;
-          if (
-            !cui.getPlacementOfWidget?.(spec.id) &&
-            !this.spatial.getPrefBool?.(placedPref, false)
-          ) {
-            cui.addWidgetToArea?.(spec.id, cui.AREA_NAVBAR || "nav-bar");
+          if (!this.spatial.getPrefBool?.(placedPref, false)) {
             this.spatial.setPrefBool?.(placedPref, true);
           }
         }
@@ -598,7 +595,7 @@ export class MozaikaDebloatManager {
           if (inSplit) {
             this.spatial.unsplitCurrentSession();
           } else if (contextTab && contextTab !== this.win.gBrowser?.selectedTab) {
-            this.spatial.splitWithTab(contextTab, "right");
+            this.spatial.splitWithTab(contextTab, "auto");
           } else {
             this.spatial.addTabToSplitOrCreate();
           }
@@ -702,7 +699,7 @@ export class MozaikaDebloatManager {
           const contextTab =
             this.win.TabContextMenu?.contextTab || this.win.gBrowser?.selectedTab;
           if (contextTab && contextTab !== this.win.gBrowser?.selectedTab) {
-            this.spatial.splitWithTab(contextTab, "right");
+            this.spatial.splitWithTab(contextTab, "auto");
           } else {
             this.spatial.openSplitViewPicker({ anchorTab: contextTab, toggleIfAlreadyOpen: false });
           }
@@ -734,7 +731,7 @@ export class MozaikaDebloatManager {
         const contextTab =
           this.win.TabContextMenu?.contextTab || this.win.gBrowser?.selectedTab;
         if (contextTab && contextTab !== this.win.gBrowser?.selectedTab) {
-          this.spatial.splitWithTab(contextTab, "right");
+          this.spatial.splitWithTab(contextTab, "auto");
         } else {
           this.spatial.openSplitViewPicker({ anchorTab: contextTab, toggleIfAlreadyOpen: false });
         }
@@ -823,7 +820,7 @@ export class MozaikaDebloatManager {
             this._lastContextLinkUrl ||
             this.win.gBrowser?.selectedBrowser?.currentURI?.spec;
           if (url) {
-            this.openLinkInSplitView(url, "right");
+            this.openLinkInSplitView(url, "auto");
           }
         },
         "resource://mozaika/src/browser/themes/shared/icons/split-view.svg"
@@ -896,7 +893,7 @@ export class MozaikaDebloatManager {
     }
   }
 
-  openLinkInSplitView(url, zone = "right") {
+  openLinkInSplitView(url, zone = "auto") {
     if (!url || !this.win.gBrowser) return null;
     if (this.spatial && typeof this.spatial.openLinkInSplitView === "function") {
       return this.spatial.openLinkInSplitView(url, zone);

@@ -875,12 +875,27 @@ export class MozaikaWallpaperEngine {
       size: nextConfig.size ?? nextConfig.wallpaperEffectSize ?? this._config.size,
       wind: nextConfig.wind ?? nextConfig.wallpaperEffectWind ?? this._config.wind,
     });
+    const prevConfig = this._config;
+    const prevIsDark = this._isDark;
     if (typeof nextConfig.isDark === "boolean") {
       this._isDark = nextConfig.isDark;
     }
 
-    const prevEffect = this._config.effect;
+    const prevEffect = prevConfig.effect;
+    const configUnchanged =
+      prevEffect === merged.effect &&
+      prevConfig.intensity === merged.intensity &&
+      prevConfig.size === merged.size &&
+      prevConfig.wind === merged.wind &&
+      prevIsDark === this._isDark;
     this._config = merged;
+
+    if (configUnchanged && merged.effect !== "none" && this._activeEffect) {
+      if (!this._reducedMotion && !this._doc?.hidden && !this._running) {
+        this._startLoop();
+      }
+      return this.getState();
+    }
 
     if (merged.effect === "none" || !this._registry.has(merged.effect)) {
       this._pauseLoop();

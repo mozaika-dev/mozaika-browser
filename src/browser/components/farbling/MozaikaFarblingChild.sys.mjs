@@ -86,33 +86,28 @@ function getConfigSync() {
   };
 }
 
-function logToRuntime(msg) {
-  try {
-    const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
-    file.initWithPath("E:\\B Projects\\mozaika\\mozaika-runtime.log");
-    const fos = Cc["@mozilla.org/network/file-output-stream;1"].createInstance(Ci.nsIFileOutputStream);
-    fos.init(file, 0x02 | 0x08 | 0x10, 0o666, 0);
-    const line = `[${new Date().toISOString()}] [FarblingChild] ${msg}\n`;
-    fos.write(line, line.length);
-    fos.close();
-  } catch (_) {}
-}
+function logToRuntime() {}
 
 export class MozaikaFarblingChild extends ActorChildBase {
   handleEvent(event) {
-    if (
-      event.type === "DOMWindowCreated" ||
-      event.type === "DOMContentLoaded" ||
-      event.type === "pageshow"
-    ) {
+    const t = event.type;
+    if (t === "DOMWindowCreated" || t === "DOMContentLoaded" || t === "pageshow") {
       this.injectFarblingSync();
-      return;
-    }
-    if (event.type === "click") {
+    } else if (t === "pagehide") {
+      this._reportEditable(false);
+    } else if (t === "focusin") {
+      const doc = this.document || this.contentWindow?.document || null;
+      let el = null;
+      try { el = event.composedPath?.()?.[0] || null; } catch (_) {}
+      this._reportEditable(this._isEditableEl(el || event.originalTarget || event.target, doc));
+    } else if (t === "focusout") {
+      const doc = this.document || this.contentWindow?.document || null;
+      this._reportEditable(Boolean(event.relatedTarget && this._isEditableEl(event.relatedTarget, doc)));
+    } else if (t === "blur") {
+      if (event.target === this.contentWindow || event.target === this.document) this._reportEditable(false);
+    } else if (t === "click") {
       this.handleContentClick(event);
-      return;
-    }
-    if (event.type === "keydown") {
+    } else if (t === "keydown") {
       this.handleContentKeyDown(event);
     }
   }
@@ -384,11 +379,43 @@ export class MozaikaFarblingChild extends ActorChildBase {
     } catch (_) {}
   }
 
-  handleContentKeyDown(event) {
-    if (!event || event.key !== "Escape") return;
+  _isEditableEl(el, doc) {
+    if (doc?.designMode === "on") return true;
+    let n = el || doc?.activeElement || null;
+    for (let i = 0; n && i < 12; i++) {
+      const sr = n.openOrClosedShadowRoot || n.shadowRoot;
+      if (sr?.activeElement && sr.activeElement !== n) n = sr.activeElement;
+      else break;
+    }
+    if (n?.nodeType === 3) n = n.parentElement || n.parentNode;
+    if (!n) return false;
+    if (n.ownerDocument?.designMode === "on" || n.isContentEditable) return true;
+    const tag = String(n.localName || n.tagName || "").toLowerCase();
+    if (tag === "textarea" || tag === "html:textarea") return !n.disabled;
+    if (tag === "input" || tag === "html:input") {
+      if (n.disabled) return false;
+      const ty = String(n.type || "text").toLowerCase();
+      return !/^(button|checkbox|radio|submit|reset|range|color|file|image|hidden)$/.test(ty);
+    }
     try {
-      this.sendAsyncMessage("MozaikaGlance:EscapeKey", {});
+      if (n.closest?.('[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"]')) return true;
     } catch (_) {}
+    return /^(textbox|searchbox|combobox|spinbutton)$/.test(String(n.getAttribute?.("role") || "").toLowerCase());
+  }
+
+  _reportEditable(val) {
+    const next = Boolean(val);
+    if (!next && this._lastEditable === false) return;
+    this._lastEditable = next;
+    let frameId = "frame";
+    try { frameId = String(this.browsingContext?.id ?? this.contentWindow?.location?.href ?? "frame"); } catch (_) {}
+    try { this.sendAsyncMessage("MozaikaFocus:EditableState", { frameId, isEditable: next }); } catch (_) {}
+  }
+
+  handleContentKeyDown(event) {
+    if (event?.key === "Escape") {
+      try { this.sendAsyncMessage("MozaikaGlance:EscapeKey", {}); } catch (_) {}
+    }
   }
 
   injectFarblingSync() {
@@ -396,13 +423,12 @@ export class MozaikaFarblingChild extends ActorChildBase {
     if (!win) return;
     if (win.__mozaika_farbling_injected) return;
 
-    // Skip internal browser schemes
+    // Skip internal and non-web/file schemes
     const href = String(win.location?.href || "");
     if (
-      href.startsWith("about:") ||
-      href.startsWith("chrome:") ||
-      href.startsWith("resource:") ||
-      href.startsWith("view-source:")
+      !href.startsWith("http://") &&
+      !href.startsWith("https://") &&
+      !href.startsWith("file://")
     ) {
       return;
     }
