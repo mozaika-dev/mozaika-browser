@@ -1,18 +1,18 @@
-# Graph Report - mozaika  (2026-12-16)
+# Graph Report - mozaika  (2026-12-17)
 
 ## Corpus Check
-- 54 files · ~478,571 words
+- 54 files · ~487,468 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 24 file(s) not represented in the graph (top: (none) 5, .bat 3, .mn 3)
 - WARNING: 24 of 102 files seen (24%) have no supported extractor and are missing from this graph entirely. It may look complete while representing only part of the codebase.
 
 ## Summary
-- 2714 nodes · 8417 edges · 101 communities (50 shown, 51 thin omitted)
+- 2743 nodes · 8558 edges · 104 communities (52 shown, 52 thin omitted)
 - Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 43 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `699fb94f`
+- Built from commit: `654e92d8`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -62,6 +62,7 @@
 - SidebarMainProto148
 - bootHomeScreen
 - package-windows.mjs
+- getActiveGridDimensions
 - MozaikaContextMenuManager
 - mozaika-wallpaper-engine.mjs
 - openContextMenu
@@ -69,11 +70,11 @@
 - build-launcher.mjs
 - copyTreeFiltered
 - README.md
-- getActiveGridDimensions
 - InstallerApp
 - renderCustomizeLibraryPanel
 - MozaikaOpenCanvasSplitManager
 - mozaika_setup.cpp
+- findNearestFreeSlot
 - bindGlobalUIEvents
 - tone
 - HitId
@@ -82,15 +83,16 @@
 - UIState
 - onSurface
 - ._injectOrUpdateVolume
+- attachPageDropHandlers
 - MockAudioNode
 - MozaikaVolumeParent.sys.mjs
 - MockHTMLMediaElement
 
 ## God Nodes (most connected - your core abstractions)
-1. `MozaikaOpenCanvasSplitManager` - 712 edges
+1. `MozaikaOpenCanvasSplitManager` - 734 edges
 2. `MozaikaPinAndPeekManager` - 173 edges
 3. `MozaikaPreferencesManager` - 86 edges
-4. `MozaikaThemeManager` - 72 edges
+4. `MozaikaThemeManager` - 74 edges
 5. `MozaikaFloatingSearch` - 71 edges
 6. `getArgb()` - 61 edges
 7. `constructor()` - 52 edges
@@ -99,19 +101,19 @@
 10. `InstallerApp` - 36 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `bootHomeScreen()` --calls--> `createWidgetManager()`  [EXTRACTED]
+  src/browser/components/newtab/mozaika-home.mjs → src/browser/components/newtab/mozaika-widgets.mjs
 - `applyTheme()` --calls--> `normalizeWallpaperEffectConfig()`  [EXTRACTED]
   src/browser/components/newtab/mozaika-home.mjs → src/browser/components/newtab/mozaika-wallpaper-engine.mjs
 - `renderCustomizeAppearancePanel()` --calls--> `normalizeWallpaperEffectConfig()`  [EXTRACTED]
   src/browser/components/newtab/mozaika-home.mjs → src/browser/components/newtab/mozaika-wallpaper-engine.mjs
 - `bootHomeScreen()` --calls--> `createWallpaperEngine()`  [EXTRACTED]
   src/browser/components/newtab/mozaika-home.mjs → src/browser/components/newtab/mozaika-wallpaper-engine.mjs
-- `bootHomeScreen()` --calls--> `createWidgetManager()`  [EXTRACTED]
-  src/browser/components/newtab/mozaika-home.mjs → src/browser/components/newtab/mozaika-widgets.mjs
 
 ## Import Cycles
 - None detected.
 
-## Communities (101 total, 51 thin omitted)
+## Communities (104 total, 52 thin omitted)
 
 ### Community 0 - "MaterialYouEngine.sys.mjs"
 Cohesion: 0.03
@@ -123,7 +125,7 @@ Nodes (49): altFEvent, catMozaika, chkCompactSidebar, contentCtxMenu, contentPee
 
 ### Community 7 - "MozaikaThemeManager"
 Cohesion: 0.07
-Nodes (26): applyThemeSnapshotToWindow(), _applyWin32ModeIconNow(), buildStartupThemeSnapshot(), cleanupDynamicWindowIcons(), getBrandIconModePref(), getBrandLogoUriForTheme(), _getWin32IconApi(), _getWin32ShellNotifyApi() (+18 more)
+Nodes (28): applyThemeSnapshotToWindow(), _applyWin32ModeIconNow(), buildStartupThemeSnapshot(), cleanupDynamicWindowIcons(), getBrandIconModePref(), getBrandLogoUriForTheme(), _getWin32IconApi(), _getWin32ShellNotifyApi() (+20 more)
 
 ### Community 8 - "FakeDOMRect110"
 Cohesion: 0.50
@@ -135,7 +137,7 @@ Nodes (56): constructor(), E(), Ee(), errorPaletteKeyColor(), getArgb(), gt(), H
 
 ### Community 10 - "mozaika-home.mjs"
 Cohesion: 0.08
-Nodes (43): appliedCssVarKeys, applyTheme(), applyThemeFromResponse(), bridge, closeCustomizeDrawer(), computeAnchoredPopoverLayout(), computeFallbackWheelColors(), computeResponsiveGridDimensions() (+35 more)
+Nodes (38): appliedCssVarKeys, applyTheme(), applyThemeFromResponse(), bridge, computeAnchoredPopoverLayout(), computeFallbackWheelColors(), computeResponsiveGridDimensions(), createHomeCheckSvg() (+30 more)
 
 ### Community 14 - "G"
 Cohesion: 0.22
@@ -155,7 +157,7 @@ Nodes (23): build_hybrid_ico(), build_squircle_polygon(), generate_all(), genera
 
 ### Community 19 - "mozaika-widgets.mjs"
 Cohesion: 0.06
-Nodes (39): ALL_GRID_SIZES, arrayBufferToBase64(), assembleSandboxedWidgetHtml(), buildDefaultsFromSchema(), buildSdkBootstrapScript(), BUILTIN_WIDGETS, CLOCK_VALID_FONTS, CLOCK_VALID_STYLES (+31 more)
+Nodes (40): ALL_GRID_SIZES, arrayBufferToBase64(), assembleSandboxedWidgetHtml(), buildDefaultsFromSchema(), buildSdkBootstrapScript(), BUILTIN_WIDGETS, CLOCK_VALID_FONTS, CLOCK_VALID_STYLES (+32 more)
 
 ### Community 20 - "mozaika_launcher.cpp"
 Cohesion: 0.13
@@ -234,12 +236,16 @@ Cohesion: 0.10
 Nodes (8): ACCENT_PRESETS, BACKDROP_PRESETS, FEATURE_ITEMS, LAYOUT_MODES, LAYOUT_POSITIONS, MozaikaSetupWizard, SETUP_STEPS, THEME_VARIANTS
 
 ### Community 63 - "bootHomeScreen"
-Cohesion: 0.16
-Nodes (22): bootHomeScreen(), buildFallbackTheme(), cacheDom(), canPlaceItem(), cloneItem(), collectHomeQuickAccessApps(), createDefaultHomeState(), deduplicatePageItemsPreservingPositions() (+14 more)
+Cohesion: 0.21
+Nodes (13): bootHomeScreen(), buildFallbackTheme(), cacheDom(), collectHomeQuickAccessApps(), ensureBridgeListeners(), fetchInitialStateWithRetry(), focusHomeSearch(), handleRemoveWidget() (+5 more)
 
 ### Community 66 - "package-windows.mjs"
 Cohesion: 0.06
 Nodes (31): appStage, coreDest, coreDistDir, coreFxExe, coreIni, coreMozExe, corePrefDir, __dirname (+23 more)
+
+### Community 67 - "getActiveGridDimensions"
+Cohesion: 0.17
+Nodes (19): applyWidgetElementGridPosition(), attachGridItemDragHandlers(), attachWidgetResizeHandlers(), computeGridMetricsForPage(), computeResizedGridBounds(), createSvgIcon(), ejectAppFromFolder(), ensureWidgetResizeObserver() (+11 more)
 
 ### Community 68 - "MozaikaContextMenuManager"
 Cohesion: 0.14
@@ -250,8 +256,8 @@ Cohesion: 0.09
 Nodes (24): buildSnowSprites(), clamp(), createOffscreenSprite(), createSnowfallEffect(), computeTargetCount(), ensureSprites(), reconcileCount(), spawnParticle() (+16 more)
 
 ### Community 70 - "openContextMenu"
-Cohesion: 0.20
-Nodes (22): addContextMenuItem(), buildAppTileElement(), buildFolderTileElement(), closeContextMenu(), closeFolderModal(), computeCellFromPointer(), computeLaunchPortalTransform(), createEl() (+14 more)
+Cohesion: 0.25
+Nodes (19): addContextMenuItem(), buildAppTileElement(), buildFolderTileElement(), closeContextMenu(), closeFolderModal(), computeLaunchPortalTransform(), createEl(), createFaviconImg() (+11 more)
 
 ### Community 72 - "makeEl149"
 Cohesion: 0.67
@@ -265,25 +271,25 @@ Nodes (11): cppFile, darkSrc, __dirname, __filename, icoPath, lightSrc, outExe, 
 Cohesion: 0.17
 Nodes (11): Building From Source (Windows), Commands, Credits & License, Download & Install (Windows x64), Keyboard Shortcuts, Known Limitations, Prerequisites, Reporting Bugs (+3 more)
 
-### Community 79 - "getActiveGridDimensions"
-Cohesion: 0.17
-Nodes (22): applyWidgetElementGridPosition(), attachGridItemDragHandlers(), attachPageDropHandlers(), attachWidgetResizeHandlers(), clearDragVisuals(), computeGridMetricsForPage(), computeResizedGridBounds(), createSvgIcon() (+14 more)
-
 ### Community 84 - "InstallerApp"
 Cohesion: 0.06
 Nodes (28): DrawAppIconAt(), InstallerApp, animPhase, createShortcuts, cs, dpiScale, errorText, hIconBig (+20 more)
 
 ### Community 85 - "renderCustomizeLibraryPanel"
-Cohesion: 0.20
-Nodes (19): addAppTileToHome(), addAppToFolder(), addWidgetToHome(), buildWidgetPreviewStage(), createFolderFromApps(), createNewFolderOnCurrentPage(), deriveFaviconFromUrl(), deriveTitleFromUrl() (+11 more)
+Cohesion: 0.33
+Nodes (10): addWidgetToHome(), buildWidgetPreviewStage(), closeCustomizeDrawer(), handleImportWidgetFiles(), normalizeHttpUrl(), parseSizeStr(), renderCustomizeDrawer(), renderCustomizeLibraryPanel() (+2 more)
 
 ### Community 87 - "mozaika_setup.cpp"
 Cohesion: 0.13
 Nodes (14): ComputeLayout(), DirectoryExists(), EnablePerMonitorDpi(), EnsureDirRecursive(), ExtractEmbeddedZip(), FileExists(), GetDefaultInstallDir(), GetSelfExePath() (+6 more)
 
+### Community 88 - "findNearestFreeSlot"
+Cohesion: 0.28
+Nodes (13): addAppToFolder(), canPlaceItem(), cloneItem(), createDefaultHomeState(), deduplicatePageItemsPreservingPositions(), deriveFaviconFromUrl(), deriveTitleFromUrl(), findNearestFreeSlot() (+5 more)
+
 ### Community 89 - "bindGlobalUIEvents"
-Cohesion: 0.23
-Nodes (19): addNewPage(), bindGlobalUIEvents(), clearEdgeFlipTimer(), flushPendingHomeStateSave(), goToPage(), persistHomeState(), renderGridAndFooter(), renderGridPages() (+11 more)
+Cohesion: 0.20
+Nodes (22): addAppTileToHome(), addNewPage(), bindGlobalUIEvents(), clearEdgeFlipTimer(), createNewFolderOnCurrentPage(), findFirstFreeSlotAcrossPages(), flushPendingHomeStateSave(), goToPage() (+14 more)
 
 ### Community 90 - "tone"
 Cohesion: 0.20
@@ -313,25 +319,29 @@ Nodes (4): background(), onBackground(), onSurface(), surface()
 Cohesion: 0.54
 Nodes (3): buildVolumeBootstrapScript(), clampVolume(), MozaikaVolumeChild
 
+### Community 100 - "attachPageDropHandlers"
+Cohesion: 0.24
+Nodes (12): attachPageDropHandlers(), clearDragVisuals(), computeCellFromPointer(), createFolderFromApps(), createGuideLayer(), detachDraggedSource(), dropDraggedItemOntoPage(), finalizeDropLayout() (+4 more)
+
 ## Knowledge Gaps
 - **42 isolated node(s):** `animPhase`, `createShortcuts`, `cs`, `dpiScale`, `errorText` (+37 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 657 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **51 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 660 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **52 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `MozaikaOpenCanvasSplitManager` connect `MozaikaOpenCanvasSplitManager` to `.isWorkspacesEnabled`, `.setPrefBool`, `.renderVerticalToolsTray`, `.scheduleTopbarHeightCSS`, `.getActiveSession`, `.isWorkspacesEnabled`, `.isVerticalTabsEnabled`, `.initFoldersController`, `.onSidebarCustomizeShown`, `SpatialTableManager.js`, `.onDragOver`, `.ensureSidebarDownloadBadgeDOM`, `.getFolderById`, `.initSidebarEnhancements`?**
+- **Why does `MozaikaOpenCanvasSplitManager` connect `MozaikaOpenCanvasSplitManager` to `.openFolderContextMenu`, `.renderWorkspacesBar`, `.renderVerticalToolsTray`, `.getActiveSession`, `.isWorkspacesEnabled`, `.initFoldersController`, `.getTabFolderId`, `SpatialTableManager.js`, `.getRectWithoutFlushing`, `.initFoldersController`, `.ensureSidebarDownloadBadgeDOM`, `.onDragOver`, `.init`, `.onSidebarCustomizeShown`, `.isVerticalTabsEnabled`?**
   _High betweenness centrality (0.073) - this node is a cross-community bridge._
 - **What connects `animPhase`, `createShortcuts`, `cs` to the rest of the system?**
   _42 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `MaterialYouEngine.sys.mjs` be split into smaller, more focused modules?**
   _Cohesion score 0.02702702702702703 - nodes in this community are weakly interconnected._
-- **Why does `MozaikaBirdsEyeManager` connect `MozaikaBirdsEyeManager` to `spatial-table.test.mjs`?**
-  _High betweenness centrality (0.011) - this node is a cross-community bridge._
+- **Why does `MozaikaThemeManager` connect `MozaikaThemeManager` to `spatial-table.test.mjs`?**
+  _High betweenness centrality (0.012) - this node is a cross-community bridge._
 - **Should `spatial-table.test.mjs` be split into smaller, more focused modules?**
-  _Cohesion score 0.00847457627118644 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.008368200836820083 - nodes in this community are weakly interconnected._
 - **Should `MozaikaFloatingSearch` be split into smaller, more focused modules?**
   _Cohesion score 0.08098591549295775 - nodes in this community are weakly interconnected._
-- **Should `MozaikaPreferencesManager` be split into smaller, more focused modules?**
-  _Cohesion score 0.08233092755947607 - nodes in this community are weakly interconnected._
+- **Should `.renderVerticalToolsTray` be split into smaller, more focused modules?**
+  _Cohesion score 0.11616161616161616 - nodes in this community are weakly interconnected._

@@ -482,16 +482,16 @@
       return this.addCustomEssentialApp({ url, title });
     }
 
-    openAppDrawerPopover() {
-      return this.openDrawerPopover();
+    openAppDrawerPopover(options = {}) {
+      return this.openDrawerPopover(options);
     }
 
     closeAppDrawerPopover() {
       return this.closeDrawerPopover();
     }
 
-    toggleAppDrawerPopover() {
-      return this.toggleDrawerPopover();
+    toggleAppDrawerPopover(options = {}) {
+      return this.toggleDrawerPopover(options);
     }
 
     destroy() {
@@ -1462,11 +1462,6 @@
       if (tab && !tab.closing) {
         const wasDiscarded = !tab.linkedPanel || tab.hasAttribute?.("discarded");
         this._hibernatingTabs.delete(tab);
-        if (wasDiscarded && typeof this.win.gBrowser.insertBrowser === "function" && !tab.linkedPanel) {
-          try {
-            this.win.gBrowser.insertBrowser(tab);
-          } catch (_) {}
-        }
         const spatial = this.win.gMozaikaSpatial;
         const activeSession = spatial?.getActiveSession?.();
         const mirror = tab._mozaikaMirrorTab;
@@ -1474,14 +1469,30 @@
           (mirror ? spatial?.getSessionForTab?.(mirror) : null) ||
           spatial?.getSessionForTab?.(tab) ||
           null;
+        const ensureInsertedForSplit = () => {
+          if (wasDiscarded && typeof this.win.gBrowser.insertBrowser === "function" && !tab.linkedPanel) {
+            try {
+              this.win.gBrowser.insertBrowser(tab);
+            } catch (_) {}
+          }
+        };
         if (activeSession && (activeSession.tabs.includes(tab) || (mirror && activeSession.tabs.includes(mirror)))) {
+          ensureInsertedForSplit();
           const target = (mirror && activeSession.tabs.includes(mirror)) ? mirror : tab;
           spatial.focusTabInSession(activeSession, target, { animate: true });
         } else if (ownedSession && ownedSession.tabs?.length >= 2) {
+          ensureInsertedForSplit();
           const target = (mirror && ownedSession.tabs.includes(mirror)) ? mirror : tab;
           spatial.focusTabInSession(ownedSession, target, { animate: true });
         } else {
+          // Select first so Firefox's native selection pipeline (getRelatedElement -> insertBrowser ->
+          // SessionStore foreground restore -> AsyncTabSwitcher) runs in native order.
           this.win.gBrowser.selectedTab = tab;
+          if (!tab.linkedPanel && typeof this.win.gBrowser.insertBrowser === "function") {
+            try {
+              this.win.gBrowser.insertBrowser(tab);
+            } catch (_) {}
+          }
         }
         this.renderEssentialsDock();
         if (this._drawerOpen) this.renderDrawerContent();
@@ -2405,12 +2416,27 @@
           this.hibernateEssentialApp(closeId);
         });
 
-        // Static Icon Rail live preview on hover (app title + domain above live thumbnail canvas)
+        // Static Icon Rail live preview + speculative compositor warmup on hover for loaded tiles
         if (containerEl?.id === "mozaika-essentials-dock") {
           tile.addEventListener("mouseenter", () => {
             const spatial = this.win.gMozaikaSpatial;
-            if (!spatial?.isAnyAxisStaticRail?.()) return;
             const app = this.apps.find((a) => a.id === appId);
+            if (app) {
+              const liveTab = this.findTabForApp(app);
+              const isUnloaded = Boolean(
+                !liveTab ||
+                  !liveTab.linkedPanel ||
+                  liveTab.hasAttribute?.("pending") ||
+                  liveTab.getAttribute?.("discarded") === "true" ||
+                  spatial?.isTabUnloaded?.(liveTab)
+              );
+              if (!isUnloaded && liveTab !== this.win.gBrowser?.selectedTab) {
+                try {
+                  this.win.gBrowser?.warmupTab?.(liveTab);
+                } catch (_) {}
+              }
+            }
+            if (!spatial?.isAnyAxisStaticRail?.()) return;
             if (app) spatial.showRailAppPreview?.(app, tile);
           });
           tile.addEventListener("mouseleave", () => {
@@ -2559,7 +2585,7 @@
       return pop;
     }
 
-    openDrawerPopover() {
+    openDrawerPopover({ fromKeyboard = false } = {}) {
       this.closeContextMenu();
       this.closeEditorPopover();
       this.win.gMozaikaSpatial?.closeFolderContextMenu?.();
@@ -2586,6 +2612,7 @@
       this.drawerSelectedAppId = null;
       pop.hidden = false;
       pop.removeAttribute("hidden");
+      pop.setAttribute("data-open-source", fromKeyboard ? "keyboard" : "pointer");
       pop.setAttribute("open", "true");
       pop.setAttribute("data-letter-picker", "false");
       pop.setAttribute("tabindex", "-1");
@@ -2627,9 +2654,9 @@
       }
     }
 
-    toggleDrawerPopover() {
+    toggleDrawerPopover({ fromKeyboard = false } = {}) {
       if (this._drawerOpen) this.closeDrawerPopover();
-      else this.openDrawerPopover();
+      else this.openDrawerPopover({ fromKeyboard });
     }
 
     scrollToLetter(letter) {
@@ -3584,6 +3611,7 @@
       this._editorOpen = true;
       pop.hidden = false;
       pop.removeAttribute("hidden");
+      pop.setAttribute("data-open-source", "pointer");
       pop.setAttribute("open", "true");
       this.lockCompactSidebarOpen(true);
 
@@ -6300,7 +6328,7 @@
         event._mozaikaHandled = true;
         event.preventDefault();
         event.stopPropagation();
-        this.toggleDrawerPopover();
+        this.toggleDrawerPopover({ fromKeyboard: true });
         return;
       }
 

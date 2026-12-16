@@ -6920,6 +6920,24 @@ ${m3VarDecls}
               </div>
             </div>
 
+            <div class="mozaika-pref-section" id="mozaika-pref-split-vscreen-group">
+              <div class="mozaika-pref-section-title">Virtual screen scaling</div>
+              <div class="mozaika-pref-segmented-group">
+                <div class="mozaika-pref-segmented-item">
+                  <div class="mozaika-pref-item-center">
+                    <div class="mozaika-pref-item-title">Virtual Screen by default</div>
+                    <div class="mozaika-pref-item-subtitle">Keep full desktop viewport dimensions and scale split panes proportionally without stretching</div>
+                  </div>
+                  <div class="mozaika-pref-item-trailing">
+                    <label class="mozaika-toggle">
+                      <input type="checkbox" id="mozaika-pref-split-vscreen-default" />
+                      <span class="mozaika-toggle-track"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div class="mozaika-pref-section" id="mozaika-pref-split-group">
               <div class="mozaika-pref-section-title">Canvas actions</div>
               <div class="mozaika-pref-segmented-group">
@@ -8002,7 +8020,7 @@ ${m3VarDecls}
       // Per-Space Theme Scope Selector & Toggle
       const selThemeSpace = prefDoc.getElementById("mozaika-pref-theme-space-select");
       bindEvt(selThemeSpace, "change", () => {
-        prefDoc._mozaikaSelectedThemeWsId = selThemeSpace.value || "ws-default";
+        prefDoc._mozaikaUserSelectedThemeWsId = selThemeSpace.value || "ws-default";
         this.syncPaneControls(prefDoc);
       });
 
@@ -8107,7 +8125,7 @@ ${m3VarDecls}
             const theme = this.getTheme();
             const targetOpt = this._getThemeMutationTargetOpt(prefDoc, theme);
             const effState = this._getThemeViewState(prefDoc, theme);
-            const keepSource = Boolean(effState && effState.source === "accent");
+            const keepSource = Boolean(effState && effState.source !== "wallpaper");
             try {
               const canvas = this.win.document.createElement("canvas");
               canvas.width = 128;
@@ -8846,6 +8864,17 @@ ${m3VarDecls}
         });
       });
 
+      bindEvt(prefDoc.getElementById("mozaika-pref-split-vscreen-default"), "change", (e) => {
+        const enabled = Boolean(e.target?.checked);
+        const spatial = this.getSpatial();
+        if (spatial?.setVirtualScreenDefaultEnabled) {
+          spatial.setVirtualScreenDefaultEnabled(enabled, { silent: true });
+        } else if (typeof Services !== "undefined" && Services.prefs) {
+          Services.prefs.setBoolPref("mozaika.splitView.virtualScreenDefault", enabled);
+        }
+        this.syncPaneControls(prefDoc);
+      });
+
       bindEvt(prefDoc.getElementById("mozaika-pref-action-split"), "click", () => {
         this.getSpatial()?.addTabToSplitOrCreate();
       });
@@ -9195,7 +9224,7 @@ ${m3VarDecls}
       const spatial = this.getSpatial();
       const wsList = Array.isArray(spatial?.getWorkspaces?.()) ? spatial.getWorkspaces() : [];
       const activeWsId = spatial?.getActiveWorkspaceId?.() || "ws-default";
-      const stored = prefDoc?._mozaikaSelectedThemeWsId;
+      const stored = prefDoc?._mozaikaUserSelectedThemeWsId;
       if (stored && (stored === "ws-default" || wsList.some((w) => w && w.id === stored))) {
         return stored;
       }
@@ -9274,7 +9303,6 @@ ${m3VarDecls}
 
       if (theme) {
         const selectedWsId = this.getSelectedThemeWorkspaceId(prefDoc);
-        if (prefDoc) prefDoc._mozaikaSelectedThemeWsId = selectedWsId;
         const wsList = Array.isArray(spatial?.getWorkspaces?.()) ? spatial.getWorkspaces() : [];
         const selThemeSpace = prefDoc.getElementById("mozaika-pref-theme-space-select");
         if (selThemeSpace) {
@@ -9331,7 +9359,7 @@ ${m3VarDecls}
         const viewTheme = this._getThemeViewState(prefDoc, theme) || theme;
         const isFx = viewTheme.mode === "firefox";
         const isWp = !isFx && viewTheme.source === "wallpaper";
-        const isAcc = !isFx && viewTheme.source === "accent";
+        const isAcc = !isFx && viewTheme.source !== "wallpaper";
 
         // Toggles: Use wallpaper colors & Use Firefox theme
         const chkUseWpColors = prefDoc.getElementById("mozaika-pref-use-wp-colors");
@@ -9653,7 +9681,7 @@ ${m3VarDecls}
               if (this._destroyed) return;
               const activeTheme = this.getTheme();
               const effState = this._getThemeViewState(prefDoc, activeTheme);
-              const keepSource = Boolean(effState && effState.source === "accent");
+              const keepSource = Boolean(effState && effState.source !== "wallpaper");
               const targetOpt = this._getThemeMutationTargetOpt(prefDoc, activeTheme);
               activeTheme?.setWallpaper(w.id, { keepSource, ...(targetOpt || {}) });
               this.syncPaneControls(prefDoc);
@@ -10175,6 +10203,16 @@ ${m3VarDecls}
         btn.classList?.toggle?.("active", active);
         btn.setAttribute?.("aria-pressed", active ? "true" : "false");
       });
+
+      const chkVScreenDefault = prefDoc.getElementById("mozaika-pref-split-vscreen-default");
+      if (chkVScreenDefault) {
+        const vsDefault = spatial?.isVirtualScreenDefaultEnabled
+          ? spatial.isVirtualScreenDefaultEnabled()
+          : (typeof Services !== "undefined" && Services.prefs
+              ? Services.prefs.getBoolPref("mozaika.splitView.virtualScreenDefault", false)
+              : false);
+        chkVScreenDefault.checked = Boolean(vsDefault);
+      }
 
       const chkDebloat = prefDoc.getElementById("mozaika-pref-debloat-enabled");
       if (chkDebloat && debloat) {

@@ -1532,14 +1532,11 @@ export class MozaikaBirdsEyeManager {
     return false;
   }
 
-  openOverview() {
+  openOverview({ fromKeyboard = false } = {}) {
     const overlay = this.ensureOverviewDOM();
     if (!overlay) return;
 
     const activeTab = this.win.gBrowser?.selectedTab;
-    if (activeTab) {
-      this.captureTabThumbnail(activeTab);
-    }
 
     this._isOpen = true;
     this._filterQuery = "";
@@ -1554,11 +1551,24 @@ export class MozaikaBirdsEyeManager {
     const curIdx = activeTab ? activeTabs.indexOf(activeTab) : 0;
     this._selectedIndex = Math.max(0, curIdx);
 
+    overlay.setAttribute("data-open-source", fromKeyboard ? "keyboard" : "pointer");
     this.renderContainers();
     overlay.classList.add("open");
     overlay.setAttribute("data-open", "true");
     this.doc.getElementById("mozaika-toolbar-overview-btn")?.setAttribute("data-active", "true");
     searchInput?.focus?.();
+
+    if (activeTab) {
+      if (typeof this.win?.requestAnimationFrame === "function") {
+        this.win.requestAnimationFrame(() => {
+          if (this._isOpen) {
+            this.captureTabThumbnail(activeTab);
+          }
+        });
+      } else {
+        this.captureTabThumbnail(activeTab);
+      }
+    }
   }
 
   closeOverview() {
@@ -1576,8 +1586,8 @@ export class MozaikaBirdsEyeManager {
     this._isOpen = false;
   }
 
-  toggleOverview() {
+  toggleOverview({ fromKeyboard = false } = {}) {
     if (this._isOpen) this.closeOverview();
-    else this.openOverview();
+    else this.openOverview({ fromKeyboard });
   }
 }

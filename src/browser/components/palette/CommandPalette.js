@@ -2677,7 +2677,7 @@
       }
     }
 
-    open(prefill = "") {
+    open(prefill = "", { fromKeyboard = true } = {}) {
       const overlay = this.doc.getElementById("mozaika-cmd-palette-overlay");
       const input = this.doc.getElementById("mozaika-palette-input");
       if (!overlay) return;
@@ -2696,6 +2696,7 @@
         this.handleInputChange(prefill);
       }
       this.refreshQuickHubData();
+      overlay.setAttribute("data-open-source", fromKeyboard ? "keyboard" : "pointer");
       overlay.hidden = false;
       overlay.removeAttribute("hidden");
       overlay.classList.add("open");
@@ -2728,9 +2729,9 @@
       }
     }
 
-    toggle() {
+    toggle({ fromKeyboard = true } = {}) {
       if (this.isOpen) this.close();
-      else this.open();
+      else this.open("", { fromKeyboard });
     }
 
     onPaste(event) {

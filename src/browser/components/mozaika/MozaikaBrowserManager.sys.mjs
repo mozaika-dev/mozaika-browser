@@ -993,6 +993,7 @@ export const MozaikaBrowserManager = {
         ["mozaika.toolbar.showSplit", false],
         ["mozaika.toolbar.showBirdseye", false],
         ["mozaika.tabs.openBeforeUnloaded", false],
+        ["mozaika.splitView.virtualScreenDefault", false],
       ]) {
         if (defBranch.getPrefType(prefName) === Services.prefs.PREF_INVALID) {
           defBranch.setBoolPref(prefName, defaultVal);

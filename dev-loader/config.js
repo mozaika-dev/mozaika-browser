@@ -297,6 +297,13 @@ try {
     defBranch.setBoolPref("mozaika.workspaces.scrollWheel", true);
     defBranch.setBoolPref("browser.tabs.closeWindowWithLastTab", false);
     defBranch.setBoolPref("browser.ctrlTab.sortByRecentlyUsed", true);
+    // Keep stock tabCacheSize=0 for AsyncTabSwitcher stability; keep safe hover warmup & 0ms chrome UI delays
+    defBranch.setIntPref("browser.tabs.remote.tabCacheSize", 0);
+    defBranch.setBoolPref("browser.tabs.remote.warmup.enabled", true);
+    defBranch.setIntPref("ui.submenuDelay", 0);
+    defBranch.setIntPref("ui.tooltipDelay", 300);
+    defBranch.setIntPref("nglayout.initialpaint.delay", 0);
+    defBranch.setIntPref("nglayout.initialpaint.delay_in_oopif", 0);
   } catch (prefErr) {
     writeMozaikaLog("Pref warning: " + prefErr);
   }

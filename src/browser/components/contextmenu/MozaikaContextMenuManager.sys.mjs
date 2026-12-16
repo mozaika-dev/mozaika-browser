@@ -733,10 +733,14 @@ export class MozaikaContextMenuManager {
     const catalogMap = this.getCatalogMap(key);
     const { moreSep, moreBtn, custBtn } = this.ensureManagedFooterElements(key, popup);
 
-    // 1. Clean old dynamic section separators & reset fold markers
-    for (const child of Array.from(popup.children || [])) {
+    // 1. Snapshot current children + reuse pooled dynamic separators instead of recreating them
+    const rawChildren = Array.from(popup.children || []);
+    const reusableSeps = [];
+    const byId = new Map();
+    const allDomChildren = [];
+    for (const child of rawChildren) {
       if (child.getAttribute?.("data-mozaika-ctx-sep") === "true") {
-        child.remove?.();
+        reusableSeps.push(child);
         continue;
       }
       child.removeAttribute?.("mozaika-ctx-folded");
@@ -745,12 +749,7 @@ export class MozaikaContextMenuManager {
       if (tag === "menuseparator" && child.getAttribute?.("data-mozaika-ctx-managed") !== "true") {
         child.setAttribute?.("mozaika-ctx-native-sep", "true");
       }
-    }
-
-    // Build lookup of every DOM node currently in this popup by id
-    const byId = new Map();
-    const allDomChildren = Array.from(popup.children || []);
-    for (const child of allDomChildren) {
+      allDomChildren.push(child);
       if (child.id) byId.set(child.id, child);
     }
 
@@ -811,29 +810,41 @@ export class MozaikaContextMenuManager {
     );
     this._expanded[key] = effectiveExpanded;
 
-    const makeSectionSep = () => {
+    let sepPoolIdx = 0;
+    const takeSectionSep = () => {
+      if (sepPoolIdx < reusableSeps.length) {
+        return reusableSeps[sepPoolIdx++];
+      }
       const sep = this.createXULEl("menuseparator");
       sep.className = "mozaika-ctx-section-sep";
       sep.setAttribute("data-mozaika-ctx-sep", "true");
       return sep;
     };
 
-    // 2. Append Primary sections in exact order with clean separators ONLY between visible sections
+    // 2. Build ordered target list in memory first (zero live DOM moves during assembly)
+    const orderedNodes = [];
+    const placedNodes = new Set();
     let hasVisibleBefore = false;
 
-    const appendGroup = (nodes, foldNodes = false) => {
+    const queueGroup = (nodes, foldNodes = false, markExpanded = false) => {
       if (!nodes || nodes.length === 0) return;
       const visibleCount = countVisible(nodes);
       if (visibleCount > 0 && hasVisibleBefore && !foldNodes) {
-        popup.appendChild(makeSectionSep());
+        const sep = takeSectionSep();
+        orderedNodes.push(sep);
+        placedNodes.add(sep);
       }
       for (const el of nodes) {
+        if (markExpanded) {
+          el.setAttribute?.("mozaika-ctx-expanded-item", "true");
+        }
         if (foldNodes) {
           el.setAttribute?.("mozaika-ctx-folded", "true");
         } else {
           el.removeAttribute?.("mozaika-ctx-folded");
         }
-        popup.appendChild(el);
+        orderedNodes.push(el);
+        placedNodes.add(el);
       }
       if (visibleCount > 0 && !foldNodes) {
         hasVisibleBefore = true;
@@ -841,30 +852,27 @@ export class MozaikaContextMenuManager {
     };
 
     if (spellSuggestionNodes.length > 0) {
-      appendGroup(spellSuggestionNodes, false);
+      queueGroup(spellSuggestionNodes, false, false);
     }
 
     for (const g of primaryGroups) {
-      appendGroup(g.nodes, false);
+      queueGroup(g.nodes, false, false);
     }
 
     if (extensionNodes.length > 0) {
-      appendGroup(extensionNodes, false);
+      queueGroup(extensionNodes, false, false);
     }
 
-    // 3. Append Expanded sections (folded while collapsed; revealed with clean section separators when expanded)
+    // 3. Queue Expanded sections (folded while collapsed; revealed with clean section separators when expanded)
     const shouldShowMoreToggle = expandedVisibleCount > 0;
 
     if (effectiveExpanded) {
       for (const g of expandedGroups) {
-        for (const el of g.nodes) {
-          el.setAttribute?.("mozaika-ctx-expanded-item", "true");
-        }
-        appendGroup(g.nodes, false);
+        queueGroup(g.nodes, false, true);
       }
     } else {
       for (const g of expandedGroups) {
-        appendGroup(g.nodes, true);
+        queueGroup(g.nodes, true, false);
       }
     }
 
@@ -874,7 +882,6 @@ export class MozaikaContextMenuManager {
         moreSep.hidden = false;
         moreSep.removeAttribute?.("hidden");
         moreSep.removeAttribute?.("mozaika-ctx-folded");
-        popup.appendChild(moreSep);
       } else {
         moreSep.hidden = true;
         moreSep.setAttribute?.("hidden", "true");
@@ -884,12 +891,10 @@ export class MozaikaContextMenuManager {
         custBtn.hidden = false;
         custBtn.removeAttribute?.("hidden");
         custBtn.removeAttribute?.("mozaika-ctx-folded");
-        popup.appendChild(custBtn);
       } else {
         custBtn.hidden = true;
         custBtn.setAttribute?.("hidden", "true");
         custBtn.setAttribute?.("mozaika-ctx-folded", "true");
-        popup.appendChild(custBtn);
       }
 
       moreBtn.hidden = false;
@@ -900,7 +905,10 @@ export class MozaikaContextMenuManager {
         "label",
         effectiveExpanded ? "Show less" : `More options (${expandedVisibleCount})`
       );
-      popup.appendChild(moreBtn);
+      orderedNodes.push(moreSep, custBtn, moreBtn);
+      placedNodes.add(moreSep);
+      placedNodes.add(custBtn);
+      placedNodes.add(moreBtn);
     } else {
       moreSep.hidden = true;
       moreSep.setAttribute?.("hidden", "true");
@@ -908,9 +916,52 @@ export class MozaikaContextMenuManager {
       custBtn.setAttribute?.("hidden", "true");
       moreBtn.hidden = true;
       moreBtn.setAttribute?.("hidden", "true");
-      popup.appendChild(moreSep);
-      popup.appendChild(custBtn);
-      popup.appendChild(moreBtn);
+      orderedNodes.push(moreSep, custBtn, moreBtn);
+      placedNodes.add(moreSep);
+      placedNodes.add(custBtn);
+      placedNodes.add(moreBtn);
+    }
+
+    // Remove unused old section separators
+    for (let i = sepPoolIdx; i < reusableSeps.length; i++) {
+      reusableSeps[i].remove?.();
+    }
+
+    // Keep any unmanaged native elements (like untouched menuseparators) in place unless reordered
+    const currentAfterSepCleanup = Array.from(popup.children || []);
+    const tailOrder = orderedNodes.filter((el) => el != null);
+    let alreadyInOrder = currentAfterSepCleanup.length >= tailOrder.length;
+    if (alreadyInOrder) {
+      const offset = currentAfterSepCleanup.length - tailOrder.length;
+      for (let i = 0; i < tailOrder.length; i++) {
+        if (currentAfterSepCleanup[offset + i] !== tailOrder[i]) {
+          alreadyInOrder = false;
+          break;
+        }
+      }
+      // Also ensure no managed element precedes the trailing ordered block
+      if (alreadyInOrder) {
+        for (let i = 0; i < offset; i++) {
+          if (placedNodes.has(currentAfterSepCleanup[i])) {
+            alreadyInOrder = false;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!alreadyInOrder) {
+      const frag = typeof this.doc.createDocumentFragment === "function" ? this.doc.createDocumentFragment() : null;
+      if (frag && typeof frag.appendChild === "function") {
+        for (const el of tailOrder) {
+          frag.appendChild(el);
+        }
+        popup.appendChild(frag);
+      } else {
+        for (const el of tailOrder) {
+          popup.appendChild(el);
+        }
+      }
     }
 
     if (effectiveExpanded) {
