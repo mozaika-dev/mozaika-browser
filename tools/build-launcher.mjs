@@ -22,12 +22,16 @@ console.log("===================================================================
 
 // 1. Verify Branding & Icon Assets (sync from source-dark.jpg / source-light.jpg when newer)
 const icoPath = path.join(repoRoot, "branding", "mozaika.ico");
+const privateIcoPath = path.join(repoRoot, "branding", "mozaika-private.ico");
 const darkSrc = path.join(repoRoot, "branding", "source-dark.jpg");
 const lightSrc = path.join(repoRoot, "branding", "source-light.jpg");
+const privateSrc = path.join(repoRoot, "branding", "source-private.jpg");
 const needsIconGen =
   !fs.existsSync(icoPath) ||
+  (fs.existsSync(privateSrc) && !fs.existsSync(privateIcoPath)) ||
   (fs.existsSync(darkSrc) && fs.statSync(darkSrc).mtimeMs > fs.statSync(icoPath).mtimeMs) ||
-  (fs.existsSync(lightSrc) && fs.statSync(lightSrc).mtimeMs > fs.statSync(icoPath).mtimeMs);
+  (fs.existsSync(lightSrc) && fs.statSync(lightSrc).mtimeMs > fs.statSync(icoPath).mtimeMs) ||
+  (fs.existsSync(privateSrc) && fs.existsSync(privateIcoPath) && fs.statSync(privateSrc).mtimeMs > fs.statSync(privateIcoPath).mtimeMs);
 if (needsIconGen) {
   console.log("[1/4] Generating branding assets from icon master...");
   execSync("python tools/generate-icon.py", { cwd: repoRoot, stdio: "inherit" });
@@ -61,8 +65,16 @@ if (fs.existsSync(runtimeDir)) {
   if (fs.existsSync(fxExe)) {
     try {
       fs.copyFileSync(fxExe, mozExe);
+      const privArg = fs.existsSync(privateIcoPath) ? ` "${privateIcoPath}"` : "";
       for (const binPath of [mozExe, fxExe]) {
-        execSync(`python tools/patch-runtime-icon.py "${binPath}" "${icoPath}"`, {
+        execSync(`python tools/patch-runtime-icon.py "${binPath}" "${icoPath}"${privArg}`, {
+          cwd: repoRoot,
+          stdio: "inherit",
+        });
+      }
+      const privExe = path.join(runtimeDir, "private_browsing.exe");
+      if (fs.existsSync(privExe) && fs.existsSync(privateIcoPath)) {
+        execSync(`python tools/patch-runtime-icon.py "${privExe}" "${privateIcoPath}" "${privateIcoPath}"`, {
           cwd: repoRoot,
           stdio: "inherit",
         });

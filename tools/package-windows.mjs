@@ -74,8 +74,17 @@ const coreFxExe = path.join(coreDest, "firefox.exe");
 const coreMozExe = path.join(coreDest, "mozaika.exe");
 if (fs.existsSync(coreFxExe)) {
   fs.copyFileSync(coreFxExe, coreMozExe);
+  const privateIcoPath = path.join(repoRoot, "branding", "mozaika-private.ico");
+  const privArg = fs.existsSync(privateIcoPath) ? ` "${privateIcoPath}"` : "";
   for (const bin of [coreMozExe, coreFxExe]) {
-    execSync(`python tools/patch-runtime-icon.py "${bin}" "${icoPath}"`, {
+    execSync(`python tools/patch-runtime-icon.py "${bin}" "${icoPath}"${privArg}`, {
+      cwd: repoRoot,
+      stdio: "inherit",
+    });
+  }
+  const corePrivExe = path.join(coreDir, "private_browsing.exe");
+  if (fs.existsSync(corePrivExe) && fs.existsSync(privateIcoPath)) {
+    execSync(`python tools/patch-runtime-icon.py "${corePrivExe}" "${privateIcoPath}" "${privateIcoPath}"`, {
       cwd: repoRoot,
       stdio: "inherit",
     });

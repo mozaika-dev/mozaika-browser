@@ -806,6 +806,29 @@ export class MozaikaDebloatManager {
     }
   }
 
+  getContextLinkUrl() {
+    const ctx = this.win?.gContextMenu;
+    if (!ctx || ctx.onLink === false) return "";
+    const raw = typeof ctx.linkURL === "string" ? ctx.linkURL.trim() : "";
+    if (!raw || raw === "#") return "";
+    const lower = raw.toLowerCase();
+    if (
+      lower.startsWith("javascript:") ||
+      lower.startsWith("mailto:") ||
+      lower.startsWith("tel:")
+    ) {
+      return "";
+    }
+    return raw;
+  }
+
+  resolveCommandLinkUrl() {
+    if (this.win?.gContextMenu) {
+      return this.getContextLinkUrl();
+    }
+    return this._lastContextLinkUrl || "";
+  }
+
   setupNativeContentContextMenu() {
     const contentMenu = this.doc.getElementById("contentAreaContextMenu");
     if (!contentMenu) return;
@@ -815,10 +838,7 @@ export class MozaikaDebloatManager {
         "mozaika-contentctx-split-link",
         "Open Link in Split View",
         () => {
-          const url =
-            this.win.gContextMenu?.linkURL ||
-            this._lastContextLinkUrl ||
-            this.win.gBrowser?.selectedBrowser?.currentURI?.spec;
+          const url = this.resolveCommandLinkUrl();
           if (url) {
             this.openLinkInSplitView(url, "auto");
           }
@@ -828,18 +848,22 @@ export class MozaikaDebloatManager {
 
       const peekLinkItem = this.createMenuItem(
         "mozaika-contentctx-peek-link",
-        "Peek Link in Floating Preview (Alt+P)",
+        "Glance Link in Floating Preview (Alt+Click)",
         () => {
-          const url =
-            this.win.gContextMenu?.linkURL ||
-            this._lastContextLinkUrl ||
-            this.win.gBrowser?.selectedBrowser?.currentURI?.spec;
-          this.win.gMozaikaPinPeek?.openPeek(url);
+          const url = this.resolveCommandLinkUrl();
+          if (url) {
+            this.win.gMozaikaPinPeek?.openPeek(url);
+          }
         },
         "resource://mozaika/src/browser/themes/shared/icons/glance.svg"
       );
 
       const sep = this.createMenuSeparator("mozaika-contentctx-sep");
+
+      for (const el of [splitLinkItem, peekLinkItem, sep]) {
+        el.hidden = true;
+        el.setAttribute("hidden", "true");
+      }
 
       if (typeof contentMenu.prepend === "function") {
         contentMenu.prepend(sep);
@@ -856,7 +880,11 @@ export class MozaikaDebloatManager {
     contentMenu.addEventListener("popupshowing", this._boundContentMenuShowing);
   }
 
-  onContentContextMenuShowing() {
+  onContentContextMenuShowing(event) {
+    if (event?.target && event.target.id && event.target.id !== "contentAreaContextMenu") {
+      return;
+    }
+
     if (this.enabled) {
       for (const id of this.BLOAT_CONTENT_MENU_IDS) {
         const el = this.doc.getElementById(id);
@@ -873,24 +901,34 @@ export class MozaikaDebloatManager {
       stockOpenSplit.setAttribute("hidden", "true");
     }
 
-    const linkUrl = this.win.gContextMenu?.linkURL || "";
-    if (linkUrl) {
-      this._lastContextLinkUrl = linkUrl;
-    }
+    const linkUrl = this.getContextLinkUrl();
+    this._lastContextLinkUrl = linkUrl;
+    const hasLink = Boolean(linkUrl);
+
+    const setLinkItemVisibility = (el, visible) => {
+      if (!el) return;
+      el.hidden = !visible;
+      if (visible) {
+        el.removeAttribute("hidden");
+      } else {
+        el.setAttribute("hidden", "true");
+      }
+    };
+
     const splitLinkItem = this.doc.getElementById("mozaika-contentctx-split-link");
-    if (splitLinkItem) {
-      splitLinkItem.setAttribute(
-        "label",
-        linkUrl ? "Open Link in Split View" : "Split Current Page (Alt+V)"
-      );
+    setLinkItemVisibility(splitLinkItem, hasLink);
+    if (splitLinkItem && hasLink) {
+      splitLinkItem.setAttribute("label", "Open Link in Split View");
     }
+
     const peekLinkItem = this.doc.getElementById("mozaika-contentctx-peek-link");
-    if (peekLinkItem) {
-      peekLinkItem.setAttribute(
-        "label",
-        linkUrl ? "Glance Link in Floating Preview (Alt+Click)" : "Glance Current Page (Alt+P)"
-      );
+    setLinkItemVisibility(peekLinkItem, hasLink);
+    if (peekLinkItem && hasLink) {
+      peekLinkItem.setAttribute("label", "Glance Link in Floating Preview (Alt+Click)");
     }
+
+    const sep = this.doc.getElementById("mozaika-contentctx-sep");
+    setLinkItemVisibility(sep, hasLink);
   }
 
   openLinkInSplitView(url, zone = "auto") {

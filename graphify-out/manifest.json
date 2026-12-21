@@ -1,8 +1,8 @@
 {
   "dev-loader/config.js": {
-    "mtime": 1797446833.6392322,
-    "seen": 1797446987.0731275,
-    "ast_hash": "d30866ec5c58b4bef1fde64b7e441fd9",
+    "mtime": 1797896586.4719138,
+    "seen": 1797896801.4414687,
+    "ast_hash": "612bbda717de124ecb5e34e1d1e10c5e",
     "semantic_hash": ""
   },
   "dev-loader/install-mozaika-dev.ps1": {
@@ -66,9 +66,9 @@
     "semantic_hash": ""
   },
   "src/browser/components/mozaika/MozaikaBrowserManager.sys.mjs": {
-    "mtime": 1797435669.416264,
-    "seen": 1797436007.1228223,
-    "ast_hash": "405ad4dd8305231ea369a20160085d3a",
+    "mtime": 1797896586.509531,
+    "seen": 1797896801.4414687,
+    "ast_hash": "9d88c72f502e8f943b4093f8b43cafc7",
     "semantic_hash": ""
   },
   "src/browser/components/newtab/MozaikaNewTabChild.sys.mjs": {
@@ -78,9 +78,9 @@
     "semantic_hash": ""
   },
   "src/browser/components/newtab/MozaikaNewTabParent.sys.mjs": {
-    "mtime": 1797418724.781196,
-    "seen": 1797419335.3592074,
-    "ast_hash": "fc1747e4dceb8b500f67cca10d20a099",
+    "mtime": 1797895712.2816906,
+    "seen": 1797895822.4280791,
+    "ast_hash": "43e965e126e8c4d7ea6ee96f595c25c1",
     "semantic_hash": ""
   },
   "src/browser/components/palette/CommandPalette.js": {
@@ -90,21 +90,21 @@
     "semantic_hash": ""
   },
   "src/browser/components/preferences/MozaikaPreferences.js": {
-    "mtime": 1797442744.457299,
-    "seen": 1797443480.7406006,
-    "ast_hash": "f8244ec574d7433134fa49a295a53538",
+    "mtime": 1797873138.745625,
+    "seen": 1797873189.3231857,
+    "ast_hash": "e70b4692057e8c8dbb2b6036821671ff",
     "semantic_hash": ""
   },
   "src/browser/components/spatial/SpatialTableManager.js": {
-    "mtime": 1797460257.3774717,
-    "seen": 1797460417.602512,
-    "ast_hash": "b50614a628a9db016627e0be0b8c2c0e",
+    "mtime": 1797896586.5807846,
+    "seen": 1797896801.442975,
+    "ast_hash": "0c3be2e02b27201baa75ef5b74ea4ef2",
     "semantic_hash": ""
   },
   "src/browser/components/tabs/PinnedTabLock.js": {
-    "mtime": 1797446244.90038,
-    "seen": 1797446284.177868,
-    "ast_hash": "0fa3c0bb4f07e6c95fb5a649dd4682df",
+    "mtime": 1797887937.8820345,
+    "seen": 1797888257.5756097,
+    "ast_hash": "438291aed6384a213249166711225de4",
     "semantic_hash": ""
   },
   "src/browser/components/theme/MaterialYouEngine.sys.mjs": {
@@ -114,9 +114,9 @@
     "semantic_hash": ""
   },
   "src/launcher/mozaika_launcher.cpp": {
-    "mtime": 1796689338.4473758,
-    "seen": 1796689458.6346638,
-    "ast_hash": "976eb8f767876133ec4cc752ce54f53d",
+    "mtime": 1797896676.599431,
+    "seen": 1797896801.442975,
+    "ast_hash": "058babf00eb51f54c4dfde22255d027e",
     "semantic_hash": ""
   },
   "surfer.json": {
@@ -126,27 +126,27 @@
     "semantic_hash": ""
   },
   "tests/spatial-table.test.mjs": {
-    "mtime": 1797460377.9535067,
-    "seen": 1797460417.602512,
-    "ast_hash": "e41945035fed0880a35ba85b6de52fe8",
+    "mtime": 1797896759.3087,
+    "seen": 1797896801.442975,
+    "ast_hash": "e6b959722e134b6593be7aaf4d1f5ba9",
     "semantic_hash": ""
   },
   "tools/build-launcher.mjs": {
-    "mtime": 1797351858.7206247,
-    "seen": 1797351949.9584289,
-    "ast_hash": "225b259f1f6e2b2d2450b1687a957dcb",
+    "mtime": 1797896556.5075464,
+    "seen": 1797896801.442975,
+    "ast_hash": "c70467a31c1069e74e28692651ed4470",
     "semantic_hash": ""
   },
   "tools/create-shortcut.ps1": {
-    "mtime": 1796655545.7833338,
-    "seen": 1796657351.5247943,
-    "ast_hash": "34653fea0b57e51cdd7093884f7e12cd",
+    "mtime": 1797896646.6446178,
+    "seen": 1797896801.442975,
+    "ast_hash": "598dd6898633269649e51c6b30468872",
     "semantic_hash": ""
   },
   "tools/generate-icon.py": {
-    "mtime": 1797351550.8449383,
-    "seen": 1797351949.9584289,
-    "ast_hash": "769c02a769f1b55950973924486a7c98",
+    "mtime": 1797896556.4371707,
+    "seen": 1797896801.442975,
+    "ast_hash": "a7520a84669f5d8c3cff1bd4bb6c3106",
     "semantic_hash": ""
   },
   "tools/package-chrome.mjs": {
@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "tools/patch-runtime-icon.py": {
-    "mtime": 1796655545.7843313,
-    "seen": 1796657351.5247943,
-    "ast_hash": "aef259de2f81e3965f0a4b0c1cdc93f4",
+    "mtime": 1797896556.4740226,
+    "seen": 1797896801.442975,
+    "ast_hash": "b5488bcc2d6301eab771361f3d1c9060",
     "semantic_hash": ""
   },
   "dev-loader/preview-mozaika-spatial.html": {
@@ -210,9 +210,9 @@
     "semantic_hash": ""
   },
   "src/browser/components/debloat/MozaikaDebloatManager.sys.mjs": {
-    "mtime": 1797248345.3446121,
-    "seen": 1797249248.449687,
-    "ast_hash": "8f6178bfc7c4e1653330c895b4cb5aa3",
+    "mtime": 1797894953.9742658,
+    "seen": 1797895087.3011265,
+    "ast_hash": "88bd3749e23b31c372fd4708475d1dd0",
     "semantic_hash": ""
   },
   "src/browser/components/overview/MozaikaBirdsEyeManager.sys.mjs": {
@@ -222,9 +222,9 @@
     "semantic_hash": ""
   },
   "src/browser/components/theme/MozaikaThemeManager.sys.mjs": {
-    "mtime": 1797442933.0732317,
-    "seen": 1797443480.7406006,
-    "ast_hash": "c43e80e84631a25db672012236f84589",
+    "mtime": 1797896646.437666,
+    "seen": 1797896801.442975,
+    "ast_hash": "d2a03082da4e9e58355dc75894f72ed5",
     "semantic_hash": ""
   },
   "dev-loader/autoconfig.js": {
@@ -276,15 +276,15 @@
     "semantic_hash": ""
   },
   "src/browser/components/newtab/mozaika-about-newtab-process.js": {
-    "mtime": 1796672718.2022724,
-    "seen": 1796673035.405727,
-    "ast_hash": "e0dd36528e09879d80d217c1909334f3",
+    "mtime": 1797896646.569468,
+    "seen": 1797896801.4414687,
+    "ast_hash": "7038731406e938a4369f2f75c47b5f35",
     "semantic_hash": ""
   },
   "src/browser/components/newtab/mozaika-home.mjs": {
-    "mtime": 1797354538.6143632,
-    "seen": 1797355013.240816,
-    "ast_hash": "6f6ceafeb43e18626ee0189929198f25",
+    "mtime": 1797895712.327515,
+    "seen": 1797895822.4280791,
+    "ast_hash": "043581b64bf5c3fb03903e3d37648f74",
     "semantic_hash": ""
   },
   "src/browser/components/newtab/mozaika-search.mjs": {
@@ -306,9 +306,9 @@
     "semantic_hash": ""
   },
   "src/browser/components/newtab/mozaika-home.html": {
-    "mtime": 1796657236.308126,
-    "seen": 1796657351.5247943,
-    "ast_hash": "4e9f88bc6332808a637db9d71bd63ce8",
+    "mtime": 1797895623.5248377,
+    "seen": 1797895822.4280791,
+    "ast_hash": "2f1effabc68d115786ddd1095d8bab4b",
     "semantic_hash": ""
   },
   "src/browser/components/newtab/sample-widgets/mozaika-focus-timer/index.html": {
@@ -318,9 +318,9 @@
     "semantic_hash": ""
   },
   "src/browser/components/media/MozaikaMediaManager.sys.mjs": {
-    "mtime": 1797272629.6609206,
-    "seen": 1797291739.1474452,
-    "ast_hash": "95ef158e6da4dabd45e3ae98933ac0f6",
+    "mtime": 1797894405.8876717,
+    "seen": 1797894513.1585612,
+    "ast_hash": "a8b1743004f5ef22b821ae7a58fcd052",
     "semantic_hash": ""
   },
   "src/browser/components/media/MozaikaMediaTaskbar.sys.mjs": {
@@ -348,15 +348,15 @@
     "semantic_hash": ""
   },
   "src/browser/branding/mozaika/about-wordmark.svg": {
-    "mtime": 1797351561.994411,
-    "seen": 1797351949.9584289,
+    "mtime": 1797896571.4474263,
+    "seen": 1797896801.442975,
     "ast_hash": "3ea13ecad9aeb0417e3fb2efc4921e3b",
     "semantic_hash": ""
   },
   "src/installer/install-finish.ps1": {
-    "mtime": 1796688082.7002451,
-    "seen": 1796688249.7256682,
-    "ast_hash": "7aef8359c6325c3dd88c4c7a12e26897",
+    "mtime": 1797896646.678301,
+    "seen": 1797896801.442975,
+    "ast_hash": "53da30723d3e0c7e45ac2501019d742a",
     "semantic_hash": ""
   },
   "src/installer/mozaika_setup.cpp": {
@@ -366,15 +366,15 @@
     "semantic_hash": ""
   },
   "src/installer/uninstall.ps1": {
-    "mtime": 1796688082.7294724,
-    "seen": 1796688249.7256682,
-    "ast_hash": "1926f26b91e50f8532419704949d3c6d",
+    "mtime": 1797896646.7226377,
+    "seen": 1797896801.442975,
+    "ast_hash": "58616a61f3fe2c33a238391302ed4b3f",
     "semantic_hash": ""
   },
   "tools/package-windows.mjs": {
-    "mtime": 1796655546.2725925,
-    "seen": 1796657351.5247943,
-    "ast_hash": "aa404ca582264a5d32e96c025084f419",
+    "mtime": 1797896556.5411315,
+    "seen": 1797896801.442975,
+    "ast_hash": "f5044ef3d85ad203986267f75e36d2b3",
     "semantic_hash": ""
   },
   "README.md": {
@@ -384,9 +384,9 @@
     "semantic_hash": ""
   },
   "src/browser/components/contextmenu/MozaikaContextMenuManager.sys.mjs": {
-    "mtime": 1797446175.5243762,
-    "seen": 1797446284.177868,
-    "ast_hash": "ebcc79441c556852130480b836950797",
+    "mtime": 1797894953.9977417,
+    "seen": 1797895087.3011265,
+    "ast_hash": "b4f524cdd61b5d59e9e0851c1cd7be81",
     "semantic_hash": ""
   },
   "src/browser/themes/shared/icons/essential-pin.svg": {
@@ -465,6 +465,18 @@
     "mtime": 1797343722.0,
     "seen": 1797351949.9584289,
     "ast_hash": "3f5b282cf3f9b5575097365b1339aa14",
+    "semantic_hash": ""
+  },
+  "mozaika_logo/mozaika_logo_private.jpeg": {
+    "mtime": 1797461325.9037304,
+    "seen": 1797872705.3132591,
+    "ast_hash": "122fc9a92f22dfc31fedbcf5549f7542",
+    "semantic_hash": ""
+  },
+  "branding/source-private.jpg": {
+    "mtime": 1797461325.9037304,
+    "seen": 1797896801.442975,
+    "ast_hash": "122fc9a92f22dfc31fedbcf5549f7542",
     "semantic_hash": ""
   }
 }

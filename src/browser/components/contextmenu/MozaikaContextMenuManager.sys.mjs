@@ -25,8 +25,8 @@ export const CONTEXT_MENU_CATALOG = {
   page: [
     // Primary defaults — Navigation & Mozaika
     { id: "context-navigation", label: "Back, Forward, Reload & Bookmark", context: "Always", targets: ["always"], isNavStrip: true, domIds: ["context-navigation"] },
-    { id: "mozaika-contentctx-split-link", label: "Split Current Page / Link", context: "Always", targets: ["always", "link"], domIds: ["mozaika-contentctx-split-link"] },
-    { id: "mozaika-contentctx-peek-link", label: "Glance Current Page / Link", context: "Always", targets: ["always", "link"], domIds: ["mozaika-contentctx-peek-link"] },
+    { id: "mozaika-contentctx-split-link", label: "Open Link in Split View", context: "Link", targets: ["link"], domIds: ["mozaika-contentctx-split-link"] },
+    { id: "mozaika-contentctx-peek-link", label: "Glance Link in Floating Preview", context: "Link", targets: ["link"], domIds: ["mozaika-contentctx-peek-link"] },
 
     // Primary defaults — Links
     { id: "context-openlinkintab", label: "Open Link in New Tab", context: "Link", targets: ["link"], domIds: ["context-openlinkintab", "context-openlinkincurrent"] },
@@ -628,6 +628,9 @@ export class MozaikaContextMenuManager {
     const onShowing = (e) => {
       if (this._destroyed) return;
       if (e?.target && e.target !== popup) return;
+      if (menuKey === "page") {
+        this.spatial?.debloat?.onContentContextMenuShowing?.(e);
+      }
       this._expanded[menuKey] = false;
       this.applyMenuLayout(menuKey, popup, false);
     };

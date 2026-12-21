@@ -5976,10 +5976,10 @@ function subscribeToBridgeUpdates() {
 // ============================================================================
 
 async function fetchInitialStateWithRetry() {
-  const waits = [80, 160, 250, 400, 0];
+  const waits = [60, 140, 260, 450, 0];
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      const res = await request("GetInitialState", {}, attempt === 0 ? 1200 : 4000);
+      const res = await request("GetInitialState", {}, attempt === 0 ? 2000 : 4000);
       if (res) return res;
     } catch (_) {}
     if (waits[attempt] > 0) {
@@ -6087,6 +6087,11 @@ function migrateLegacySearchWidgetIfNeeded() {
 
 async function bootHomeScreen() {
   cacheDom();
+  const revealHomeShell = () => {
+    clearTimeout(revealFailsafeTimer);
+    document.documentElement?.removeAttribute?.("data-home-loading");
+  };
+  const revealFailsafeTimer = setTimeout(revealHomeShell, 1500);
   document.documentElement?.setAttribute?.("data-search-widget-mode", "true");
   wallpaperEngine = createWallpaperEngine({
     canvas: dom.wallpaperEngineCanvas,
@@ -6220,6 +6225,7 @@ async function bootHomeScreen() {
         }
         const { needsAutoSeedSave, needsMigrationSave } = applyLoadedInitialData(retryData);
         renderGridAndFooter();
+        revealHomeShell();
         if (needsAutoSeedSave) {
           persistHomeState({ immediate: true, isAutoSeed: true });
         } else if (needsMigrationSave) {
@@ -6251,6 +6257,7 @@ async function bootHomeScreen() {
   }
 
   renderGridAndFooter();
+  revealHomeShell();
 
   if (needsAutoSeedSave) {
     persistHomeState({ immediate: true, isAutoSeed: true });

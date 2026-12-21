@@ -144,6 +144,10 @@ try {
     Services.prefs.setBoolPref("nimbus.rollouts.enabled", false);
     Services.prefs.setBoolPref("browser.startup.preXulSkeletonUI", false);
     Services.prefs.setBoolPref("browser.startup.blankWindow", false);
+    Services.prefs.setBoolPref("browser.startup.homepage.abouthome_cache.enabled", false);
+    Services.prefs.setBoolPref("browser.taskbar.lists.enabled", false);
+    Services.prefs.setBoolPref("browser.privatebrowsing.promo.enabled", false);
+    Services.prefs.setStringPref("browser.privatebrowsing.vpnpromourl", "");
     Services.prefs.setBoolPref("layout.css.corner-shape.enabled", true);
     Services.prefs.setBoolPref("browser.tabs.unloadOnLowMemory", true);
     Services.prefs.setIntPref("browser.tabs.min_inactive_duration_before_unload", 300000);
@@ -251,6 +255,8 @@ try {
     defBranch.setBoolPref("mozaika.tabbar.horizontalAutoHide", false);
     defBranch.setIntPref("mozaika.tabbar.railScale", 120);
     defBranch.setIntPref("mozaika.tabbar.horizontalScale", 120);
+    defBranch.setIntPref("mozaika.tabbar.bezelSize", 6);
+    defBranch.setIntPref("mozaika.tabbar.cornerRadius", 6);
     defBranch.setStringPref("mozaika.sidebar.primaryTool", "history");
     defBranch.setStringPref("mozaika.sidebar.railPrimaryTool", "mozaika-workspaces");
     defBranch.setBoolPref("mozaika.sidebar.railShowSettings", true);

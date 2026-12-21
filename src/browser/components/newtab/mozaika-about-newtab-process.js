@@ -34,8 +34,29 @@
   const CID_HOME_STR = "{7c42d910-4a12-4b88-9e11-3a0e92b70002}";
   const MOZAIKA_RESOURCE_MSG = "MozaikaResource:Read";
   const MOZAIKA_BASEURL_MSG = "MozaikaResource:BaseURL";
+  const MOZAIKA_WALLPAPER_MSG = "MozaikaResource:ReadWallpaper";
+  const MOZAIKA_HOME_BUNDLE_MSG = "MozaikaResource:ReadHomeBundle";
   const DEFAULT_EXT_ID = "mozaika-assets@mozaika.local";
   const DEFAULT_EXT_UUID = "7c42d910-4a12-4b88-9e11-3a0e92b70009";
+  const gChildResourceTextCache = new Map();
+  const gChildWallpaperCache = new Map();
+
+  function isHotReloadEnabled() {
+    try {
+      return Boolean(Services?.prefs?.getBoolPref?.("mozaika.dev.hotReload", false));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function cacheChildWallpaper(fileUrl, dataUri) {
+    if (!fileUrl || !dataUri) return;
+    if (gChildWallpaperCache.size >= 8) {
+      const oldest = gChildWallpaperCache.keys().next().value;
+      if (oldest !== undefined) gChildWallpaperCache.delete(oldest);
+    }
+    gChildWallpaperCache.set(fileUrl, dataUri);
+  }
 
   function isParentProcess() {
     try {
@@ -121,6 +142,11 @@
 
   function readMozaikaResourceTextSync(relPath) {
     const clean = String(relPath || "").replace(/^resource:\/\/mozaika\//, "");
+    const hotReload = isHotReloadEnabled();
+    if (!hotReload && gChildResourceTextCache.has(clean)) {
+      return gChildResourceTextCache.get(clean);
+    }
+    let decoded = "";
     if (!isParentProcess()) {
       const responses = Services.cpmm.sendSyncMessage(MOZAIKA_RESOURCE_MSG, { path: clean });
       const res = Array.isArray(responses) ? responses[0] : null;
@@ -130,38 +156,46 @@
           _Cr.NS_ERROR_FILE_NOT_FOUND
         );
       }
-      return decodeUtf8(res.bytes);
-    }
-
-    const ch = Services.io.newChannelFromURI(
-      Services.io.newURI("resource://mozaika/" + clean),
-      null,
-      Services.scriptSecurityManager.getSystemPrincipal(),
-      null,
-      _Ci.nsILoadInfo.SEC_ALLOW_CROSS_ORIGIN_SEC_CONTEXT_IS_NULL,
-      _Ci.nsIContentPolicy.TYPE_OTHER
-    );
-    const stream = ch.open();
-    const sis = _Cc["@mozilla.org/scriptableinputstream;1"].createInstance(
-      _Ci.nsIScriptableInputStream
-    );
-    sis.init(stream);
-    let raw = "";
-    try {
-      while (true) {
-        const chunk = sis.read(65536);
-        if (!chunk) break;
-        raw += chunk;
+      decoded = decodeUtf8(res.bytes);
+    } else {
+      const ch = Services.io.newChannelFromURI(
+        Services.io.newURI("resource://mozaika/" + clean),
+        null,
+        Services.scriptSecurityManager.getSystemPrincipal(),
+        null,
+        _Ci.nsILoadInfo.SEC_ALLOW_CROSS_ORIGIN_SEC_CONTEXT_IS_NULL,
+        _Ci.nsIContentPolicy.TYPE_OTHER
+      );
+      const stream = ch.open();
+      const sis = _Cc["@mozilla.org/scriptableinputstream;1"].createInstance(
+        _Ci.nsIScriptableInputStream
+      );
+      sis.init(stream);
+      let raw = "";
+      try {
+        while (true) {
+          const chunk = sis.read(65536);
+          if (!chunk) break;
+          raw += chunk;
+        }
+      } finally {
+        sis.close();
+        stream.close();
       }
-    } finally {
-      sis.close();
-      stream.close();
+      const conv = _Cc["@mozilla.org/intl/scriptableunicodeconverter"].createInstance(
+        _Ci.nsIScriptableUnicodeConverter
+      );
+      conv.charset = "UTF-8";
+      decoded = conv.ConvertToUnicode(raw);
     }
-    const conv = _Cc["@mozilla.org/intl/scriptableunicodeconverter"].createInstance(
-      _Ci.nsIScriptableUnicodeConverter
-    );
-    conv.charset = "UTF-8";
-    return conv.ConvertToUnicode(raw);
+    if (!hotReload && decoded) {
+      if (gChildResourceTextCache.size >= 64) {
+        const oldest = gChildResourceTextCache.keys().next().value;
+        if (oldest !== undefined) gChildResourceTextCache.delete(oldest);
+      }
+      gChildResourceTextCache.set(clean, decoded);
+    }
+    return decoded;
   }
 
   function resolveRelativePath(baseRelPath, specifier) {
@@ -826,55 +860,183 @@
     } catch (_) {}
   }
 
+  function buildPrivateInContentTokens() {
+    const tokenMap = {
+      "--md-sys-color-primary": "#d8b4fe",
+      "--md-sys-color-on-primary": "#3b1764",
+      "--md-sys-color-primary-container": "#4c2378",
+      "--md-sys-color-on-primary-container": "#f3e8ff",
+      "--md-sys-color-secondary": "#c9b6e4",
+      "--md-sys-color-on-secondary": "#2e1f47",
+      "--md-sys-color-secondary-container": "#35264f",
+      "--md-sys-color-on-secondary-container": "#ede9fe",
+      "--md-sys-color-tertiary": "#f0abfc",
+      "--md-sys-color-tertiary-container": "#5b2166",
+      "--md-sys-color-surface": "#121018",
+      "--md-sys-color-surface-container-low": "#181422",
+      "--md-sys-color-surface-container": "#1d1829",
+      "--md-sys-color-surface-container-high": "#262036",
+      "--md-sys-color-surface-container-highest": "#312945",
+      "--md-sys-color-on-surface": "#efeaf7",
+      "--md-sys-color-on-surface-variant": "#c4bad4",
+      "--md-sys-color-outline": "#8e7ea8",
+      "--md-sys-color-outline-variant": "rgba(216, 180, 254, 0.16)",
+      "--background-color-canvas": "#121018",
+      "--in-content-page-background": "#121018",
+      "--background-color-box": "#1d1829",
+      "--background-color-box-info": "#181422",
+      "--in-content-box-background": "#1d1829",
+      "--in-content-box-background-odd": "#181422",
+      "--in-content-box-border-color": "rgba(216, 180, 254, 0.16)",
+      "--border-color": "rgba(216, 180, 254, 0.16)",
+      "--border-color-card": "rgba(216, 180, 254, 0.16)",
+      "--border-color-deemphasized": "rgba(216, 180, 254, 0.14)",
+      "--text-color": "#efeaf7",
+      "--in-content-page-color": "#efeaf7",
+      "--text-color-deemphasized": "#c4bad4",
+      "--in-content-deemphasized-text": "#c4bad4",
+      "--color-accent-primary": "#d8b4fe",
+      "--in-content-accent-color": "#d8b4fe",
+      "--in-content-primary-button-background": "#d8b4fe",
+      "--in-content-primary-button-text-color": "#3b1764",
+      "--button-background-color": "#262036",
+      "--button-background-color-hover": "#35264f",
+      "--button-background-color-active": "#4c2378",
+      "--button-background-color-primary": "#d8b4fe",
+      "--button-text-color-primary": "#3b1764",
+      "--button-text-color": "#efeaf7",
+      "--link-color": "#d8b4fe",
+      "--focus-outline-color": "#d8b4fe",
+      "--border-radius-small": "10px",
+      "--border-radius-medium": "16px",
+      "--border-radius-large": "22px",
+      "--button-border-radius": "9999px",
+    };
+    const decls = Object.entries(tokenMap)
+      .map(([k, v]) => `  ${k}: ${v} !important;`)
+      .join("\n");
+    return {
+      isDark: true,
+      tokenMap,
+      css: `:root {\n  color-scheme: dark !important;\n${decls}\n}`,
+    };
+  }
+
   function polishAboutPrivateBrowsingDoc(doc, win) {
     if (!doc?.body) return;
     try {
+      doc.documentElement?.setAttribute?.("mozaika-private-page", "true");
       scrubFirefoxTextInNode(doc.body);
-      const logoEl = doc.getElementById("about-private-browsing-logo") || doc.querySelector(".logo-and-wordmark .logo");
-      if (logoEl && !logoEl.querySelector(".mozaika-private-emblem-svg")) {
-        const SVG_NS = "http://www.w3.org/2000/svg";
-        const svg = doc.createElementNS(SVG_NS, "svg");
-        svg.setAttribute("class", "mozaika-private-emblem-svg");
-        svg.setAttribute("viewBox", "0 0 24 24");
-        svg.setAttribute("width", "32");
-        svg.setAttribute("height", "32");
-        svg.setAttribute("fill", "none");
-        const shield = doc.createElementNS(SVG_NS, "path");
-        shield.setAttribute("d", "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z");
-        shield.setAttribute("stroke", "currentColor");
-        shield.setAttribute("stroke-width", "1.9");
-        shield.setAttribute("stroke-linecap", "round");
-        shield.setAttribute("stroke-linejoin", "round");
-        const r1 = doc.createElementNS(SVG_NS, "rect");
-        r1.setAttribute("x", "8"); r1.setAttribute("y", "8.6"); r1.setAttribute("width", "3.2"); r1.setAttribute("height", "6.6"); r1.setAttribute("rx", "1");
-        r1.setAttribute("fill", "currentColor");
-        const r2 = doc.createElementNS(SVG_NS, "rect");
-        r2.setAttribute("x", "12.8"); r2.setAttribute("y", "8.6"); r2.setAttribute("width", "3.2"); r2.setAttribute("height", "2.8"); r2.setAttribute("rx", "1");
-        r2.setAttribute("fill", "currentColor"); r2.setAttribute("fill-opacity", "0.75");
-        const r3 = doc.createElementNS(SVG_NS, "rect");
-        r3.setAttribute("x", "12.8"); r3.setAttribute("y", "12.4"); r3.setAttribute("width", "3.2"); r3.setAttribute("height", "2.8"); r3.setAttribute("rx", "1");
-        r3.setAttribute("fill", "currentColor"); r3.setAttribute("fill-opacity", "0.5");
-        svg.append(shield, r1, r2, r3);
-        logoEl.replaceChildren(svg);
+
+      const promoSelectors = [
+        ".promo",
+        ".nova-promo-wrapper",
+        "#nova-promo",
+        "#search-banner",
+        "private-browsing-mask-intro",
+        "#about-private-browsing-mask-intro",
+      ];
+      for (const sel of promoSelectors) {
+        for (const el of doc.querySelectorAll?.(sel) || []) {
+          el.hidden = true;
+          el.style?.setProperty?.("display", "none", "important");
+        }
       }
+
+      const logoEl = doc.getElementById("about-private-browsing-logo") || doc.querySelector(".logo-and-wordmark .logo");
+      if (logoEl && !logoEl.querySelector?.(".mozaika-private-brand-logo")) {
+        const img = doc.createElement("img");
+        img.className = "mozaika-private-brand-logo";
+        img.src = "resource://mozaika/branding/mozaika-private-128.png";
+        img.alt = "Mozaika Private";
+        img.width = 68;
+        img.height = 68;
+        if (typeof logoEl.replaceChildren === "function") {
+          logoEl.replaceChildren(img);
+        } else {
+          logoEl.innerHTML = "";
+          logoEl.appendChild(img);
+        }
+      }
+
       const wordmarkEl = doc.querySelector(".logo-and-wordmark .wordmark");
-      if (wordmarkEl && !wordmarkEl.querySelector(".mozaika-private-wordmark-text")) {
+      if (wordmarkEl && !wordmarkEl.querySelector?.(".mozaika-private-wordmark-text")) {
+        const wrap = doc.createElement("span");
+        wrap.className = "mozaika-private-wordmark-wrap";
         const span = doc.createElement("span");
         span.className = "mozaika-private-wordmark-text";
         span.textContent = "Mozaika Private";
-        wordmarkEl.replaceChildren(span);
+        const pill = doc.createElement("span");
+        pill.className = "mozaika-private-session-pill";
+        pill.textContent = "Private Session";
+        wrap.appendChild(span);
+        wrap.appendChild(pill);
+        if (typeof wordmarkEl.replaceChildren === "function") {
+          wordmarkEl.replaceChildren(wrap);
+        } else {
+          wordmarkEl.innerHTML = "";
+          wordmarkEl.appendChild(wrap);
+        }
       }
+
       const tagline = doc.querySelector(".nova-tagline");
-      if (tagline && (!tagline.textContent || /off the record/i.test(tagline.textContent))) {
-        tagline.removeAttribute("data-l10n-id");
-        tagline.textContent = "Mozaika Private Window";
+      if (tagline) {
+        tagline.removeAttribute?.("data-l10n-id");
+        tagline.textContent = "Browse without leaving a trace";
       }
       const subheader = doc.querySelector(".nova-subheader");
-      if (subheader && /firefox|private windows/i.test(subheader.textContent || "")) {
-        subheader.removeAttribute("data-l10n-id");
+      if (subheader) {
+        subheader.removeAttribute?.("data-l10n-id");
         subheader.textContent =
-          "Your browsing history, cookies, and searches are cleared automatically when all Private Windows close.";
+          "History, cookies, and temporary site data clear automatically when all Mozaika Private windows close.";
       }
+
+      const startBtn = doc.getElementById("startPrivateBrowsing");
+      if (startBtn) {
+        startBtn.removeAttribute?.("data-l10n-id");
+        startBtn.textContent = "Open Mozaika Private Window";
+      }
+
+      const container = doc.querySelector(".showPrivate.container") || doc.querySelector(".showPrivate");
+      if (container && !doc.getElementById("mozaika-private-features-grid")) {
+        const grid = doc.createElement("div");
+        grid.id = "mozaika-private-features-grid";
+        grid.className = "mozaika-private-features-grid";
+        const features = [
+          {
+            title: "Zero Trace",
+            desc: "History, searches & cookies clear on close",
+          },
+          {
+            title: "Farbling Shield",
+            desc: "Deterministic fingerprint protection active",
+          },
+          {
+            title: "Isolated Session",
+            desc: "Separate from your Spaces & Essentials",
+          },
+        ];
+        for (const feat of features) {
+          const card = doc.createElement("div");
+          card.className = "mozaika-private-feature-card";
+          const h = doc.createElement("div");
+          h.className = "mozaika-private-feature-title";
+          h.textContent = feat.title;
+          const d = doc.createElement("div");
+          d.className = "mozaika-private-feature-desc";
+          d.textContent = feat.desc;
+          card.appendChild(h);
+          card.appendChild(d);
+          grid.appendChild(card);
+        }
+        const infoBorder = container.querySelector?.(".info-border");
+        if (infoBorder && typeof container.insertBefore === "function") {
+          container.insertBefore(grid, infoBorder);
+        } else {
+          container.appendChild(grid);
+        }
+      }
+
       const handoff = doc.querySelector("content-search-handoff-ui");
       if (handoff?.shadowRoot) {
         applyAdoptedSheetSafe(
@@ -884,19 +1046,23 @@
           `
             .search-handoff-button {
               border-radius: 9999px !important;
-              background-color: color-mix(in srgb, var(--md-sys-color-surface-container-high, #29292f) 86%, transparent) !important;
-              border: 1px solid var(--md-sys-color-outline-variant, rgba(255,255,255,0.16)) !important;
-              box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24) !important;
-              backdrop-filter: blur(18px) !important;
-              color: var(--md-sys-color-on-surface, #e4e1e9) !important;
-              min-height: 52px !important;
+              background-color: color-mix(in srgb, var(--md-sys-color-surface-container-high, #262036) 82%, transparent) !important;
+              border: 1px solid rgba(216, 180, 254, 0.22) !important;
+              box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(192, 132, 252, 0.08) !important;
+              backdrop-filter: blur(20px) saturate(140%) !important;
+              color: var(--md-sys-color-on-surface, #efeaf7) !important;
+              min-height: 54px !important;
+              transition: border-color 140ms ease, background-color 140ms ease, box-shadow 160ms ease !important;
             }
-            .search-handoff-button:hover {
-              background-color: var(--md-sys-color-surface-container-highest, #34343a) !important;
-              border-color: var(--md-sys-color-primary, #bdc2ff) !important;
+            .search-handoff-button:hover,
+            .search-handoff-button:focus-visible {
+              background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #312945) 90%, transparent) !important;
+              border-color: var(--md-sys-color-primary, #d8b4fe) !important;
+              box-shadow: 0 14px 38px rgba(0, 0, 0, 0.38), 0 0 0 3px rgba(192, 132, 252, 0.22) !important;
             }
             .fake-textbox {
-              color: var(--md-sys-color-on-surface-variant, #c8c5d0) !important;
+              color: var(--md-sys-color-on-surface-variant, #c4bad4) !important;
+              font-size: 15px !important;
             }
           `
         );
@@ -1117,7 +1283,10 @@
   function applyInContentThemeAndBranding(actor, doc, themePayload = null) {
     if (!doc?.documentElement || !isInContentManagedDoc(doc)) return false;
     const win = actor?.contentWindow || doc.defaultView;
-    const { isDark, tokenMap, css } = buildInContentTokens(themePayload);
+    const href = getDocHrefLower(doc);
+    const { isDark, tokenMap, css } = href.startsWith("about:privatebrowsing")
+      ? buildPrivateInContentTokens()
+      : buildInContentTokens(themePayload);
     doc.documentElement.setAttribute("mozaika-theme", isDark ? "dark" : "light");
     doc.documentElement.setAttribute("mozaika-incontent", "true");
     try {
@@ -1127,7 +1296,6 @@
       doc.documentElement.style.setProperty("color-scheme", isDark ? "dark" : "light", "important");
     } catch (_) {}
     applyAdoptedSheetSafe(doc, win, "mozaika-incontent-theme", css);
-    const href = getDocHrefLower(doc);
     if (href.startsWith("about:logins")) {
       polishAboutLoginsDoc(doc, win);
     } else if (href.startsWith("about:privatebrowsing")) {
@@ -1226,7 +1394,39 @@
     return String(v ?? "").replace(/[<>{};]/g, "").trim();
   }
 
-  function buildStartupThemeInlineStyle(snap) {
+  function resolveStartupWallpaperUrl(snap) {
+    if (!snap || typeof snap !== "object") return "";
+    if (snap.wallpaperUrl && !String(snap.wallpaperUrl).startsWith("file://")) {
+      return String(snap.wallpaperUrl);
+    }
+    const fileUrl =
+      snap.customWallpaperFileUrl && String(snap.customWallpaperFileUrl).startsWith("file://")
+        ? String(snap.customWallpaperFileUrl)
+        : "";
+    if (!fileUrl) return "";
+    if (!isHotReloadEnabled() && gChildWallpaperCache.has(fileUrl)) {
+      return gChildWallpaperCache.get(fileUrl);
+    }
+    try {
+      if (!isParentProcess()) {
+        const responses = Services.cpmm?.sendSyncMessage?.(MOZAIKA_WALLPAPER_MSG, { url: fileUrl });
+        const res = Array.isArray(responses) ? responses[0] : null;
+        if (res?.ok && res.dataUri) {
+          cacheChildWallpaper(fileUrl, res.dataUri);
+          return res.dataUri;
+        }
+      } else if (globalThis.MozaikaBrowserManager?.readWallpaperDataUriSync) {
+        const res = globalThis.MozaikaBrowserManager.readWallpaperDataUriSync(fileUrl);
+        if (res?.ok && res.dataUri) {
+          cacheChildWallpaper(fileUrl, res.dataUri);
+          return res.dataUri;
+        }
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  function buildStartupThemeInlineStyle(snap, resolvedWpUrl = "") {
     if (!snap || typeof snap !== "object") return "";
     const decls = [];
     const isDark = snap.isDark !== false;
@@ -1258,8 +1458,13 @@
         decls.push(`--mozaika-home-tint-pct:${home.tintPct}%`);
       }
     }
-    if (snap.wallpaperUrl && !String(snap.wallpaperUrl).startsWith("file://")) {
-      const safeUrl = String(snap.wallpaperUrl).replace(/["<>]/g, "");
+    const wpUrl =
+      resolvedWpUrl ||
+      (snap.wallpaperUrl && !String(snap.wallpaperUrl).startsWith("file://")
+        ? String(snap.wallpaperUrl)
+        : "");
+    if (wpUrl) {
+      const safeUrl = String(wpUrl).replace(/["<>]/g, "");
       decls.push(`--mozaika-wallpaper-url:url("${safeUrl}")`);
       decls.push(`--mozaika-window-backdrop:url("${safeUrl}")`);
     } else if (snap.solidColor && /^#[0-9a-fA-F]{6}$/.test(snap.solidColor)) {
@@ -1271,12 +1476,12 @@
     return `<style id="mozaika-startup-theme">:root{${decls.join(";")}}html,body{background-color:${bgSurface};}</style>`;
   }
 
-  function rewriteHtmlForAboutPage(rawHtml) {
+  function rewriteHtmlForAboutPage(rawHtml, preloadedSnap = null) {
     let html = rawHtml.replace(
       /<script\b[^>]*\bsrc=["'](resource:\/\/mozaika\/[^"']*mozaika-home\.mjs(?:\?[^"']*)?)["'][^>]*>\s*<\/script>/i,
       '<meta name="mozaika-entry-module" content="$1" />'
     );
-    const snap = readStartupThemeSnapshot();
+    const snap = preloadedSnap || readStartupThemeSnapshot();
     if (!snap) return html;
 
     const isDark = snap.isDark !== false;
@@ -1288,16 +1493,23 @@
     const blurAttrs = home.blurEnabled
       ? ` mozaika-blur-ui="true" mozaika-blur-intensity="${sanitizeCssVal(home.blurIntensity || "balanced")}"`
       : "";
-    const wpAttr = snap.wallpaperUrl && !String(snap.wallpaperUrl).startsWith("file://")
-      ? ' mozaika-wallpaper="true"'
-      : "";
+    const resolvedWpUrl = resolveStartupWallpaperUrl(snap);
+    const wpAttr = resolvedWpUrl ? ' mozaika-wallpaper="true"' : "";
 
     html = html.replace(
       /<html\b[^>]*>/i,
-      `<html lang="en" data-grid-preset="${grid}" data-icon-size="${iconSize}" data-search-position="${searchPos}" mozaika-theme-mode="${mode}" mozaika-theme-dark="${isDark ? "true" : "false"}"${blurAttrs}${wpAttr}>`
+      `<html lang="en" data-grid-preset="${grid}" data-icon-size="${iconSize}" data-search-position="${searchPos}" data-home-loading="true" mozaika-theme-mode="${mode}" mozaika-theme-dark="${isDark ? "true" : "false"}"${blurAttrs}${wpAttr}>`
     );
 
-    const startupStyle = buildStartupThemeInlineStyle(snap);
+    if (resolvedWpUrl) {
+      const safeAttrUrl = String(resolvedWpUrl).replace(/["<>]/g, "");
+      html = html.replace(
+        /<img\b[^>]*\bid=["']mozaika-home-backdrop-img["'][^>]*\/?>/i,
+        `<img id="mozaika-home-backdrop-img" alt="" decoding="sync" loading="eager" src="${safeAttrUrl}" />`
+      );
+    }
+
+    const startupStyle = buildStartupThemeInlineStyle(snap, resolvedWpUrl);
     if (startupStyle) {
       html = html.replace(/<\/head>/i, `${startupStyle}\n  </head>`);
     }
@@ -1395,8 +1607,38 @@
         return channel;
       }
 
-      const rawHtml = readMozaikaResourceTextSync(MOZAIKA_HOME_PATH);
-      const html = rewriteHtmlForAboutPage(rawHtml);
+      const snap = readStartupThemeSnapshot();
+      let rawHtml = "";
+      if (
+        !isParentProcess() &&
+        !isHotReloadEnabled() &&
+        !gChildResourceTextCache.has(MOZAIKA_HOME_PATH)
+      ) {
+        try {
+          const bundleRes = Services.cpmm?.sendSyncMessage?.(MOZAIKA_HOME_BUNDLE_MSG, {
+            customWallpaperFileUrl: snap?.customWallpaperFileUrl || "",
+          });
+          const bundle = Array.isArray(bundleRes) ? bundleRes[0] : null;
+          if (bundle?.ok && typeof bundle.html === "string") {
+            rawHtml = bundle.html;
+            gChildResourceTextCache.set(MOZAIKA_HOME_PATH, bundle.html);
+            if (bundle.modules && typeof bundle.modules === "object") {
+              for (const [modPath, modSrc] of Object.entries(bundle.modules)) {
+                if (typeof modSrc === "string") {
+                  gChildResourceTextCache.set(modPath, modSrc);
+                }
+              }
+            }
+            if (bundle.wallpaperDataUri && snap?.customWallpaperFileUrl) {
+              cacheChildWallpaper(snap.customWallpaperFileUrl, bundle.wallpaperDataUri);
+            }
+          }
+        } catch (_) {}
+      }
+      if (!rawHtml) {
+        rawHtml = readMozaikaResourceTextSync(MOZAIKA_HOME_PATH);
+      }
+      const html = rewriteHtmlForAboutPage(rawHtml, snap);
       const stream = _Cc["@mozilla.org/io/string-input-stream;1"].createInstance(
         _Ci.nsIStringInputStream
       );

@@ -17,8 +17,11 @@ MOZAIKA_ROOT = SCRIPT_DIR.parent
 BRANDING_DIR = MOZAIKA_ROOT / "branding"
 SOURCE_DARK_RAW = BRANDING_DIR / "source-dark.jpg"
 SOURCE_LIGHT_RAW = BRANDING_DIR / "source-light.jpg"
+SOURCE_PRIVATE_RAW = BRANDING_DIR / "source-private.jpg"
 DARK_MASTER_PNG = BRANDING_DIR / "mozaika-dark-1024.png"
 LIGHT_MASTER_PNG = BRANDING_DIR / "mozaika-light-1024.png"
+PRIVATE_MASTER_PNG = BRANDING_DIR / "mozaika-private-1024.png"
+PRIVATE_ICO_PATH = BRANDING_DIR / "mozaika-private.ico"
 SOURCE_MASTER_PNG = BRANDING_DIR / "mozaika-master.png"
 MASTER_PNG = BRANDING_DIR / "mozaika-1024.png"
 ICO_PATH = BRANDING_DIR / "mozaika.ico"
@@ -56,7 +59,7 @@ def make_squircle_mask(size: int, margin: float, exponent: float = 4.6, aa: int 
     return mask_hi.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def render_squircle_master(raw_path: Path, is_dark: bool, size: int = 1024) -> Image.Image:
+def render_squircle_master(raw_path: Path, is_dark: bool, size: int = 1024, rim_override=None) -> Image.Image:
     """Crop tightly around the pixel-mosaic mark, center in a continuous squircle with a subtle rim."""
     src = Image.open(raw_path).convert("RGB")
     w, h = src.size
@@ -109,7 +112,9 @@ def render_squircle_master(raw_path: Path, is_dark: bool, size: int = 1024) -> I
     rim_alpha = ImageChops.subtract(outer_mask, inner_mask)
 
     # Composite subtle edge rim so Dark pops on dark taskbars and Light pops on light taskbars
-    if is_dark:
+    if rim_override is not None:
+        rim_color, rim_opacity = rim_override
+    elif is_dark:
         rim_color = (255, 255, 255)
         rim_opacity = 0.14
     else:
@@ -183,13 +188,29 @@ def prepare_masters():
     # Default everywhere = Dark Tile
     dark_img.save(SOURCE_MASTER_PNG, "PNG", optimize=True)
     dark_img.save(MASTER_PNG, "PNG", optimize=True)
-    return dark_img, light_img
+
+    private_img = None
+    if SOURCE_PRIVATE_RAW.exists():
+        private_img = render_squircle_master(
+            SOURCE_PRIVATE_RAW,
+            is_dark=True,
+            size=1024,
+            rim_override=((196, 156, 255), 0.24),
+        )
+        private_img.save(PRIVATE_MASTER_PNG, "PNG", optimize=True)
+        print(f"      Built private squircle master: {PRIVATE_MASTER_PNG.name} ({PRIVATE_MASTER_PNG.stat().st_size:,} bytes)")
+    elif PRIVATE_MASTER_PNG.exists():
+        private_img = Image.open(PRIVATE_MASTER_PNG).convert("RGBA").resize((1024, 1024), Image.Resampling.LANCZOS)
+
+    return dark_img, light_img, private_img
 
 
-def generate_all(dark_img: Image.Image, light_img: Image.Image):
+def generate_all(dark_img: Image.Image, light_img: Image.Image, private_img: Image.Image = None):
     print("[2/3] Generating multi-scale PNGs & hybrid .ico containers...")
     dark_ico = generate_variant_assets(dark_img, "mozaika-dark", BRANDING_DIR / "mozaika-dark.ico")
     generate_variant_assets(light_img, "mozaika-light", BRANDING_DIR / "mozaika-light.ico")
+    if private_img is not None:
+        generate_variant_assets(private_img, "mozaika-private", PRIVATE_ICO_PATH)
 
     # Default aliases mirror Dark Tile
     for size in PNG_RESOLUTIONS:
@@ -246,8 +267,8 @@ def generate_all(dark_img: Image.Image, light_img: Image.Image):
 
 if __name__ == "__main__":
     try:
-        dark_master, light_master = prepare_masters()
-        generate_all(dark_master, light_master)
+        dark_master, light_master, private_master = prepare_masters()
+        generate_all(dark_master, light_master, private_master)
         print("\nAll Mozaika branding assets generated successfully! ✨")
     except Exception as e:
         print(f"Error generating branding assets: {e}", file=sys.stderr)

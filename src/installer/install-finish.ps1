@@ -14,8 +14,10 @@ $InstallDir = (Resolve-Path $InstallDir).Path
 $targetExe = Join-Path $InstallDir "mozaika.exe"
 $runtimeDir = Join-Path $InstallDir "mozaika-core"
 $iconPath = Join-Path $InstallDir "branding\mozaika.ico"
+$privateIconPath = Join-Path $InstallDir "branding\mozaika-private.ico"
 $uninstallScript = Join-Path $InstallDir "uninstall.ps1"
 $appUserModelId = "Mozaika.Browser.App.0.1.0"
+$privateAppUserModelId = "Mozaika.Browser.Private.0.1.0"
 
 # 1. Bind Gecko WinTaskbar AppUserModelID lookup for clean Taskbar grouping & icon
 foreach ($regPath in @(
@@ -214,9 +216,23 @@ public static class MozaikaInstallShell {
 
 if (-not $NoShortcuts) {
     $WshShell = New-Object -ComObject WScript.Shell
+    $programsDir = [Environment]::GetFolderPath("Programs")
+    # Remove any stale Firefox Developer Edition / Private Browsing shortcuts pointing into this InstallDir
+    foreach ($staleName in @("Firefox Developer Edition.lnk", "Firefox Developer Edition Private Browsing.lnk")) {
+        $stalePath = Join-Path $programsDir $staleName
+        if (Test-Path $stalePath) {
+            try {
+                $existing = $WshShell.CreateShortcut($stalePath)
+                $t = if ($existing.TargetPath) { $existing.TargetPath.ToLowerInvariant() } else { "" }
+                if ($t.StartsWith($InstallDir.ToLowerInvariant())) {
+                    Remove-Item -LiteralPath $stalePath -Force -ErrorAction SilentlyContinue
+                }
+            } catch {}
+        }
+    }
     $shortcutPaths = @(
         (Join-Path ([Environment]::GetFolderPath("Desktop")) "Mozaika.lnk"),
-        (Join-Path ([Environment]::GetFolderPath("Programs")) "Mozaika.lnk")
+        (Join-Path $programsDir "Mozaika.lnk")
     )
     foreach ($lnk in $shortcutPaths) {
         try {
@@ -229,5 +245,17 @@ if (-not $NoShortcuts) {
             [MozaikaInstallShell]::StampShortcut($lnk, $appUserModelId, "`"$targetExe`"", "$iconPath,0", "Mozaika")
         } catch {}
     }
+    try {
+        $privLnk = Join-Path $programsDir "Mozaika Private.lnk"
+        $privIconRef = if (Test-Path $privateIconPath) { "$privateIconPath,0" } else { "$iconPath,0" }
+        $scPriv = $WshShell.CreateShortcut($privLnk)
+        $scPriv.TargetPath = $targetExe
+        $scPriv.WorkingDirectory = $InstallDir
+        $scPriv.Arguments = "-private-window"
+        $scPriv.IconLocation = $privIconRef
+        $scPriv.Description = "Mozaika Private — Private Browsing Session"
+        $scPriv.Save()
+        [MozaikaInstallShell]::StampShortcut($privLnk, $privateAppUserModelId, "`"$targetExe`" -private-window", $privIconRef, "Mozaika Private")
+    } catch {}
 }
 [MozaikaInstallShell]::RefreshIcons()

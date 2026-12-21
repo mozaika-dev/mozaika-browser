@@ -54,6 +54,208 @@ export function buildAmbientGradient(scheme) {
 // ============================================================================
 
 export const MOZAIKA_ICON_MODE_PREF = "mozaika.theme.iconMode";
+export const MOZAIKA_PRIVATE_SEED_HEX = "#9b5de5";
+
+export function isPrivateBrowserWindow(win) {
+  if (!win) return false;
+  try {
+    if (win.document?.documentElement?.getAttribute?.("privatebrowsingmode") === "temporary") {
+      return true;
+    }
+    if (win.PrivateBrowsingUtils?.isWindowPrivate?.(win)) {
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+export function buildPrivateWindowThemeSnapshot({ engine = null, prefs = null, win = null } = {}) {
+  const prefSvc = prefs || (typeof Services !== "undefined" ? Services.prefs : null);
+  const getBool = (k, d = false) => {
+    try {
+      return prefSvc ? Boolean(prefSvc.getBoolPref(k, d)) : d;
+    } catch (_) {
+      return d;
+    }
+  };
+  const getStr = (k, d = "") => {
+    try {
+      return prefSvc ? prefSvc.getStringPref(k, d) || d : d;
+    } catch (_) {
+      return d;
+    }
+  };
+  const getInt = (k, d = 0) => {
+    try {
+      return prefSvc ? Number(prefSvc.getIntPref(k, d)) : d;
+    } catch (_) {
+      return d;
+    }
+  };
+
+  const blurEnabled = getBool("mozaika.theme.blur", true);
+  const rawBlurInt = getStr("mozaika.theme.blurIntensity", "balanced");
+  const blurIntensity = ["subtle", "balanced", "deep"].includes(rawBlurInt)
+    ? rawBlurInt
+    : "balanced";
+  const defaultBlurPct =
+    blurIntensity === "subtle" ? 30 : blurIntensity === "deep" ? 90 : 60;
+  const rawBlurPct = Number(getInt("mozaika.theme.blurIntensityPercent", defaultBlurPct)) || defaultBlurPct;
+  const blurPct = Math.max(10, Math.min(100, rawBlurPct));
+
+  const m3 =
+    engine && typeof engine.generateM3Schemes === "function"
+      ? engine.generateM3Schemes(MOZAIKA_PRIVATE_SEED_HEX, true)
+      : null;
+  const baseScheme = m3?.variants?.tonalSpot || {};
+  const scheme = {
+    ...baseScheme,
+    primary: "#d8b4fe",
+    onPrimary: "#3b1764",
+    primaryContainer: "#4c2378",
+    onPrimaryContainer: "#f3e8ff",
+    secondary: "#c9b6e4",
+    onSecondary: "#2e1f47",
+    secondaryContainer: "#35264f",
+    onSecondaryContainer: "#ede9fe",
+    tertiary: "#f0abfc",
+    onTertiary: "#4a154b",
+    tertiaryContainer: "#5b2166",
+    onTertiaryContainer: "#fae8ff",
+    surface: "#121018",
+    surfaceDim: "#0e0c14",
+    surfaceBright: "#2e2740",
+    surfaceContainerLowest: "#0c0a11",
+    surfaceContainerLow: "#181422",
+    surfaceContainer: "#1d1829",
+    surfaceContainerHigh: "#262036",
+    surfaceContainerHighest: "#312945",
+    onSurface: "#efeaf7",
+    onSurfaceVariant: "#c4bad4",
+    outline: "#8e7ea8",
+    outlineVariant: "rgba(216, 180, 254, 0.16)",
+    background: "#121018",
+    onBackground: "#efeaf7",
+  };
+
+  const cssVars = {
+    ...(engine && typeof engine.toCSSVariables === "function"
+      ? engine.toCSSVariables(scheme)
+      : {}),
+    "--md-sys-color-primary": scheme.primary,
+    "--md-sys-color-on-primary": scheme.onPrimary,
+    "--md-sys-color-primary-container": scheme.primaryContainer,
+    "--md-sys-color-on-primary-container": scheme.onPrimaryContainer,
+    "--md-sys-color-secondary": scheme.secondary,
+    "--md-sys-color-on-secondary": scheme.onSecondary,
+    "--md-sys-color-secondary-container": scheme.secondaryContainer,
+    "--md-sys-color-on-secondary-container": scheme.onSecondaryContainer,
+    "--md-sys-color-tertiary": scheme.tertiary,
+    "--md-sys-color-on-tertiary": scheme.onTertiary,
+    "--md-sys-color-tertiary-container": scheme.tertiaryContainer,
+    "--md-sys-color-on-tertiary-container": scheme.onTertiaryContainer,
+    "--md-sys-color-surface": scheme.surface,
+    "--md-sys-color-surface-dim": scheme.surfaceDim,
+    "--md-sys-color-surface-bright": scheme.surfaceBright,
+    "--md-sys-color-surface-container-lowest": scheme.surfaceContainerLowest,
+    "--md-sys-color-surface-container-low": scheme.surfaceContainerLow,
+    "--md-sys-color-surface-container": scheme.surfaceContainer,
+    "--md-sys-color-surface-container-high": scheme.surfaceContainerHigh,
+    "--md-sys-color-surface-container-highest": scheme.surfaceContainerHighest,
+    "--md-sys-color-on-surface": scheme.onSurface,
+    "--md-sys-color-on-surface-variant": scheme.onSurfaceVariant,
+    "--md-sys-color-outline": scheme.outline,
+    "--md-sys-color-outline-variant": scheme.outlineVariant,
+    "--md-sys-color-background": scheme.background,
+    "--md-sys-color-on-background": scheme.onBackground,
+    "--mozaika-primary-color": scheme.primary,
+    "--mozaika-surface-color": scheme.surface,
+    "--mozaika-surface-container": scheme.surfaceContainer,
+    "--mozaika-outline-color": scheme.outlineVariant,
+    "--mozaika-accent": scheme.primary,
+    "--mozaika-accent-secondary": scheme.tertiary,
+    "--mozaika-accent-glow": "rgba(192, 132, 252, 0.36)",
+    "--mozaika-text-primary": scheme.onSurface,
+    "--mozaika-text-muted": scheme.onSurfaceVariant,
+    ...computeDormantIconTintVars(scheme.primary, true, "tonalSpot"),
+  };
+
+  const oklabTokens =
+    engine && typeof engine.computeOklabActivePillTokens === "function"
+      ? engine.computeOklabActivePillTokens(scheme, true)
+      : null;
+  const oklabVars = oklabTokens
+    ? {
+        "--mozaika-oklab-tint-base": oklabTokens.tintBase,
+        "--mozaika-oklab-floating-base": oklabTokens.floatingBase,
+        "--mozaika-oklab-pill-bg": oklabTokens.pillBg,
+        "--mozaika-oklab-pill-bg-hover": oklabTokens.pillBgHover,
+        "--mozaika-oklab-pill-border": oklabTokens.pillBorder,
+        "--mozaika-oklab-pill-fg": oklabTokens.pillFg,
+      }
+    : {
+        "--mozaika-oklab-tint-base": "#1d1829",
+        "--mozaika-oklab-floating-base": "#262036",
+        "--mozaika-oklab-pill-bg": "#4c2378",
+        "--mozaika-oklab-pill-bg-hover": "#5c2b91",
+        "--mozaika-oklab-pill-border": "rgba(216, 180, 254, 0.28)",
+        "--mozaika-oklab-pill-fg": "#f3e8ff",
+      };
+
+  const blurRadius = Math.round(40 - blurPct * 0.22);
+  const blurSaturate = Math.round(115 + blurPct * 0.75);
+  const surfaceMix = Math.round(92 - blurPct * 0.32);
+  const floatingMix = Math.round(94 - blurPct * 0.24);
+  const pillMix = Math.round(76 - blurPct * 0.35);
+  const recessedMix = Math.round(93 - blurPct * 0.1);
+  const blurVars = {
+    "--mozaika-blur-radius": `${blurRadius}px`,
+    "--mozaika-blur-saturate": `${blurSaturate}%`,
+    "--mozaika-blur-surface-mix": `${surfaceMix}%`,
+    "--mozaika-blur-floating-mix": `${floatingMix}%`,
+    "--mozaika-blur-pill-mix": `${pillMix}%`,
+    "--mozaika-blur-recessed-mix": `${recessedMix}%`,
+    "--mozaika-blur-intensity-pct": `${blurPct}%`,
+  };
+
+  const ambientGradient =
+    "radial-gradient(circle at 18% 16%, #4c2378 0%, transparent 56%), " +
+    "radial-gradient(circle at 82% 84%, #5b2166 0%, transparent 58%), " +
+    "radial-gradient(circle at 74% 14%, #35264f 0%, transparent 48%), " +
+    "linear-gradient(135deg, #211536 0%, #121018 54%, #26163a 100%)";
+
+  const lwt =
+    engine && typeof engine.toFirefoxLwtPayload === "function"
+      ? engine.toFirefoxLwtPayload(scheme, true)
+      : null;
+
+  return {
+    workspaceId: "ws-private",
+    hasCustomSpaceTheme: false,
+    isPrivate: true,
+    mode: "materialYou",
+    isDark: true,
+    source: "color",
+    variant: "tonalSpot",
+    seedHex: MOZAIKA_PRIVATE_SEED_HEX,
+    wallpaperId: "",
+    wallpaperUrl: "",
+    solidColor: "",
+    hasPersistentBackdrop: false,
+    blurEnabled,
+    blurIntensity,
+    blurPct,
+    blurVars,
+    cssVars,
+    oklabVars,
+    ambientGradient,
+    iconMode: "dark",
+    surface: scheme.surface,
+    scheme,
+    lwt,
+    home: null,
+  };
+}
 
 export function normalizeBrandIconMode(mode) {
   const clean = String(mode || "").trim().toLowerCase();
@@ -82,8 +284,8 @@ export function getBrandIconModePref(winOrPrefs = null) {
   return "auto";
 }
 
-export function getBrandLogoUriForTheme(isDark = true, size = 64, iconMode = "auto") {
-  const variant = resolveBrandIconVariant(isDark, iconMode);
+export function getBrandLogoUriForTheme(isDark = true, size = 64, iconMode = "auto", { isPrivate = false } = {}) {
+  const variant = isPrivate ? "private" : resolveBrandIconVariant(isDark, iconMode);
   const allowed = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512];
   const sz = allowed.includes(Number(size)) ? Number(size) : 64;
   return `resource://mozaika/branding/mozaika-${variant}-${sz}.png`;
@@ -259,7 +461,8 @@ async function _applyWin32ModeIconNow(win, variant, token) {
   }
 
   // 2. Sync static .ico files for pinned taskbar shortcut & future windows when Dark/Light changes
-  if (_lastPersistedVariant !== variant && typeof IOUtils?.write === "function") {
+  // NEVER overwrite global normal-window icons when applying the Private Window icon.
+  if (variant !== "private" && _lastPersistedVariant !== variant && typeof IOUtils?.write === "function") {
     try {
       const icoBytes = await IOUtils.read(
         PathUtils.join(rootPath, "branding", `mozaika-${variant}.ico`)
@@ -302,18 +505,22 @@ async function _applyWin32ModeIconNow(win, variant, token) {
   return true;
 }
 
-export function syncDynamicWindowIcon(win, isDark = true, { immediate = false, iconMode = null } = {}) {
+export function syncDynamicWindowIcon(win, isDark = true, { immediate = false, iconMode = null, isPrivate = false } = {}) {
   if (!win || win.closed) return null;
   const dark = Boolean(isDark);
+  const privateWin = Boolean(isPrivate) || isPrivateBrowserWindow(win);
   const resolvedMode = normalizeBrandIconMode(iconMode || getBrandIconModePref(win));
-  const variant = resolveBrandIconVariant(dark, resolvedMode);
-  const logoUri = getBrandLogoUriForTheme(dark, 64, resolvedMode);
+  const variant = privateWin ? "private" : resolveBrandIconVariant(dark, resolvedMode);
+  const logoUri = getBrandLogoUriForTheme(dark, 64, resolvedMode, { isPrivate: privateWin });
   win.__mozaikaDynamicTabIconUri = logoUri;
   win.__mozaikaBrandIconVariant = variant;
   win.__mozaikaBrandIconMode = resolvedMode;
   try {
     win.document?.documentElement?.setAttribute?.("mozaika-brand-icon", variant);
     win.document?.documentElement?.setAttribute?.("mozaika-brand-icon-mode", resolvedMode);
+    if (privateWin) {
+      win.document?.documentElement?.setAttribute?.("mozaika-private-window", "true");
+    }
     win.document?.documentElement?.style?.setProperty?.(
       "--mozaika-brand-logo-url",
       `url("${logoUri}")`
@@ -329,7 +536,11 @@ export function syncDynamicWindowIcon(win, isDark = true, { immediate = false, i
     } catch (_) {}
   }
 
-  if (st.lastVariant === variant && (st.big || st.small) && _lastPersistedVariant === variant) {
+  if (
+    st.lastVariant === variant &&
+    (st.big || st.small) &&
+    (variant === "private" || _lastPersistedVariant === variant)
+  ) {
     return logoUri;
   }
   st.lastVariant = variant;
@@ -484,7 +695,68 @@ export function readWorkspaceThemeOverrideFromPrefs(prefSvc, wsId) {
   return parsedTheme;
 }
 
+export function computeDormantIconTintVars(primaryHex, isDark = true, variant = "tonalSpot") {
+  const raw = String(primaryHex || "").trim().replace(/^#/, "");
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let valid = false;
+  if (/^[0-9a-f]{3}$/i.test(raw)) {
+    r = parseInt(raw[0] + raw[0], 16);
+    g = parseInt(raw[1] + raw[1], 16);
+    b = parseInt(raw[2] + raw[2], 16);
+    valid = true;
+  } else if (/^[0-9a-f]{6}$/i.test(raw)) {
+    r = parseInt(raw.slice(0, 2), 16);
+    g = parseInt(raw.slice(2, 4), 16);
+    b = parseInt(raw.slice(4, 6), 16);
+    valid = true;
+  }
+  const monoFilter = isDark
+    ? "grayscale(100%) opacity(0.56) contrast(1.05)"
+    : "grayscale(100%) opacity(0.62) contrast(1.06)";
+  if (!valid) {
+    return {
+      "--mozaika-dormant-tint-hue": "0deg",
+      "--mozaika-dormant-tint-filter": monoFilter,
+    };
+  }
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  const d = max - min;
+  const s = d === 0 ? 0 : l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  if (s < 0.08) {
+    return {
+      "--mozaika-dormant-tint-hue": "0deg",
+      "--mozaika-dormant-tint-filter": monoFilter,
+    };
+  }
+  let h = 0;
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
+  else if (max === gn) h = ((bn - rn) / d + 2) / 6;
+  else h = ((rn - gn) / d + 4) / 6;
+  const hDeg = h * 360;
+  const rotDeg = Math.round(((hDeg - 38) % 360 + 360) % 360);
+  const isNeutral = variant === "neutral";
+  const sepiaPct = isNeutral ? 58 : 82;
+  const satBase = isNeutral ? 115 : 150;
+  const satPct = Math.round(satBase + Math.min(1, s) * (isNeutral ? 85 : 165));
+  const brightPct = isDark ? 104 : 92;
+  const opacity = isDark ? 0.74 : 0.78;
+  return {
+    "--mozaika-dormant-tint-hue": `${rotDeg}deg`,
+    "--mozaika-dormant-tint-filter": `grayscale(100%) sepia(${sepiaPct}%) hue-rotate(${rotDeg}deg) saturate(${satPct}%) brightness(${brightPct}%) opacity(${opacity})`,
+  };
+}
+
 export function buildStartupThemeSnapshot({ prefs = null, win = null, engine = null, workspaceId = null } = {}) {
+  if (isPrivateBrowserWindow(win)) {
+    return buildPrivateWindowThemeSnapshot({ engine, prefs, win });
+  }
   const prefSvc = prefs || (typeof Services !== "undefined" ? Services.prefs : null);
   const getStr = (k, d = "") => {
     try {
@@ -606,10 +878,12 @@ export function buildStartupThemeSnapshot({ prefs = null, win = null, engine = n
         )
       : null;
   const scheme = m3?.variants?.[variant] || m3?.variants?.tonalSpot || null;
-  const cssVars =
-    scheme && engine && typeof engine.toCSSVariables === "function"
+  const cssVars = {
+    ...(scheme && engine && typeof engine.toCSSVariables === "function"
       ? engine.toCSSVariables(scheme)
-      : {};
+      : {}),
+    ...computeDormantIconTintVars(scheme?.primary || effectiveSeed, isDark, variant),
+  };
   const oklabTokens =
     scheme && engine && typeof engine.computeOklabActivePillTokens === "function"
       ? engine.computeOklabActivePillTokens(scheme, isDark)
@@ -726,6 +1000,10 @@ export function applyThemeSnapshotToWindow(win, snapshot) {
   root.setAttribute("mozaika-theme-mode", "materialYou");
   root.setAttribute("mozaika-theme-dark", snapshot.isDark ? "true" : "false");
   root.setAttribute("mozaika-theme-variant", snapshot.variant || "tonalSpot");
+  if (snapshot.isPrivate) {
+    root.setAttribute("mozaika-private-window", "true");
+    root.setAttribute("mozaika-theme", "dark");
+  }
 
   if (root.style?.setProperty) {
     for (const [k, v] of Object.entries(snapshot.cssVars || {})) {
@@ -805,7 +1083,7 @@ export function applyThemeSnapshotToWindow(win, snapshot) {
 }
 
 export function publishStartupThemeSnapshot(snapshot) {
-  if (!snapshot) return;
+  if (!snapshot || snapshot.isPrivate === true) return;
   try {
     const ppmm = typeof Services !== "undefined" ? Services.ppmm : null;
     if (!ppmm?.sharedData?.set) return;
@@ -816,12 +1094,19 @@ export function publishStartupThemeSnapshot(snapshot) {
       !String(snapshot.wallpaperUrl).startsWith("file://")
         ? snapshot.wallpaperUrl
         : "";
+    const customWallpaperFileUrl =
+      snapshot.hasPersistentBackdrop &&
+      snapshot.wallpaperUrl &&
+      String(snapshot.wallpaperUrl).startsWith("file://")
+        ? String(snapshot.wallpaperUrl)
+        : "";
     ppmm.sharedData.set("mozaika:startupTheme", {
       mode: snapshot.mode,
       isDark: Boolean(snapshot.isDark),
       surface: snapshot.surface || (snapshot.isDark ? "#131318" : "#fbf8ff"),
       solidColor: snapshot.solidColor || "",
       wallpaperUrl: contentWallpaperUrl,
+      customWallpaperFileUrl,
       ambientGradient: snapshot.ambientGradient || "",
       cssVars: snapshot.cssVars || {},
       blurVars: snapshot.blurVars || {},
@@ -1220,8 +1505,8 @@ export class MozaikaThemeManager {
       ? engine.generateM3Schemes(effectiveSeed === "AccentColor" ? "#818cf8" : effectiveSeed, isDark)
       : this.generateFallbackSchemes(effectiveSeed, isDark);
     const scheme = m3?.variants?.[state.variant] || m3?.variants?.tonalSpot || {};
-    const cssVars =
-      engine && typeof engine.toCSSVariables === "function"
+    const cssVars = {
+      ...(engine && typeof engine.toCSSVariables === "function"
         ? engine.toCSSVariables(scheme)
         : {
             "--md-sys-color-primary": scheme.primary,
@@ -1229,7 +1514,9 @@ export class MozaikaThemeManager {
             "--md-sys-color-surface-container": scheme.surfaceContainer,
             "--md-sys-color-outline-variant": scheme.outlineVariant,
             "--mozaika-primary-color": scheme.primary,
-          };
+          }),
+      ...computeDormantIconTintVars(scheme?.primary || effectiveSeed, isDark, state.variant),
+    };
 
     const pct = Math.max(
       10,
@@ -2326,6 +2613,67 @@ export class MozaikaThemeManager {
     const root = this.doc.documentElement;
     if (!root) return;
 
+    // Dedicated Amethyst / Violet Material You theme for Private Windows
+    if (isPrivateBrowserWindow(this.win)) {
+      const engine = this.getEngine();
+      const privSnap = buildPrivateWindowThemeSnapshot({
+        engine,
+        prefs: this.spatial?.getServices?.()?.prefs,
+        win: this.win,
+      });
+      this.activeSchemes = this.activeSchemes || {};
+      this.accent = privSnap.scheme.primary;
+      this.surface = privSnap.surface;
+      root.setAttribute("mozaika-private-window", "true");
+      root.setAttribute("mozaika-theme-mode", "materialYou");
+      root.setAttribute("mozaika-theme-dark", "true");
+      root.setAttribute("mozaika-theme", "dark");
+      root.setAttribute("mozaika-theme-variant", "tonalSpot");
+      this._appliedCssVarKeys = [];
+      for (const [k, v] of Object.entries(privSnap.cssVars)) {
+        root.style?.setProperty?.(k, v);
+        this._appliedCssVarKeys.push(k);
+      }
+      for (const [k, v] of Object.entries(privSnap.oklabVars)) {
+        root.style?.setProperty?.(k, v);
+        this._appliedCssVarKeys.push(k);
+      }
+      const tabbox = this.doc.getElementById?.("tabbrowser-tabbox");
+      if (privSnap.blurEnabled) {
+        this.ensureWindowBlurLayer();
+        root.setAttribute("mozaika-blur-ui", "true");
+        root.setAttribute("mozaika-blur-intensity", privSnap.blurIntensity);
+        root.setAttribute("mozaika-blur-pct", String(privSnap.blurPct));
+        for (const [k, v] of Object.entries(privSnap.blurVars)) {
+          root.style?.setProperty?.(k, v);
+        }
+        root.style?.removeProperty?.("--mozaika-wallpaper-url");
+        root.style?.setProperty?.("--mozaika-window-backdrop", privSnap.ambientGradient);
+      } else {
+        root.removeAttribute("mozaika-blur-ui");
+        root.removeAttribute("mozaika-blur-intensity");
+        root.removeAttribute("mozaika-blur-pct");
+        root.style?.removeProperty?.("--mozaika-wallpaper-url");
+        root.style?.removeProperty?.("--mozaika-window-backdrop");
+      }
+      if (tabbox) {
+        tabbox.removeAttribute("mozaika-wallpaper");
+        tabbox.style?.removeProperty?.("--mozaika-wallpaper-url");
+      }
+      if (privSnap.lwt) {
+        this.withSuppressedPrefObserver(() => {
+          this._notifyLwtSafely(privSnap.lwt);
+        });
+      }
+      try {
+        this.dynamicIconDataUri = syncDynamicWindowIcon(this.win, true, {
+          isPrivate: true,
+        });
+        this.spatial?.syncAllInternalTabFavicons?.();
+      } catch (_) {}
+      return;
+    }
+
     if (this.mode === "firefox") {
       root.setAttribute("mozaika-theme-mode", "firefox");
       root.setAttribute("mozaika-theme-dark", this.isDark ? "true" : "false");
@@ -2437,6 +2785,15 @@ export class MozaikaThemeManager {
       "--mozaika-oklab-pill-fg": oklabTokens.pillFg,
     };
     for (const [k, v] of Object.entries(oklabVars)) {
+      root.style.setProperty(k, v);
+      this._appliedCssVarKeys.push(k);
+    }
+    const dormantTintVars = computeDormantIconTintVars(
+      scheme?.primary || this.seedHex,
+      this.isDark,
+      this.variant
+    );
+    for (const [k, v] of Object.entries(dormantTintVars)) {
       root.style.setProperty(k, v);
       this._appliedCssVarKeys.push(k);
     }

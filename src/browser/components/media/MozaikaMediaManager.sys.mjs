@@ -1918,14 +1918,41 @@ export const MozaikaMediaManager = {
     stopBubble(scrubEl, true);
     stopBubble(volSliderEl, true);
 
-    // Clicking a collapsed sliver expands that media source smoothly in the Pixel stack
-    surfaceEl?.addEventListener?.("click", (e) => {
-      if (surfaceEl.getAttribute?.("data-active") === "true" || !item.sourceId) return;
+    // Clicking/pressing a collapsed sliver expands that media source smoothly in the Pixel stack
+    const activateCollapsedCard = (e) => {
+      if (surfaceEl.getAttribute?.("data-active") === "true" || !item.sourceId) return false;
       e?.preventDefault?.();
       e?.stopPropagation?.();
       surfaceEl.blur?.();
       cardState.selectedSourceId = item.sourceId;
       this.executeCommand({ id: item.sourceId, action: "selectSource" });
+      return true;
+    };
+    surfaceEl?.addEventListener?.("pointerdown", (e) => {
+      if (surfaceEl.getAttribute?.("data-active") === "true") return;
+      e?.stopPropagation?.();
+    });
+    surfaceEl?.addEventListener?.("mousedown", (e) => {
+      if (surfaceEl.getAttribute?.("data-active") === "true" || !item.sourceId) return;
+      if (typeof e?.button === "number" && e.button !== 0) return;
+      item._activatedOnMouseDownAt = Date.now();
+      activateCollapsedCard(e);
+    });
+    surfaceEl?.addEventListener?.("click", (e) => {
+      if (surfaceEl.getAttribute?.("data-active") === "true" || !item.sourceId) return;
+      if (item._activatedOnMouseDownAt && Date.now() - item._activatedOnMouseDownAt < 400) {
+        item._activatedOnMouseDownAt = 0;
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        return;
+      }
+      activateCollapsedCard(e);
+    });
+    surfaceEl?.addEventListener?.("keydown", (e) => {
+      if (surfaceEl.getAttribute?.("data-active") === "true" || !item.sourceId) return;
+      if (e?.key === "Enter" || e?.key === " ") {
+        activateCollapsedCard(e);
+      }
     });
 
     appBadgeBtn?.addEventListener?.("click", () => {
@@ -2365,6 +2392,13 @@ export const MozaikaMediaManager = {
     el.setAttribute?.("data-pip-active", pipActive ? "true" : "false");
     el.setAttribute?.("data-has-art", coverUri ? "true" : "false");
     el.setAttribute?.("title", isActive ? "" : `${titleText} — ${subText}`);
+    if (isActive) {
+      el.removeAttribute?.("role");
+      el.removeAttribute?.("tabindex");
+    } else {
+      el.setAttribute?.("role", "button");
+      el.setAttribute?.("tabindex", "0");
+    }
 
     if (els.artImg) {
       if (coverUri) {

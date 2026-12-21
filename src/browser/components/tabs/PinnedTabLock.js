@@ -1477,13 +1477,13 @@
           }
         };
         if (activeSession && (activeSession.tabs.includes(tab) || (mirror && activeSession.tabs.includes(mirror)))) {
-          ensureInsertedForSplit();
           const target = (mirror && activeSession.tabs.includes(mirror)) ? mirror : tab;
           spatial.focusTabInSession(activeSession, target, { animate: true });
-        } else if (ownedSession && ownedSession.tabs?.length >= 2) {
           ensureInsertedForSplit();
+        } else if (ownedSession && ownedSession.tabs?.length >= 2) {
           const target = (mirror && ownedSession.tabs.includes(mirror)) ? mirror : tab;
           spatial.focusTabInSession(ownedSession, target, { animate: true });
+          ensureInsertedForSplit();
         } else {
           // Select first so Firefox's native selection pipeline (getRelatedElement -> insertBrowser ->
           // SessionStore foreground restore -> AsyncTabSwitcher) runs in native order.
@@ -2298,11 +2298,40 @@
         </div>
         `;
 
+      const spatial = this.win?.gMozaikaSpatial;
       const dockHtmlChanged = dock._mozaikaLastDockHTML !== nextDockHTML;
       if (dockHtmlChanged) {
+        let prevHoverAppId = null;
+        let prevHoverX = "";
+        let prevHoverY = "";
+        const prevHoverEl = spatial?._hoverGlowEl || null;
+        if (prevHoverEl && (dock.contains?.(prevHoverEl) || prevHoverEl.parentElement === dock || prevHoverEl.parentElement?.parentElement === dock)) {
+          prevHoverAppId = prevHoverEl.getAttribute?.("data-app-id") || null;
+          prevHoverX = prevHoverEl.style?.getPropertyValue?.("--mozaika-hover-x") || "";
+          prevHoverY = prevHoverEl.style?.getPropertyValue?.("--mozaika-hover-y") || "";
+        }
         dock._mozaikaLastDockHTML = nextDockHTML;
         this.setHTML(dock, nextDockHTML);
         this.bindDockTileEvents(dock);
+        spatial?.ensureGlowHoverHost?.(dock);
+        if (prevHoverAppId) {
+          const newTile = Array.from(dock.querySelectorAll?.(".mozaika-essential-tile") || []).find(
+            (t) => t.getAttribute?.("data-app-id") === prevHoverAppId
+          );
+          if (newTile && newTile.matches?.(":hover")) {
+            spatial._hoverGlowEl = newTile;
+            spatial._hoverGlowSurfaceEl = newTile;
+            spatial._hoverGlowRect = null;
+            if (prevHoverX) newTile.style?.setProperty?.("--mozaika-hover-x", prevHoverX);
+            if (prevHoverY) newTile.style?.setProperty?.("--mozaika-hover-y", prevHoverY);
+            newTile.setAttribute?.("mozaika-hover-glow", "true");
+            spatial._syncTabHoverGlowColor?.(newTile);
+          } else {
+            spatial?._clearTabHoverSpotlight?.();
+          }
+        }
+      } else {
+        spatial?.ensureGlowHoverHost?.(dock);
       }
 
       // Lock Collapsed Icon Rail dock height to match the expanded Bento dock height
@@ -2321,7 +2350,6 @@
       for (let i = 0; i < visibleApps.length; i++) placeSpan(1);
       for (let i = 0; i < openedOverflowApps.length; i++) placeSpan(Math.min(2, cols));
       const baseRowH = this.tileSize === "compact" ? 36 : this.tileSize === "large" ? 56 : 44;
-      const spatial = this.win?.gMozaikaSpatial;
       const isVerticalRail = Boolean(
         spatial?.isVerticalTabsEnabled?.() && spatial?.sidebarCollapsedRail && !spatial?.compactSidebar
       );
@@ -2430,7 +2458,11 @@
                   liveTab.getAttribute?.("discarded") === "true" ||
                   spatial?.isTabUnloaded?.(liveTab)
               );
-              if (!isUnloaded && liveTab !== this.win.gBrowser?.selectedTab) {
+              const inActiveVisibleSplit = Boolean(
+                liveTab?.linkedBrowser &&
+                  spatial?.getVisibleSplitBrowsers?.()?.includes?.(liveTab.linkedBrowser)
+              );
+              if (!isUnloaded && !inActiveVisibleSplit && liveTab !== this.win.gBrowser?.selectedTab) {
                 try {
                   this.win.gBrowser?.warmupTab?.(liveTab);
                 } catch (_) {}

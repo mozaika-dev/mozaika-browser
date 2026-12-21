@@ -37,6 +37,14 @@ const ABOUT_NEWTAB_PROCESS_SCRIPT =
   "resource://mozaika/src/browser/components/newtab/mozaika-about-newtab-process.js";
 const MOZAIKA_RESOURCE_MSG = "MozaikaResource:Read";
 const MOZAIKA_BASEURL_MSG = "MozaikaResource:BaseURL";
+const MOZAIKA_WALLPAPER_MSG = "MozaikaResource:ReadWallpaper";
+const MOZAIKA_HOME_BUNDLE_MSG = "MozaikaResource:ReadHomeBundle";
+const HOME_BUNDLE_MODULE_PATHS = [
+  "src/browser/components/newtab/mozaika-home.mjs",
+  "src/browser/components/newtab/mozaika-search.mjs",
+  "src/browser/components/newtab/mozaika-widgets.mjs",
+  "src/browser/components/newtab/mozaika-wallpaper-engine.mjs",
+];
 const MOZAIKA_RESOURCE_EXT_ID = "mozaika-assets@mozaika.local";
 const MOZAIKA_RESOURCE_UUID = "7c42d910-4a12-4b88-9e11-3a0e92b70009";
 
@@ -89,6 +97,10 @@ export const MozaikaBrowserManager = {
   _aboutFactory: null,
   _styleURI: null,
   _newTabProcessRegistered: false,
+  _resourceCache: new Map(),
+  _resourceTextCache: new Map(),
+  _wallpaperDataUriCache: new Map(),
+  _wallpaperUrlIndex: new Map(),
 
   init() {
     if (this._initialized) return;
@@ -138,6 +150,13 @@ export const MozaikaBrowserManager = {
         this.attachToWindow(win);
       }
     }
+
+    // Prewarm home HTML/modules, active custom wallpaper, and home store into RAM
+    Promise.resolve().then(() => {
+      if (this._initialized && !this.isHotReloadEnabled()) {
+        this.prewarmHomeStartupResources();
+      }
+    });
   },
 
   uninit() {
@@ -156,6 +175,8 @@ export const MozaikaBrowserManager = {
     try {
       Services.ppmm?.removeMessageListener?.(MOZAIKA_RESOURCE_MSG, this);
       Services.ppmm?.removeMessageListener?.(MOZAIKA_BASEURL_MSG, this);
+      Services.ppmm?.removeMessageListener?.(MOZAIKA_WALLPAPER_MSG, this);
+      Services.ppmm?.removeMessageListener?.(MOZAIKA_HOME_BUNDLE_MSG, this);
     } catch (_) {}
   },
 
@@ -239,6 +260,8 @@ export const MozaikaBrowserManager = {
         this._resolveMozaikaRootDir();
         Services.ppmm.addMessageListener(MOZAIKA_RESOURCE_MSG, this);
         Services.ppmm.addMessageListener(MOZAIKA_BASEURL_MSG, this);
+        Services.ppmm.addMessageListener(MOZAIKA_WALLPAPER_MSG, this);
+        Services.ppmm.addMessageListener(MOZAIKA_HOME_BUNDLE_MSG, this);
         this._resourceListenerAdded = true;
       }
     } catch (e) {
@@ -254,6 +277,12 @@ export const MozaikaBrowserManager = {
         uuid: MOZAIKA_RESOURCE_UUID,
         baseURL: rootDir ? Services.io.newFileURI(rootDir).spec : "",
       };
+    }
+    if (message?.name === MOZAIKA_WALLPAPER_MSG) {
+      return this.readWallpaperDataUriSync(message.data?.url || "");
+    }
+    if (message?.name === MOZAIKA_HOME_BUNDLE_MSG) {
+      return this.readHomeBundleSync(message.data?.customWallpaperFileUrl || "");
     }
     if (message?.name !== MOZAIKA_RESOURCE_MSG) {
       return null;
@@ -285,6 +314,11 @@ export const MozaikaBrowserManager = {
         if (p === "." || p === "..") {
           return { ok: false, error: "Path traversal rejected" };
         }
+      }
+
+      const hotReload = this.isHotReloadEnabled();
+      if (!hotReload && this._resourceCache.has(clean)) {
+        return this._resourceCache.get(clean);
       }
 
       const file = rootDir.clone();
@@ -320,10 +354,266 @@ export const MozaikaBrowserManager = {
       const ext = dotIdx >= 0 ? lower.slice(dotIdx) : "";
       const contentType = RESOURCE_MIME_BY_EXT[ext] || "application/octet-stream";
 
-      return { ok: true, contentType, bytes };
+      const result = { ok: true, contentType, bytes };
+      if (!hotReload) {
+        if (this._resourceCache.size >= 64) {
+          const oldest = this._resourceCache.keys().next().value;
+          if (oldest !== undefined) this._resourceCache.delete(oldest);
+        }
+        this._resourceCache.set(clean, result);
+      }
+      return result;
     } catch (err) {
       return { ok: false, error: String(err?.message || err) };
     }
+  },
+
+  _bytesToBase64(bytes) {
+    if (!bytes || !bytes.length) return "";
+    if (typeof Buffer !== "undefined") {
+      return Buffer.from(bytes).toString("base64");
+    }
+    const CHUNK = 0x8000;
+    let str = "";
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      str += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    }
+    return btoa(str);
+  },
+
+  _detectImageMime(bytes, fileUrl = "") {
+    if (bytes && bytes.length >= 4) {
+      if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+        return "image/png";
+      }
+      if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+        return "image/jpeg";
+      }
+      if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+        return "image/gif";
+      }
+      if (
+        bytes.length >= 12 &&
+        bytes[0] === 0x52 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x46 &&
+        bytes[8] === 0x57 &&
+        bytes[9] === 0x45 &&
+        bytes[10] === 0x42 &&
+        bytes[11] === 0x50
+      ) {
+        return "image/webp";
+      }
+      try {
+        const head = new TextDecoder("utf-8", { fatal: false }).decode(
+          bytes.subarray(0, Math.min(256, bytes.length))
+        );
+        if (/^\s*(?:<\?xml[\s\S]*?)?<svg[\s>]/i.test(head)) {
+          return "image/svg+xml";
+        }
+      } catch (_) {}
+    }
+    const lower = String(fileUrl || "").toLowerCase();
+    if (lower.endsWith(".svg")) return "image/svg+xml";
+    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+    if (lower.endsWith(".webp")) return "image/webp";
+    if (lower.endsWith(".gif")) return "image/gif";
+    if (lower.endsWith(".avif")) return "image/avif";
+    return "image/png";
+  },
+
+  isAllowedWallpaperFile(file, rawFileUrl) {
+    if (!file || !rawFileUrl) return false;
+    const normUrl = String(rawFileUrl).trim();
+    const normPath = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
+    // (a) Allow files stored inside ProfD/mozaika-wallpapers
+    try {
+      const profD = Services?.dirsvc?.get?.("ProfD", Ci.nsIFile);
+      if (profD) {
+        const wpDir = profD.clone();
+        wpDir.append("mozaika-wallpapers");
+        const dirPrefix = normPath(wpDir.path) + "/";
+        const candidatePath = normPath(file.path);
+        if (candidatePath.startsWith(dirPrefix) && !candidatePath.includes("/../")) {
+          return true;
+        }
+      }
+    } catch (_) {}
+
+    // (b) Allow the active global or per-workspace wallpaperData pref value
+    try {
+      const prefs = Services?.prefs;
+      if (prefs) {
+        const activeGlobal = String(prefs.getStringPref?.("mozaika.theme.wallpaperData", "") || "").trim();
+        if (activeGlobal && activeGlobal === normUrl) {
+          return true;
+        }
+        const wsRaw = String(prefs.getStringPref?.("mozaika.workspaces.themes", "") || "").trim();
+        if (wsRaw) {
+          const parsed = JSON.parse(wsRaw);
+          if (parsed && typeof parsed === "object") {
+            for (const entry of Object.values(parsed)) {
+              if (
+                entry &&
+                typeof entry.customWallpaperData === "string" &&
+                entry.customWallpaperData.trim() === normUrl
+              ) {
+                return true;
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    return false;
+  },
+
+  getCachedWallpaperDataUri(rawFileUrl) {
+    if (!rawFileUrl) return "";
+    return this._wallpaperUrlIndex.get(String(rawFileUrl).trim()) || "";
+  },
+
+  readWallpaperDataUriSync(rawFileUrl) {
+    try {
+      const url = String(rawFileUrl || "").trim();
+      if (!url || !url.toLowerCase().startsWith("file://")) {
+        return { ok: false, error: "Not a file:// URL" };
+      }
+
+      let file = null;
+      try {
+        const uri = Services.io.newURI(url);
+        if (typeof Ci !== "undefined" && Ci.nsIFileURL) {
+          file = uri.QueryInterface(Ci.nsIFileURL).file;
+        } else if (uri?.file) {
+          file = uri.file;
+        }
+      } catch (_) {}
+      if (!file || !file.exists() || !file.isFile()) {
+        return { ok: false, error: "Wallpaper file not found" };
+      }
+
+      if (!this.isAllowedWallpaperFile(file, url)) {
+        return { ok: false, error: "Disallowed wallpaper path" };
+      }
+
+      if (file.fileSize > 16 * 1024 * 1024) {
+        return { ok: false, error: "Wallpaper exceeds max size" };
+      }
+
+      const mtime = Number(file.lastModifiedTime || 0);
+      const size = Number(file.fileSize || 0);
+      const cacheKey = `${url}|${mtime}|${size}`;
+      if (this._wallpaperDataUriCache.has(cacheKey)) {
+        const cached = this._wallpaperDataUriCache.get(cacheKey);
+        this._wallpaperUrlIndex.set(url, cached.dataUri);
+        return cached;
+      }
+
+      const fis = Cc["@mozilla.org/network/file-input-stream;1"].createInstance(
+        Ci.nsIFileInputStream
+      );
+      fis.init(file, -1, 0, 0);
+      const bis = Cc["@mozilla.org/binaryinputstream;1"].createInstance(
+        Ci.nsIBinaryInputStream
+      );
+      bis.setInputStream(fis);
+      let bytes;
+      try {
+        bytes = size > 0 ? new Uint8Array(bis.readByteArray(size)) : new Uint8Array(0);
+      } finally {
+        try { bis.close(); } catch (_) {}
+        try { fis.close(); } catch (_) {}
+      }
+
+      const contentType = this._detectImageMime(bytes, url);
+      const dataUri = `data:${contentType};base64,${this._bytesToBase64(bytes)}`;
+      const result = { ok: true, contentType, dataUri };
+
+      if (this._wallpaperDataUriCache.size >= 8) {
+        const oldestKey = this._wallpaperDataUriCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          const oldUrl = String(oldestKey).split("|")[0];
+          this._wallpaperDataUriCache.delete(oldestKey);
+          if (oldUrl && this._wallpaperUrlIndex.get(oldUrl) !== dataUri) {
+            this._wallpaperUrlIndex.delete(oldUrl);
+          }
+        }
+      }
+      this._wallpaperDataUriCache.set(cacheKey, result);
+      this._wallpaperUrlIndex.set(url, dataUri);
+      return result;
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  },
+
+  _readMozaikaResourceTextSync(relPath) {
+    const clean = String(relPath || "").replace(/^resource:\/\/mozaika\//, "");
+    const hotReload = this.isHotReloadEnabled();
+    if (!hotReload && this._resourceTextCache.has(clean)) {
+      return this._resourceTextCache.get(clean);
+    }
+    const res = this.readMozaikaResourceSync(clean);
+    if (!res?.ok) return null;
+    const text =
+      typeof TextDecoder === "function"
+        ? new TextDecoder("utf-8").decode(res.bytes)
+        : String.fromCharCode(...res.bytes);
+    if (!hotReload) {
+      if (this._resourceTextCache.size >= 64) {
+        const oldest = this._resourceTextCache.keys().next().value;
+        if (oldest !== undefined) this._resourceTextCache.delete(oldest);
+      }
+      this._resourceTextCache.set(clean, text);
+    }
+    return text;
+  },
+
+  readHomeBundleSync(customWallpaperFileUrl = "") {
+    try {
+      const htmlPath = "src/browser/components/newtab/mozaika-home.html";
+      const html = this._readMozaikaResourceTextSync(htmlPath);
+      if (html == null) {
+        return { ok: false, error: "Failed to read mozaika-home.html" };
+      }
+      const modules = {};
+      for (const modPath of HOME_BUNDLE_MODULE_PATHS) {
+        const src = this._readMozaikaResourceTextSync(modPath);
+        if (src != null) {
+          modules[modPath] = src;
+        }
+      }
+      let wallpaperDataUri = "";
+      if (customWallpaperFileUrl && String(customWallpaperFileUrl).startsWith("file://")) {
+        const wpRes = this.readWallpaperDataUriSync(customWallpaperFileUrl);
+        if (wpRes?.ok && wpRes.dataUri) {
+          wallpaperDataUri = wpRes.dataUri;
+        }
+      }
+      return { ok: true, html, modules, wallpaperDataUri };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  },
+
+  prewarmHomeStartupResources() {
+    try {
+      if (!this._initialized || this.isHotReloadEnabled()) return;
+      const snap = Services?.ppmm?.sharedData?.get?.("mozaika:startupTheme") || null;
+      this.readHomeBundleSync(snap?.customWallpaperFileUrl || "");
+    } catch (_) {}
+    try {
+      if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.importESModule === "function") {
+        const mod = ChromeUtils.importESModule(
+          "resource://mozaika/src/browser/components/newtab/MozaikaNewTabParent.sys.mjs"
+        );
+        mod?.prewarmHomeStore?.();
+      }
+    } catch (_) {}
   },
 
   _getStartupThemeHelpers() {
@@ -533,6 +823,11 @@ export const MozaikaBrowserManager = {
     const horizScalePct = Math.max(75, Math.min(130, Math.round(Number.isFinite(rawHorizScale) ? rawHorizScale : 100)));
     const rawVertScale = getInt("mozaika.tabbar.verticalScale", 100);
     const vertScalePct = Math.max(75, Math.min(130, Math.round(Number.isFinite(rawVertScale) ? rawVertScale : 100)));
+    const rawBezelSize = getInt("mozaika.tabbar.bezelSize", 6);
+    const bezelSizePx = Math.max(0, Math.min(12, Math.round(Number.isFinite(rawBezelSize) ? rawBezelSize : 6)));
+    const rawCornerRadius = getInt("mozaika.tabbar.cornerRadius", 6);
+    const cornerRadiusPx = Math.max(0, Math.min(14, Math.round(Number.isFinite(rawCornerRadius) ? rawCornerRadius : 6)));
+    const cornerInnerRadiusPx = Math.max(0, cornerRadiusPx - 1);
     const rScale = railScalePct / 100;
     const vScale = vertScalePct / 100;
     const hScale = (!verticalTabs && horizTabbarMode === "rail" ? railScalePct : horizScalePct) / 100;
@@ -550,8 +845,11 @@ export const MozaikaBrowserManager = {
       ? 0
       : collapsedRail
         ? railWidthPx
-        : effectiveSidebarW + (compactSidebar ? 6 : 0);
+        : effectiveSidebarW + (compactSidebar ? bezelSizePx : 0);
     if (root.style?.setProperty) {
+      root.style.setProperty("--mozaika-content-bezel", `${bezelSizePx}px`);
+      root.style.setProperty("--mozaika-content-radius", `${cornerRadiusPx}px`);
+      root.style.setProperty("--mozaika-content-inner-radius", `${cornerInnerRadiusPx}px`);
       root.style.setProperty("--mozaika-sidebar-custom-width", `${effectiveSidebarW}px`);
       root.style.setProperty("--sidebar-expanded-launcher-width", `${effectiveSidebarW}px`);
       root.style.setProperty("--mozaika-sidebar-live-width", `${liveSidebarW}px`);
@@ -927,6 +1225,14 @@ export const MozaikaBrowserManager = {
       if (defBranch.getPrefType("mozaika.home.enabled") === Services.prefs.PREF_INVALID) {
         defBranch.setBoolPref("mozaika.home.enabled", true);
       }
+      try {
+        if (Services.prefs.getBoolPref("mozaika.home.enabled", true)) {
+          Services.prefs.setBoolPref("browser.startup.homepage.abouthome_cache.enabled", false);
+        }
+        Services.prefs.setBoolPref("browser.taskbar.lists.enabled", false);
+        Services.prefs.setBoolPref("browser.privatebrowsing.promo.enabled", false);
+        Services.prefs.setStringPref("browser.privatebrowsing.vpnpromourl", "");
+      } catch (_) {}
       if (defBranch.getPrefType("mozaika.newtab.action") === Services.prefs.PREF_INVALID) {
         defBranch.setStringPref("mozaika.newtab.action", "new_tab");
       }
@@ -1021,6 +1327,8 @@ export const MozaikaBrowserManager = {
         ["mozaika.tabbar.railScale", 120],
         ["mozaika.tabbar.horizontalScale", 120],
         ["mozaika.tabbar.verticalScale", 100],
+        ["mozaika.tabbar.bezelSize", 6],
+        ["mozaika.tabbar.cornerRadius", 6],
       ]) {
         if (defBranch.getPrefType(prefName) === Services.prefs.PREF_INVALID) {
           defBranch.setIntPref(prefName, defaultVal);
@@ -1912,7 +2220,16 @@ export const MozaikaBrowserManager = {
       const baseWin = win.docShell?.treeOwner?.QueryInterface?.(Ci.nsIBaseWindow);
       const nativeHandle = String(baseWin?.nativeHandle || "").trim();
       if (!nativeHandle || nativeHandle === "0" || nativeHandle === "0x0") return false;
-      return this._runMozaikaLauncherHelper(["--stamp-window", nativeHandle]);
+      let isPrivate = false;
+      try {
+        isPrivate =
+          win.document?.documentElement?.getAttribute?.("privatebrowsingmode") === "temporary" ||
+          Boolean(win.PrivateBrowsingUtils?.isWindowPrivate?.(win));
+      } catch (_) {}
+      const args = isPrivate
+        ? ["--stamp-window", nativeHandle, "--private"]
+        : ["--stamp-window", nativeHandle];
+      return this._runMozaikaLauncherHelper(args);
     } catch (e) {
       console.warn("[MozaikaBrowserManager] stampWindowTaskbarIdentity warning:", e);
       return false;

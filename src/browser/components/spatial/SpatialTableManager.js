@@ -229,6 +229,8 @@
       this.railScale = this.getRailScale();
       this.horizontalTabbarScale = this.getHorizontalTabbarScale();
       this.verticalTabbarScale = this.getVerticalTabbarScale();
+      this.contentBezelSize = this.getContentBezelSize();
+      this.contentCornerRadius = this.getContentCornerRadius();
       this._suppressCompactObserver = 0;
       this._compactPrefObserver = null;
       this._sidebarHovered = false;
@@ -337,8 +339,10 @@
               el?.id === "mozaika-vertical-home-inline" ||
               el?.id === "mozaika-horizontal-home-btn" ||
               el?.id === "home-button" ||
+              el?.id === "mozaika-sidebar-media-card" ||
+              el?.classList?.contains?.("mozaika-smc-card") ||
               el?.closest?.(
-                "tab, .tabbrowser-tab, .mozaika-essential-tile, mozaika-folder, #mozaika-vertical-home-inline, #mozaika-horizontal-home-btn, #home-button"
+                "tab, .tabbrowser-tab, .mozaika-essential-tile, mozaika-folder, #mozaika-vertical-home-inline, #mozaika-horizontal-home-btn, #home-button, #mozaika-sidebar-media-card, .mozaika-smc-card"
               )
           );
           this._suppressWindowDragClick = 0;
@@ -357,10 +361,11 @@
       this._isDestroyed = false;
       this._isClosingWindow = false;
       this._isCleaningUpMirrors = false;
+      this._isStrippingMirrorsForShutdown = false;
       this._ensuringNewTab = false;
       this._boundPreShutdownFinalize = () => {
         if (this._isDestroyed) return;
-        this._finalizeRemovingTabs?.();
+        this._prepareForShutdown?.({ stripMirrors: true });
       };
       this._shutdownObserver = {
         observe: (_subject, topic) => {
@@ -368,16 +373,16 @@
             topic === "quit-application-requested" ||
             topic === "browser-lastwindow-close-requested"
           ) {
-            this._finalizeRemovingTabs?.();
+            this._prepareForShutdown?.({ stripMirrors: false });
+          } else if (topic === "quit-application-granted") {
+            this._prepareForShutdown?.({ stripMirrors: true });
           }
         },
       };
       this._boundWindowUnload = () => {
         if (!this._isClosingWindow && !this._isDestroyed) {
           try {
-            this._finalizeRemovingTabs?.();
-            this.persistLastActiveTabSnapshot?.({ force: true });
-            this.syncFolderSplitPersistence?.();
+            this._prepareForShutdown?.({ stripMirrors: true });
             if (this._sessionFlushTimer) {
               this.win.clearTimeout?.(this._sessionFlushTimer);
               this._sessionFlushTimer = null;
@@ -917,17 +922,8 @@
       }
       if (clearBootSnapshot) {
         this._bootSplitCacheSnapshot = [];
-      this._bootLastActiveTabSnapshot = null;
-      this._startupSelectedTabRestored = false;
-      try {
-        const rawLastActive = this.getPrefString("mozaika.session.lastActiveTab", "");
-        if (rawLastActive) {
-          const parsedLastActive = JSON.parse(rawLastActive);
-          if (parsedLastActive && typeof parsedLastActive === "object") {
-            this._bootLastActiveTabSnapshot = parsedLastActive;
-          }
-        }
-      } catch (_) {}
+        this._bootLastActiveTabSnapshot = null;
+        this._startupSelectedTabRestored = true;
         try {
           for (const t of Array.from(this.win.gBrowser?.tabs || [])) {
             try {
@@ -1250,12 +1246,13 @@
 
       this.syncFarblingStateOnInit();
       this.syncSidebarSideAttribute();
-      if (!this._panelsVirtualScreenRO && typeof this.win?.ResizeObserver === "function") {
+      const panelsEl = this.doc?.getElementById?.("tabbrowser-tabpanels");
+      if (panelsEl && !this._panelsVirtualScreenRO && typeof this.win?.ResizeObserver === "function") {
         try {
           this._panelsVirtualScreenRO = new this.win.ResizeObserver(() => {
             this.scheduleVirtualScreenSync();
           });
-          this._panelsVirtualScreenRO.observe(panels);
+          this._panelsVirtualScreenRO.observe(panelsEl);
         } catch (_) {
           this._panelsVirtualScreenRO = null;
         }
@@ -1388,16 +1385,63 @@
         if (!hoverHosts.length && tc) hoverHosts.push(tc);
         this._glowHoverHosts = [];
         for (const h of hoverHosts) {
-          if (typeof h.addEventListener === "function") {
-            h.addEventListener("mousemove", this._boundGlowMouseMove, { passive: true });
-            h.addEventListener("mouseleave", this._boundGlowMouseLeave, { passive: true });
-            this._glowHoverHosts.push(h);
-          }
+          this.ensureGlowHoverHost(h);
+        }
+        const existingDock = this.doc?.getElementById?.("mozaika-essentials-dock");
+        if (existingDock) {
+          this.ensureGlowHoverHost(existingDock);
         }
       }
 
       if (!this._homeTabProgressListener) {
         this._homeTabProgressListener = {
+          onStateChange: (browser, webProgress, _request, stateFlags) => {
+            if (this._isDestroyed) return;
+            if (webProgress && !webProgress.isTopLevel) return;
+            const gBrowser = this.win.gBrowser;
+            const tab =
+              gBrowser?.getTabForBrowser?.(browser) ||
+              Array.from(gBrowser?.tabs || []).find((t) => t?.linkedBrowser === browser);
+            if (!tab) return;
+            const flags = Number(stateFlags) || 0;
+            const STATE_START = 0x1;
+            const STATE_STOP = 0x10;
+            const STATE_IS_NETWORK = 0x40000;
+            const STATE_IS_WINDOW = 0x80000;
+            const isTopDoc = Boolean((flags & STATE_IS_NETWORK) || (flags & STATE_IS_WINDOW));
+            if (!isTopDoc) return;
+            if (flags & STATE_START) {
+              tab._mozaikaLoadPhase = "connecting";
+              tab._mozaikaLoadProgress = 0.16;
+              if (tab === gBrowser?.selectedTab) {
+                this.syncReloadState();
+              }
+            } else if (flags & STATE_STOP) {
+              tab._mozaikaLoadPhase = "";
+              tab._mozaikaLoadProgress = 1;
+              if (tab === gBrowser?.selectedTab) {
+                this.syncReloadState({ justFinished: true });
+              }
+            }
+          },
+          onProgressChange: (browser, webProgress, _request, curSelf, maxSelf, curTotal, maxTotal) => {
+            if (this._isDestroyed) return;
+            if (webProgress && !webProgress.isTopLevel) return;
+            const gBrowser = this.win.gBrowser;
+            const tab =
+              gBrowser?.getTabForBrowser?.(browser) ||
+              Array.from(gBrowser?.tabs || []).find((t) => t?.linkedBrowser === browser);
+            if (!tab) return;
+            const rawRatio =
+              maxTotal > 0 ? curTotal / maxTotal : maxSelf > 0 ? curSelf / maxSelf : 0;
+            if (!Number.isFinite(rawRatio) || rawRatio <= 0) return;
+            const clamped = Math.max(0.12, Math.min(0.96, rawRatio));
+            tab._mozaikaLoadPhase = "loading";
+            tab._mozaikaLoadProgress = clamped;
+            if (tab === gBrowser?.selectedTab) {
+              this.syncReloadState();
+            }
+          },
           onLocationChange: (browser, webProgress, _request, locationURI) => {
             if (webProgress && !webProgress.isTopLevel) return;
             const gBrowser = this.win.gBrowser;
@@ -1454,6 +1498,7 @@
         if (obs?.addObserver && this._shutdownObserver) {
           obs.addObserver(this._shutdownObserver, "quit-application-requested");
           obs.addObserver(this._shutdownObserver, "browser-lastwindow-close-requested");
+          obs.addObserver(this._shutdownObserver, "quit-application-granted");
           this._shutdownObserverRegistered = true;
         }
       } catch (_) {}
@@ -2704,6 +2749,7 @@
       if (newTabArrow) newTabArrow.style?.removeProperty?.("display");
       this.setupTabBarHomeButtons();
       this.syncFolderPlacementAboveHome?.();
+      this.scheduleActiveTabGlowPosition?.();
     }
 
     /**
@@ -2712,6 +2758,7 @@
      */
     recoverExistingSplitPanelsOnInit() {
       if (!this.win.gBrowser) return;
+      this.scrubLeakedSplitMirrorTabsOnStartup?.();
       this.repairVerticalTabStripOrder();
       try {
         this.restoreFolderSplitViewsFromPersistence?.();
@@ -2828,6 +2875,7 @@
           const obs = this.getServices()?.obs;
           obs?.removeObserver?.(this._shutdownObserver, "quit-application-requested");
           obs?.removeObserver?.(this._shutdownObserver, "browser-lastwindow-close-requested");
+          obs?.removeObserver?.(this._shutdownObserver, "quit-application-granted");
         } catch (_) {}
         this._shutdownObserverRegistered = false;
       }
@@ -2935,6 +2983,8 @@
         this.win.openLinkIn = this._origOpenLinkIn;
         this._origOpenLinkIn = null;
       }
+      this.closeReloadMenu?.();
+      this._cleanupReloadEnhancements?.();
 
       if (this.win.gBrowser?.tabContainer) {
         const tc = this.win.gBrowser.tabContainer;
@@ -2965,6 +3015,12 @@
           this.win.cancelIdleCallback(this._lastActiveTabSnapshotIdleId);
         } catch (_) {}
         this._lastActiveTabSnapshotIdleId = null;
+      }
+      if (this._glowMoveSettleTimer && typeof this.win?.clearTimeout === "function") {
+        try {
+          this.win.clearTimeout(this._glowMoveSettleTimer);
+        } catch (_) {}
+        this._glowMoveSettleTimer = null;
       }
       if (this._glowPosRaf && typeof this.win?.cancelAnimationFrame === "function") {
         try {
@@ -3551,21 +3607,27 @@
           mirrorTab.removeAttribute?.(attr);
         }
       }
-      const appId = pinnedTab.getAttribute?.("mozaika-essential-id");
+      const appId =
+        pinnedTab.getAttribute?.("mozaika-essential-id") ||
+        this._getCustomTabValue?.(pinnedTab, "mozaika-essential-id") ||
+        "";
       if (appId) {
         mirrorTab.setAttribute?.("mozaika-essential-id", appId);
+        this._setCustomTabValue?.(mirrorTab, "mozaika-split-mirror-essential-id", appId);
       }
+      this._setCustomTabValue?.(mirrorTab, "mozaika-split-mirror", "1");
       const tooltip = `${label} (Pinned Essential in Split View — Click ✕ to leave Split View)`;
       mirrorTab.setAttribute?.("tooltiptext", tooltip);
 
       // Keep <split-view-footer> hostname badge synced (prevents stale "about:blank" on newly booted Essentials)
       try {
-        const container = this.getTabPanelContainer(pinnedTab);
+        const container = pinnedTab.linkedPanel ? this.getTabPanelContainer(pinnedTab) : null;
         const nativeUri = container?.querySelector?.("split-view-footer .split-view-uri");
         if (nativeUri) {
           const urlStr =
             pinnedTab.linkedBrowser?.currentURI?.spec ||
             pinnedTab.getAttribute?.("mozaika-locked-url") ||
+            this._getCustomTabValue?.(pinnedTab, "mozaika-locked-url") ||
             "";
           if (urlStr && !urlStr.startsWith("about:")) {
             const host = new URL(urlStr).hostname.replace(/^www\./, "");
@@ -3759,14 +3821,15 @@
      * sidebar for a pinned tab so that Firefox's native <tab-split-view-wrapper>
      * groups them into a connected split view without unpinning the essential app.
      */
-    getOrCreateSplitMirrorTab(pinnedTab) {
+    getOrCreateSplitMirrorTab(pinnedTab, { wakeLazy = true } = {}) {
       if (!pinnedTab || !this.win.gBrowser) return null;
       if (!pinnedTab.pinned && pinnedTab.getAttribute?.("pinned") !== "true") {
         return pinnedTab;
       }
 
-      // Wake discarded/lazy pinned Essential tab before creating mirror so linkedPanel & linkedBrowser exist!
+      // Wake discarded/lazy pinned Essential tab before creating mirror when requested
       if (
+        wakeLazy &&
         (!pinnedTab.linkedPanel || pinnedTab.hasAttribute?.("discarded")) &&
         typeof this.win.gBrowser.insertBrowser === "function"
       ) {
@@ -3781,6 +3844,7 @@
         (Array.from(this.win.gBrowser.tabs || []).includes(pinnedTab._mozaikaMirrorTab) ||
           pinnedTab._mozaikaMirrorTab.parentElement)
       ) {
+        this._setCustomTabValue?.(pinnedTab._mozaikaMirrorTab, "mozaika-split-mirror", "1");
         this.syncMirrorTabMetadata(pinnedTab, pinnedTab._mozaikaMirrorTab);
         return pinnedTab._mozaikaMirrorTab;
       }
@@ -3804,6 +3868,14 @@
       mirrorTab.setAttribute?.("class", "tabbrowser-tab");
       mirrorTab.setAttribute?.("fadein", "true");
       mirrorTab.setAttribute?.("mozaika-split-mirror", "true");
+      this._setCustomTabValue?.(mirrorTab, "mozaika-split-mirror", "1");
+      const essentialId =
+        pinnedTab.getAttribute?.("mozaika-essential-id") ||
+        this._getCustomTabValue?.(pinnedTab, "mozaika-essential-id") ||
+        "";
+      if (essentialId) {
+        this._setCustomTabValue?.(mirrorTab, "mozaika-split-mirror-essential-id", essentialId);
+      }
 
       // Define getters required by Firefox 159 MozTabSplitViewWrapper.addTabs
       try {
@@ -3914,6 +3986,142 @@
         this._isCleaningUpMirrors = prevCleaning;
       }
       this.notifyEssentialsSplitState(true);
+    }
+
+    _stripAllSplitMirrorTabsForShutdown() {
+      const gBrowser = this.win?.gBrowser;
+      this._isStrippingMirrorsForShutdown = true;
+      const prevCleaning = this._isCleaningUpMirrors;
+      this._isCleaningUpMirrors = true;
+      try {
+        const mirrors = new Set();
+        const touchedWrappers = new Set();
+        if (gBrowser?.tabs) {
+          for (const t of Array.from(gBrowser.tabs)) {
+            if (
+              t &&
+              (t.getAttribute?.("mozaika-split-mirror") === "true" ||
+                t._mozaikaPinnedTab ||
+                this._getCustomTabValue?.(t, "mozaika-split-mirror") === "1")
+            ) {
+              mirrors.add(t);
+            } else if (t?._mozaikaMirrorTab) {
+              mirrors.add(t._mozaikaMirrorTab);
+            }
+          }
+        }
+        if (typeof this.doc?.querySelectorAll === "function") {
+          for (const m of Array.from(this.doc.querySelectorAll('tab[mozaika-split-mirror="true"]'))) {
+            if (m) mirrors.add(m);
+          }
+        }
+        if (this.sessions && typeof this.sessions.values === "function") {
+          for (const s of Array.from(this.sessions.values())) {
+            if (s?.nativeSplitView) touchedWrappers.add(s.nativeSplitView);
+            if (Array.isArray(s?.tabs)) {
+              for (const t of s.tabs) {
+                if (t?._mozaikaMirrorTab) mirrors.add(t._mozaikaMirrorTab);
+                if (t?.getAttribute?.("mozaika-split-mirror") === "true" || t?._mozaikaPinnedTab) {
+                  mirrors.add(t);
+                }
+              }
+            }
+          }
+        }
+
+        for (const mirror of mirrors) {
+          const wrapper =
+            mirror.parentElement?.localName === "tab-split-view-wrapper"
+              ? mirror.parentElement
+              : mirror.splitview?.localName === "tab-split-view-wrapper"
+                ? mirror.splitview
+                : null;
+          if (wrapper) touchedWrappers.add(wrapper);
+
+          const pinned = mirror._mozaikaPinnedTab || null;
+          if (gBrowser?.selectedTab === mirror && pinned && !pinned.closing) {
+            const prevInternal = this._isInternalTabSelect;
+            this._isInternalTabSelect = true;
+            try {
+              gBrowser.selectedTab = pinned;
+            } catch (_) {
+            } finally {
+              this._isInternalTabSelect = prevInternal;
+            }
+          }
+          if (pinned && pinned._mozaikaMirrorTab === mirror) {
+            pinned._mozaikaMirrorTab = null;
+          }
+          mirror._mozaikaPinnedTab = null;
+          try {
+            this._deleteCustomTabValue?.(mirror, "mozaika-split-mirror");
+            this._deleteCustomTabValue?.(mirror, "mozaika-split-mirror-essential-id");
+          } catch (_) {}
+          try {
+            delete mirror.splitview;
+          } catch (_) {}
+          try {
+            if (typeof mirror.remove === "function") {
+              mirror.remove();
+            }
+          } catch (_) {}
+        }
+
+        // Unwrap any single surviving non-mirror tab & remove empty/1-tab wrappers left by stripping mirrors
+        for (const wrapper of touchedWrappers) {
+          if (!wrapper || wrapper._mozaikaRemoved) continue;
+          const remaining = Array.from(wrapper.children || wrapper.tabs || []).filter(
+            (c) =>
+              c?.localName === "tab" &&
+              !c.closing &&
+              !mirrors.has(c) &&
+              c.getAttribute?.("mozaika-split-mirror") !== "true"
+          );
+          if (remaining.length < 2) {
+            for (const rt of remaining) {
+              try {
+                if (wrapper.parentElement && typeof wrapper.before === "function") {
+                  wrapper.before(rt);
+                } else if (wrapper.parentElement && typeof wrapper.parentElement.insertBefore === "function") {
+                  wrapper.parentElement.insertBefore(rt, wrapper);
+                }
+              } catch (_) {}
+              try {
+                delete rt.splitview;
+              } catch (_) {
+                try { rt.splitview = null; } catch (__) {}
+              }
+            }
+            try {
+              wrapper._mozaikaRemoved = true;
+              wrapper.remove?.();
+            } catch (_) {}
+          }
+        }
+        gBrowser?.tabContainer?._invalidateCachedTabs?.();
+      } finally {
+        this._isCleaningUpMirrors = prevCleaning;
+      }
+    }
+
+    _prepareForShutdown({ stripMirrors = false } = {}) {
+      if (this._isDestroyed) return;
+      try {
+        this._finalizeRemovingTabs?.();
+      } catch (_) {}
+      try {
+        this.persistLastActiveTabSnapshot?.({ force: true });
+      } catch (_) {}
+      try {
+        if (!this._isStrippingMirrorsForShutdown) {
+          this.syncFolderSplitPersistence?.({ force: true });
+        }
+      } catch (_) {}
+      if (stripMirrors) {
+        try {
+          this._stripAllSplitMirrorTabsForShutdown();
+        } catch (_) {}
+      }
     }
 
     /**
@@ -5987,6 +6195,7 @@
         this.syncFolderSplitPersistence?.();
       }
       this.notifyEssentialsSplitState?.(true);
+      this.scheduleActiveTabGlowPosition?.();
 
       if (toast) {
         const label = (
@@ -6082,6 +6291,7 @@
       this.repairVerticalTabStripOrder?.();
       this.syncFolderSplitPersistence?.();
       this.syncAllFolders?.();
+      this.scheduleActiveTabGlowPosition?.();
       return true;
     }
 
@@ -7276,6 +7486,22 @@
           this._isInternalTabSelect = false;
         }
       }
+      if (selectTarget && !selectTarget.closing) {
+        if (this._currentActiveTab && this._currentActiveTab !== selectTarget) {
+          this._previousActiveTab = this._currentActiveTab;
+        }
+        this._currentActiveTab = selectTarget;
+        this._recordCtrlTabMru?.(selectTarget);
+        this.syncTabUnloadedVisualAttr?.(selectTarget);
+        this.syncTabCloseButtonState?.(selectTarget);
+        if (this.isWorkspacesEnabled?.() && !this._isSwitchingWorkspace && !this._isRestoringSession) {
+          const activeWs = this.getActiveWorkspaceId?.();
+          if (activeWs) {
+            this._lastTabByWorkspace.set(activeWs, selectTarget);
+          }
+        }
+        this.persistLastActiveTabSnapshot?.();
+      }
 
       this.syncMirrorTabFocusState(session, targetTab);
       this.applySessionLayout(session, { animate });
@@ -8024,6 +8250,9 @@
             // Windows -moz-window-dragging:drag seams emit synthetic WM_MOUSELEAVE with relatedTarget=null;
             // defer briefly so immediate pointer motion within the toolbar cancels any spurious collapse.
             if (!rel && !enteredWebContent) {
+              if (this._topbarHovered && this._shouldKeepCompactOnWindowEdgeExit("topbar", e?.clientX, e?.clientY)) {
+                return;
+              }
               this.scheduleTopbarHide(60);
               return;
             }
@@ -8543,6 +8772,15 @@
               return;
             }
           }
+          if (
+            !rel &&
+            this.compactSidebar &&
+            this._sidebarHovered &&
+            this._shouldKeepCompactOnWindowEdgeExit("sidebar", e?.clientX, e?.clientY)
+          ) {
+            e.stopImmediatePropagation?.();
+            return;
+          }
           this._sidebarHoveredByMouse = false;
           this.resetSidebarRailGesture();
           this.syncCompactSidebarPopupLock();
@@ -8630,7 +8868,8 @@
             const ntBottom = Math.round(this.getRectWithoutFlushing(ntMeasureEl)?.bottom || 0);
             const tbH = Math.max(46, ntBottom, this._topbarHeight || (isTopAttached ? 106 : 46));
             const clientY = typeof e?.clientY === "number" ? e.clientY : tbH + 3;
-            const topThreshold = this.isWindowedMode() ? 12 : 4;
+            const bezelPx = this.getContentBezelSize();
+            const topThreshold = this.isWindowedMode() ? Math.max(12, bezelPx + 6) : 4;
             if (clientY > (this._topbarHovered ? tbH + 2 : topThreshold)) {
               this.setTopbarHovered(false);
             }
@@ -8731,6 +8970,14 @@
               this._sidebarHoveredByMouse = true;
               return;
             }
+          }
+          if (
+            !rel &&
+            this.compactSidebar &&
+            this._sidebarHovered &&
+            this._shouldKeepCompactOnWindowEdgeExit("sidebar", e?.clientX, e?.clientY)
+          ) {
+            return;
           }
           this._sidebarHoveredByMouse = false;
           if (this._toolsTrayOpen && !this._toolsTrayPinned) {
@@ -8861,6 +9108,13 @@
                 cy <= tbRect.bottom + 2
             );
             if (insideTb || this.isPointerOverHorizontalRailBand?.(cx, cy)) {
+              return;
+            }
+            if (
+              this.isHorizontalTabbarAutoHide() &&
+              this._horizTabbarHovered &&
+              this._shouldKeepCompactOnWindowEdgeExit(isBottom ? "bottom-tabbar" : "topbar", cx, cy)
+            ) {
               return;
             }
           }
@@ -9859,93 +10113,868 @@
       } catch (_) {}
     }
 
+    _clearReloadTimers() {
+      for (const key of [
+        "_reloadSpinClearTimer",
+        "_reloadDoneTimer",
+        "_reloadLongPressTimer",
+        "_reloadStopFeedbackTimer",
+      ]) {
+        if (this[key] && typeof this.win?.clearTimeout === "function") {
+          try {
+            this.win.clearTimeout(this[key]);
+          } catch (_) {}
+        }
+        this[key] = null;
+      }
+    }
+
+    _cleanupReloadEnhancements() {
+      this._clearReloadTimers();
+      this._isHoveringReloadBtn = false;
+      this._suppressNextReloadClick = false;
+      if (this._boundReloadShiftKey) {
+        this.win.removeEventListener?.("keydown", this._boundReloadShiftKey, true);
+        this.win.removeEventListener?.("keyup", this._boundReloadShiftKey, true);
+        this._boundReloadShiftKey = null;
+      }
+      if (this._boundReloadWindowBlur) {
+        this.win.removeEventListener?.("blur", this._boundReloadWindowBlur);
+        this._boundReloadWindowBlur = null;
+      }
+      if (this._origBrowserReload && this.win._mozaikaReloadWrapped) {
+        this.win.BrowserReload = this._origBrowserReload;
+        this._origBrowserReload = null;
+        this.win._mozaikaReloadWrapped = false;
+      }
+      if (this._origBrowserReloadSkip && this.win._mozaikaReloadSkipWrapped) {
+        this.win.BrowserReloadSkipCache = this._origBrowserReloadSkip;
+        this._origBrowserReloadSkip = null;
+        this.win._mozaikaReloadSkipWrapped = false;
+      }
+      const bc = this.win?.BrowserCommands;
+      if (bc && this._origBrowserCommandsReload) {
+        for (const [fnName, origFn] of Object.entries(this._origBrowserCommandsReload)) {
+          if (origFn) bc[fnName] = origFn;
+        }
+        this._origBrowserCommandsReload = null;
+        bc._mozaikaReloadCmdsWrapped = false;
+      }
+      const menu = this.doc?.getElementById?.("mozaika-reload-menu");
+      menu?.remove?.();
+    }
+
+    _syncReloadTooltip(armedShift = false) {
+      const stopReload = this.doc?.getElementById?.("stop-reload-button");
+      const reloadBtn = this.doc?.getElementById?.("reload-button");
+      const isBusy = Boolean(
+        stopReload?.hasAttribute?.("data-mozaika-busy") ||
+          this.win.gBrowser?.selectedTab?.hasAttribute?.("busy")
+      );
+      const text = isBusy
+        ? "Stop loading current page (Esc)"
+        : armedShift
+          ? "Hard reload — bypass cache (Ctrl+Shift+R) · Right-click for options"
+          : "Reload (Ctrl+R) · Shift+Click to hard reload · Hold or right-click for options";
+      if (reloadBtn) {
+        reloadBtn.setAttribute?.("tooltiptext", text);
+        reloadBtn.setAttribute?.("title", text);
+      }
+      if (stopReload) {
+        stopReload.setAttribute?.("title", text);
+      }
+    }
+
+    syncReloadShiftState(shiftHeld) {
+      const stopReload = this.doc?.getElementById?.("stop-reload-button");
+      const reloadBtn = this.doc?.getElementById?.("reload-button");
+      const isBusy = Boolean(
+        stopReload?.hasAttribute?.("data-mozaika-busy") ||
+          this.win.gBrowser?.selectedTab?.hasAttribute?.("busy")
+      );
+      const armed = Boolean(shiftHeld && this._isHoveringReloadBtn && !isBusy);
+      if (stopReload) {
+        if (armed) stopReload.setAttribute?.("data-mozaika-shift-armed", "true");
+        else stopReload.removeAttribute?.("data-mozaika-shift-armed");
+      }
+      if (reloadBtn) {
+        if (armed) reloadBtn.setAttribute?.("data-mozaika-shift-armed", "true");
+        else reloadBtn.removeAttribute?.("data-mozaika-shift-armed");
+      }
+      this._syncReloadTooltip(armed);
+      return armed;
+    }
+
     setupReloadAnimation() {
       const stopReload = this.doc.getElementById("stop-reload-button");
       const reloadBtn = this.doc.getElementById("reload-button");
+      const stopBtn = this.doc.getElementById("stop-button");
 
-      const onTrigger = () => {
-        this.triggerReloadAnimation();
+      const clearSpinClasses = () => {
+        if (this._reloadSpinClearTimer && typeof this.win?.clearTimeout === "function") {
+          try {
+            this.win.clearTimeout(this._reloadSpinClearTimer);
+          } catch (_) {}
+          this._reloadSpinClearTimer = null;
+        }
+        reloadBtn?.classList?.remove?.("mozaika-spinning");
+        stopReload?.classList?.remove?.("mozaika-spinning");
+        reloadBtn?.removeAttribute?.("data-mozaika-reload-mode");
+        stopReload?.removeAttribute?.("data-mozaika-reload-mode");
+      };
+
+      const onAnimationEnd = (evt) => {
+        const name = evt?.animationName || "";
+        if (
+          !evt ||
+          name === "mozaika-reload-spin" ||
+          name === "mozaika-reload-spin-hard" ||
+          name === "mozaika-reload-fade"
+        ) {
+          clearSpinClasses();
+        }
+      };
+
+      const cancelLongPress = () => {
+        if (this._reloadLongPressTimer && typeof this.win?.clearTimeout === "function") {
+          try {
+            this.win.clearTimeout(this._reloadLongPressTimer);
+          } catch (_) {}
+        }
+        this._reloadLongPressTimer = null;
+      };
+
+      const bindPointerAndMenu = (el, { isReload = false } = {}) => {
+        if (!el) return;
+        el.addEventListener("mouseenter", () => {
+          this._isHoveringReloadBtn = true;
+          this.syncReloadShiftState(Boolean(this._reloadShiftHeld));
+        });
+        el.addEventListener("mouseleave", () => {
+          this._isHoveringReloadBtn = false;
+          cancelLongPress();
+          this.syncReloadShiftState(false);
+        });
+        el.addEventListener("mousedown", (evt) => {
+          if (evt?.button !== 0) return;
+          const isBusy = Boolean(
+            stopReload?.hasAttribute?.("data-mozaika-busy") ||
+              this.win.gBrowser?.selectedTab?.hasAttribute?.("busy")
+          );
+          if (isBusy || typeof this.win?.setTimeout !== "function") return;
+          cancelLongPress();
+          const downAt = Date.now();
+          this._reloadLongPressTimer = this.win.setTimeout(() => {
+            this._reloadLongPressTimer = null;
+            if (Date.now() - downAt < 200) return;
+            this._suppressNextReloadClick = true;
+            this.openReloadMenu(stopReload || el);
+          }, 420);
+        });
+        el.addEventListener("mouseup", cancelLongPress);
+        el.addEventListener("dragstart", cancelLongPress);
+        el.addEventListener("contextmenu", (evt) => {
+          evt?.preventDefault?.();
+          evt?.stopPropagation?.();
+          cancelLongPress();
+          this.openReloadMenu(stopReload || el);
+        });
+        if (isReload) {
+          el.addEventListener("click", (evt) => {
+            cancelLongPress();
+            if (this._suppressNextReloadClick) {
+              this._suppressNextReloadClick = false;
+              evt?.preventDefault?.();
+              evt?.stopPropagation?.();
+              return;
+            }
+            const btn = evt?.button;
+            if (btn !== undefined && btn !== 0) return;
+            const isHard = Boolean(evt?.shiftKey);
+            this.triggerReloadAnimation({ mode: isHard ? "hard" : "normal" });
+          });
+          el.addEventListener("command", () => {
+            if (this._suppressNextReloadClick) {
+              this._suppressNextReloadClick = false;
+              return;
+            }
+            this.triggerReloadAnimation({ mode: "normal" });
+          });
+        }
       };
 
       if (reloadBtn && !reloadBtn._mozaikaReloadAnimSetup) {
         reloadBtn._mozaikaReloadAnimSetup = true;
-        reloadBtn.addEventListener("click", onTrigger);
-        reloadBtn.addEventListener("command", onTrigger);
-        reloadBtn.addEventListener("animationend", (evt) => {
-          if (!evt || evt.animationName === "mozaika-reload-spin" || evt.animationName === "mozaika-reload-fade") {
-            reloadBtn.classList.remove("mozaika-spinning");
-            if (stopReload) stopReload.classList.remove("mozaika-spinning");
-          }
-        });
+        bindPointerAndMenu(reloadBtn, { isReload: true });
+        reloadBtn.addEventListener("animationend", onAnimationEnd);
       }
 
       if (stopReload && !stopReload._mozaikaReloadAnimSetup) {
         stopReload._mozaikaReloadAnimSetup = true;
-        stopReload.addEventListener("animationend", (evt) => {
-          if (!evt || evt.animationName === "mozaika-reload-spin" || evt.animationName === "mozaika-reload-fade") {
-            stopReload.classList.remove("mozaika-spinning");
-            if (reloadBtn) reloadBtn.classList.remove("mozaika-spinning");
-          }
-        });
+        bindPointerAndMenu(stopReload, { isReload: false });
+        stopReload.addEventListener("animationend", onAnimationEnd);
       }
 
-      // Wrap BrowserReload / BrowserReloadSkipCache on window so keyboard shortcuts & context menus animate too
+      if (stopBtn && !stopBtn._mozaikaStopFeedbackSetup) {
+        stopBtn._mozaikaStopFeedbackSetup = true;
+        const onStop = () => this.triggerStopFeedback();
+        stopBtn.addEventListener("click", onStop);
+        stopBtn.addEventListener("command", onStop);
+      }
+
+      if (!this._boundReloadShiftKey) {
+        this._boundReloadShiftKey = (evt) => {
+          const isShiftKey = evt?.key === "Shift";
+          if (evt?.type === "keydown") {
+            if (isShiftKey || evt?.shiftKey) {
+              this._reloadShiftHeld = true;
+              if (this._isHoveringReloadBtn) this.syncReloadShiftState(true);
+            }
+          } else if (evt?.type === "keyup") {
+            if (isShiftKey || !evt?.shiftKey) {
+              this._reloadShiftHeld = false;
+              if (this._isHoveringReloadBtn) this.syncReloadShiftState(false);
+            }
+          }
+        };
+        this._boundReloadWindowBlur = () => {
+          this._reloadShiftHeld = false;
+          this._isHoveringReloadBtn = false;
+          cancelLongPress();
+          this.syncReloadShiftState(false);
+          this.closeReloadMenu?.();
+        };
+        this.win.addEventListener?.("keydown", this._boundReloadShiftKey, true);
+        this.win.addEventListener?.("keyup", this._boundReloadShiftKey, true);
+        this.win.addEventListener?.("blur", this._boundReloadWindowBlur);
+      }
+
+      // Wrap BrowserReload / BrowserReloadSkipCache / BrowserCommands so shortcuts & menus animate too
       try {
+        const self = this;
         if (typeof this.win.BrowserReload === "function" && !this.win._mozaikaReloadWrapped) {
           this.win._mozaikaReloadWrapped = true;
+          this._origBrowserReload = this.win.BrowserReload;
           const origReload = this.win.BrowserReload;
-          const self = this;
-          this.win.BrowserReload = function(...args) {
-            self.triggerReloadAnimation();
+          this.win.BrowserReload = function (...args) {
+            self.triggerReloadAnimation({ mode: "normal" });
             return origReload.apply(this, args);
           };
         }
         if (typeof this.win.BrowserReloadSkipCache === "function" && !this.win._mozaikaReloadSkipWrapped) {
           this.win._mozaikaReloadSkipWrapped = true;
+          this._origBrowserReloadSkip = this.win.BrowserReloadSkipCache;
           const origReloadSkip = this.win.BrowserReloadSkipCache;
-          const self = this;
-          this.win.BrowserReloadSkipCache = function(...args) {
-            self.triggerReloadAnimation();
+          this.win.BrowserReloadSkipCache = function (...args) {
+            self.triggerReloadAnimation({ mode: "hard" });
             return origReloadSkip.apply(this, args);
           };
+        }
+        const bc = this.win.BrowserCommands;
+        if (bc && !bc._mozaikaReloadCmdsWrapped) {
+          bc._mozaikaReloadCmdsWrapped = true;
+          this._origBrowserCommandsReload = {};
+          if (typeof bc.reloadOrDuplicate === "function") {
+            const orig = bc.reloadOrDuplicate;
+            this._origBrowserCommandsReload.reloadOrDuplicate = orig;
+            bc.reloadOrDuplicate = function (event, ...rest) {
+              if (event?.button !== 1) {
+                self.triggerReloadAnimation({ mode: event?.shiftKey ? "hard" : "normal" });
+              }
+              return orig.call(this, event, ...rest);
+            };
+          }
+          if (typeof bc.reload === "function") {
+            const orig = bc.reload;
+            this._origBrowserCommandsReload.reload = orig;
+            bc.reload = function (...args) {
+              self.triggerReloadAnimation({ mode: "normal" });
+              return orig.apply(this, args);
+            };
+          }
+          if (typeof bc.reloadSkipCache === "function") {
+            const orig = bc.reloadSkipCache;
+            this._origBrowserCommandsReload.reloadSkipCache = orig;
+            bc.reloadSkipCache = function (...args) {
+              self.triggerReloadAnimation({ mode: "hard" });
+              return orig.apply(this, args);
+            };
+          }
+          if (typeof bc.stop === "function") {
+            const orig = bc.stop;
+            this._origBrowserCommandsReload.stop = orig;
+            bc.stop = function (...args) {
+              self.triggerStopFeedback();
+              return orig.apply(this, args);
+            };
+          }
         }
       } catch (_) {}
 
       this.syncReloadState();
     }
 
-    triggerReloadAnimation() {
+    triggerReloadAnimation(options = {}) {
+      const mode = options?.mode === "hard" ? "hard" : "normal";
       const stopReload = this.doc.getElementById("stop-reload-button");
       const reloadBtn = this.doc.getElementById("reload-button");
       const targets = [stopReload, reloadBtn].filter(Boolean);
+      const now = Date.now();
+      const elapsed = now - (this._lastReloadAnimAt || 0);
+      const alreadySpinning = targets.some((el) => el.classList?.contains?.("mozaika-spinning"));
+      // Deduplicate rapid click + command + BrowserReload bursts within 45ms while
+      // spinning, while allowing an immediate upgrade from "normal" -> "hard".
+      if (
+        alreadySpinning &&
+        elapsed < 45 &&
+        (this._lastReloadAnimMode === mode || this._lastReloadAnimMode === "hard")
+      ) {
+        return false;
+      }
+      this._lastReloadAnimAt = now;
+      this._lastReloadAnimMode = mode;
       for (const el of targets) {
         el.classList.remove("mozaika-spinning");
+        if (mode === "hard") {
+          el.setAttribute?.("data-mozaika-reload-mode", "hard");
+        } else {
+          el.removeAttribute?.("data-mozaika-reload-mode");
+        }
         // Force reflow to re-trigger if already animating
-        try { void el.offsetWidth; } catch (_) {}
+        try {
+          void el.offsetWidth;
+        } catch (_) {}
         el.classList.add("mozaika-spinning");
       }
+
+      if (this._reloadSpinClearTimer && typeof this.win?.clearTimeout === "function") {
+        try {
+          this.win.clearTimeout(this._reloadSpinClearTimer);
+        } catch (_) {}
+      }
+      if (typeof this.win?.setTimeout === "function") {
+        const timeoutMs = mode === "hard" ? 760 : 620;
+        const armedAt = Date.now();
+        this._reloadSpinClearTimer = this.win.setTimeout(() => {
+          this._reloadSpinClearTimer = null;
+          if (this._isDestroyed || Date.now() - armedAt < timeoutMs - 80) return;
+          for (const el of targets) {
+            el.classList?.remove?.("mozaika-spinning");
+            el.removeAttribute?.("data-mozaika-reload-mode");
+          }
+        }, timeoutMs);
+      }
+      return true;
     }
 
-    syncReloadState() {
-      const isBusy = !!this.win.gBrowser?.selectedTab?.hasAttribute?.("busy");
+    triggerStopFeedback() {
+      const stopReload = this.doc?.getElementById?.("stop-reload-button");
+      const sel = this.win.gBrowser?.selectedTab;
+      if (sel) {
+        sel._mozaikaLoadPhase = "";
+        sel._mozaikaLoadProgress = 0;
+      }
+      if (stopReload) {
+        stopReload.classList?.add?.("mozaika-stop-pressed");
+        stopReload.removeAttribute?.("data-mozaika-load-phase");
+        stopReload.style?.removeProperty?.("--mozaika-load-progress");
+      }
+      if (this._reloadStopFeedbackTimer && typeof this.win?.clearTimeout === "function") {
+        try {
+          this.win.clearTimeout(this._reloadStopFeedbackTimer);
+        } catch (_) {}
+      }
+      if (typeof this.win?.setTimeout === "function") {
+        const stopAt = Date.now();
+        this._reloadStopFeedbackTimer = this.win.setTimeout(() => {
+          this._reloadStopFeedbackTimer = null;
+          if (Date.now() - stopAt < 80) return;
+          stopReload?.classList?.remove?.("mozaika-stop-pressed");
+        }, 160);
+      }
+      this._reloadWasBusy = false;
+      this.syncReloadState({ justFinished: false });
+      return true;
+    }
+
+    syncReloadState({ justFinished = false } = {}) {
+      const selTab = this.win.gBrowser?.selectedTab || null;
+      const isBusy = !!selTab?.hasAttribute?.("busy");
       const stopReload = this.doc.getElementById("stop-reload-button");
       const reloadBtn = this.doc.getElementById("reload-button");
+      const wasBusy = Boolean(this._reloadWasBusy);
+      this._reloadWasBusy = isBusy;
+
+      if (this._reloadDoneTimer && isBusy && typeof this.win?.clearTimeout === "function") {
+        try {
+          this.win.clearTimeout(this._reloadDoneTimer);
+        } catch (_) {}
+        this._reloadDoneTimer = null;
+      }
+
       if (stopReload) {
         if (isBusy) {
           stopReload.setAttribute("data-mozaika-busy", "true");
           stopReload.classList.add("mozaika-loading");
+          stopReload.removeAttribute?.("data-mozaika-shift-armed");
+          const tabPhase = selTab?._mozaikaLoadPhase || "connecting";
+          const tabProg = Number(selTab?._mozaikaLoadProgress);
+          if (tabPhase === "loading" && Number.isFinite(tabProg) && tabProg > 0) {
+            const pct = Math.max(8, Math.min(96, Math.round(tabProg * 100)));
+            stopReload.setAttribute?.("data-mozaika-load-phase", "loading");
+            stopReload.style?.setProperty?.("--mozaika-load-progress", `${pct}%`);
+          } else {
+            stopReload.setAttribute?.("data-mozaika-load-phase", "connecting");
+            stopReload.style?.removeProperty?.("--mozaika-load-progress");
+          }
         } else {
           stopReload.removeAttribute("data-mozaika-busy");
           stopReload.classList.remove("mozaika-loading");
+          if (justFinished || wasBusy) {
+            stopReload.setAttribute?.("data-mozaika-load-phase", "done");
+            stopReload.style?.setProperty?.("--mozaika-load-progress", "100%");
+            if (this._reloadDoneTimer && typeof this.win?.clearTimeout === "function") {
+              try {
+                this.win.clearTimeout(this._reloadDoneTimer);
+              } catch (_) {}
+            }
+            if (typeof this.win?.setTimeout === "function") {
+              const doneAt = Date.now();
+              this._reloadDoneTimer = this.win.setTimeout(() => {
+                this._reloadDoneTimer = null;
+                if (this._isDestroyed || Date.now() - doneAt < 180) return;
+                if (!this.win.gBrowser?.selectedTab?.hasAttribute?.("busy")) {
+                  stopReload.removeAttribute?.("data-mozaika-load-phase");
+                  stopReload.style?.removeProperty?.("--mozaika-load-progress");
+                }
+              }, 260);
+            }
+          } else if (stopReload.getAttribute?.("data-mozaika-load-phase") !== "done") {
+            stopReload.removeAttribute?.("data-mozaika-load-phase");
+            stopReload.style?.removeProperty?.("--mozaika-load-progress");
+          }
         }
       }
       if (reloadBtn) {
         if (isBusy) {
           reloadBtn.classList.add("mozaika-loading");
+          reloadBtn.removeAttribute?.("data-mozaika-shift-armed");
         } else {
           reloadBtn.classList.remove("mozaika-loading");
         }
       }
+      this._syncReloadTooltip(Boolean(!isBusy && this._isHoveringReloadBtn && this._reloadShiftHeld));
+    }
+
+    _createReloadMenuSvg(dPath) {
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg =
+        typeof this.doc?.createElementNS === "function"
+          ? this.doc.createElementNS(svgNS, "svg")
+          : this.createHTML("span");
+      svg.setAttribute?.("class", "mozaika-reload-menu-icon");
+      svg.setAttribute?.("viewBox", "0 0 16 16");
+      svg.setAttribute?.("width", "14");
+      svg.setAttribute?.("height", "14");
+      svg.setAttribute?.("fill", "none");
+      svg.setAttribute?.("stroke", "currentColor");
+      svg.setAttribute?.("stroke-width", "1.5");
+      svg.setAttribute?.("stroke-linecap", "round");
+      svg.setAttribute?.("stroke-linejoin", "round");
+      svg.setAttribute?.("aria-hidden", "true");
+      if (typeof this.doc?.createElementNS === "function") {
+        const path = this.doc.createElementNS(svgNS, "path");
+        path.setAttribute("d", dPath);
+        svg.appendChild(path);
+      }
+      return svg;
+    }
+
+    ensureReloadMenuDOM() {
+      let menu = this.doc?.getElementById?.("mozaika-reload-menu");
+      if (menu) return menu;
+      if (!this.doc?.documentElement) return null;
+      menu = this.createHTML("div");
+      menu.id = "mozaika-reload-menu";
+      menu.className = "mozaika-reload-menu";
+      menu.setAttribute?.("role", "menu");
+      menu.setAttribute?.("tabindex", "-1");
+      menu.setAttribute?.("open", "false");
+      menu.addEventListener?.("keydown", (evt) => this._handleReloadMenuKeydown(evt));
+      this.doc.documentElement.appendChild(menu);
+      return menu;
+    }
+
+    _getDriftedEssentialForTab(tab) {
+      if (!tab) return null;
+      const ess = this.win?.gMozaikaEssentials || this.win?.gMozaikaPinPeek;
+      const lockedUrl = tab.getAttribute?.("mozaika-locked-url") || "";
+      const app = ess?.findAppForTab?.(tab) || null;
+      if (app && ess?.isAppDrifted?.(app)) {
+        return { app, lockedUrl: app.url || lockedUrl };
+      }
+      if (lockedUrl && (tab.pinned || tab.getAttribute?.("mozaika-essential") === "true")) {
+        const curUrl = tab.linkedBrowser?.currentURI?.spec || "";
+        if (curUrl && !curUrl.startsWith("about:") && curUrl !== lockedUrl) {
+          return { app, lockedUrl };
+        }
+      }
+      return null;
+    }
+
+    _getReloadMenuItems() {
+      const selTab = this.win.gBrowser?.selectedTab || null;
+      const activeSess = this.getActiveSession?.();
+      const inSplit = Boolean(activeSess && Array.isArray(activeSess.tabs) && activeSess.tabs.length >= 2);
+      const driftedEss = this._getDriftedEssentialForTab(selTab);
+      const items = [
+        {
+          id: "reload",
+          label: "Reload Page",
+          kbd: "Ctrl+R",
+          icon: "M13.2 8a5.2 5.2 0 1 1-1.4-3.5M13.2 2.4v2.6h-2.6",
+        },
+        {
+          id: "hard-reload",
+          label: "Hard Reload (Bypass Cache)",
+          kbd: "Ctrl+Shift+R",
+          accent: true,
+          icon: "M13.2 8a5.2 5.2 0 1 1-1.4-3.5M13.2 2.4v2.6h-2.6M8 5.2v5.6",
+        },
+        {
+          id: "empty-cache-reload",
+          label: "Empty Cache & Hard Reload",
+          icon: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5",
+        },
+        { sep: true },
+      ];
+      if (inSplit) {
+        items.push({
+          id: "reload-split",
+          label: `Reload All Split Panes (${activeSess.tabs.length})`,
+          icon: "M2.5 3.5h11v9h-11zM8 3.5v9",
+        });
+      }
+      items.push({
+        id: "reload-space",
+        label: "Reload Loaded Tabs in Space",
+        icon: "M2.5 5.5A2.5 2.5 0 0 1 5 3h6a2.5 2.5 0 0 1 2.5 2.5v5A2.5 2.5 0 0 1 11 13H5a2.5 2.5 0 0 1-2.5-2.5z",
+      });
+      if (driftedEss) {
+        items.push({
+          id: "reset-pinned",
+          label: "Reset to Pinned URL",
+          accent: true,
+          icon: "M8 2.5v3M8 10.5v3M4.5 5.5h7L10 9.5H6z",
+        });
+      }
+      items.push(
+        { sep: true },
+        {
+          id: "duplicate",
+          label: "Duplicate Tab",
+          icon: "M5.5 5.5h7v7h-7zM3.5 10.5v-7h7",
+        }
+      );
+      return items;
+    }
+
+    openReloadMenu(anchorEl = null) {
+      const menu = this.ensureReloadMenuDOM();
+      if (!menu) return null;
+      const anchor = anchorEl || this.doc?.getElementById?.("stop-reload-button") || this.doc?.getElementById?.("reload-button");
+      const items = this._getReloadMenuItems();
+
+      if (typeof menu.replaceChildren === "function") {
+        menu.replaceChildren();
+      } else if (Array.isArray(menu.children)) {
+        menu.children.length = 0;
+      }
+
+      for (const item of items) {
+        if (item.sep) {
+          const sep = this.createHTML("div");
+          sep.className = "mozaika-reload-menu-sep";
+          sep.setAttribute?.("role", "separator");
+          menu.appendChild(sep);
+          continue;
+        }
+        const btn = this.createHTML("button");
+        btn.type = "button";
+        btn.className = `mozaika-essentials-ctx-item mozaika-reload-menu-item${item.accent ? " mozaika-reload-menu-item-accent" : ""}`;
+        btn.setAttribute?.("role", "menuitem");
+        btn.setAttribute?.("data-reload-action", item.id);
+        btn.appendChild(this._createReloadMenuSvg(item.icon));
+        const label = this.createHTML("span");
+        label.className = "mozaika-reload-menu-label";
+        label.textContent = item.label;
+        btn.appendChild(label);
+        if (item.kbd) {
+          const kbd = this.createHTML("span");
+          kbd.className = "mozaika-reload-menu-kbd";
+          kbd.textContent = item.kbd;
+          btn.appendChild(kbd);
+        }
+        btn.addEventListener?.("click", (evt) => {
+          evt?.preventDefault?.();
+          evt?.stopPropagation?.();
+          this.executeReloadAction(item.id);
+        });
+        menu.appendChild(btn);
+      }
+
+      const rect = anchor?.getBoundingClientRect?.() || { left: 80, top: 44, bottom: 72, width: 28, height: 28 };
+      const winW = this.win?.innerWidth || 1280;
+      const winH = this.win?.innerHeight || 800;
+      const estW = 248;
+      const estH = Math.min(340, items.length * 36 + 16);
+      const left = Math.max(8, Math.min(winW - estW - 8, Math.round(rect.left || 0)));
+      const openAbove = rect.bottom + estH + 8 > winH && rect.top > estH;
+      const top = Math.max(8, Math.round(openAbove ? rect.top - estH - 6 : (rect.bottom || rect.top + 32) + 6));
+      if (menu.style) {
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+        menu.style.setProperty?.("--mozaika-pop-origin-x", `${Math.max(8, Math.min(estW - 8, Math.round((rect.left + (rect.width || 28) / 2) - left)))}px`);
+        menu.style.setProperty?.("--mozaika-pop-origin-y", openAbove ? "100%" : "0%");
+      }
+      menu.setAttribute?.("open", "true");
+      this.doc?.documentElement?.setAttribute?.("mozaika-topbar-popup-open", "true");
+      this._reloadMenuOpen = true;
+      this._reloadMenuActiveIdx = 0;
+
+      if (!this._boundReloadMenuOutsideClick) {
+        this._boundReloadMenuOutsideClick = (evt) => {
+          const curMenu = this.doc?.getElementById?.("mozaika-reload-menu");
+          if (!curMenu || curMenu.getAttribute?.("open") !== "true") return;
+          const t = evt?.target;
+          if (t && (curMenu === t || curMenu.contains?.(t))) return;
+          this.closeReloadMenu();
+        };
+        this.doc?.addEventListener?.("mousedown", this._boundReloadMenuOutsideClick, true);
+      }
+      if (!this._boundReloadMenuEscape) {
+        this._boundReloadMenuEscape = (evt) => {
+          if (evt?.key === "Escape" && this._reloadMenuOpen) {
+            evt?.preventDefault?.();
+            evt?.stopPropagation?.();
+            this.closeReloadMenu();
+          }
+        };
+        this.win?.addEventListener?.("keydown", this._boundReloadMenuEscape, true);
+      }
+      menu.focus?.();
+      return menu;
+    }
+
+    _handleReloadMenuKeydown(evt) {
+      const menu = this.doc?.getElementById?.("mozaika-reload-menu");
+      if (!menu) return;
+      const buttons = Array.from(menu.querySelectorAll?.(".mozaika-reload-menu-item") || []);
+      if (!buttons.length) return;
+      if (evt?.key === "ArrowDown") {
+        evt.preventDefault?.();
+        this._reloadMenuActiveIdx = ((this._reloadMenuActiveIdx ?? -1) + 1) % buttons.length;
+        buttons[this._reloadMenuActiveIdx]?.focus?.();
+      } else if (evt?.key === "ArrowUp") {
+        evt.preventDefault?.();
+        this._reloadMenuActiveIdx = ((this._reloadMenuActiveIdx ?? 0) - 1 + buttons.length) % buttons.length;
+        buttons[this._reloadMenuActiveIdx]?.focus?.();
+      } else if (evt?.key === "Enter") {
+        evt.preventDefault?.();
+        const focusedBtn = buttons[this._reloadMenuActiveIdx] || buttons[0];
+        const actionId = focusedBtn?.getAttribute?.("data-reload-action");
+        if (actionId) this.executeReloadAction(actionId);
+      } else if (evt?.key === "Escape") {
+        evt.preventDefault?.();
+        this.closeReloadMenu();
+      }
+    }
+
+    closeReloadMenu() {
+      const menu = this.doc?.getElementById?.("mozaika-reload-menu");
+      if (menu) {
+        menu.setAttribute?.("open", "false");
+      }
+      this._reloadMenuOpen = false;
+      this.doc?.documentElement?.removeAttribute?.("mozaika-topbar-popup-open");
+      if (this._boundReloadMenuOutsideClick) {
+        this.doc?.removeEventListener?.("mousedown", this._boundReloadMenuOutsideClick, true);
+        this._boundReloadMenuOutsideClick = null;
+      }
+      if (this._boundReloadMenuEscape) {
+        this.win?.removeEventListener?.("keydown", this._boundReloadMenuEscape, true);
+        this._boundReloadMenuEscape = null;
+      }
+    }
+
+    _reloadSingleTab(tab, { skipCache = false } = {}) {
+      if (!tab || tab.closing) return false;
+      const gBrowser = this.win.gBrowser;
+      const flags = skipCache
+        ? this.win.Ci?.nsIWebNavigation?.LOAD_FLAGS_BYPASS_CACHE || 0x100
+        : 0;
+      try {
+        if (skipCache && typeof gBrowser?.reloadTabWithFlags === "function") {
+          gBrowser.reloadTabWithFlags(tab, flags);
+          return true;
+        }
+        if (skipCache && tab.linkedBrowser?.reloadWithFlags) {
+          tab.linkedBrowser.reloadWithFlags(flags);
+          return true;
+        }
+        if (typeof gBrowser?.reloadTab === "function") {
+          gBrowser.reloadTab(tab);
+          return true;
+        }
+        if (tab.linkedBrowser?.reload) {
+          tab.linkedBrowser.reload();
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    executeReloadAction(actionId) {
+      this.closeReloadMenu();
+      const gBrowser = this.win.gBrowser;
+      const selTab = gBrowser?.selectedTab || null;
+
+      if (actionId === "reload") {
+        this.triggerReloadAnimation({ mode: "normal" });
+        if (typeof this.win.BrowserReload === "function") {
+          this.win.BrowserReload();
+        } else {
+          this._reloadSingleTab(selTab, { skipCache: false });
+        }
+        return true;
+      }
+
+      if (actionId === "hard-reload") {
+        this.triggerReloadAnimation({ mode: "hard" });
+        if (typeof this.win.BrowserReloadSkipCache === "function") {
+          this.win.BrowserReloadSkipCache();
+        } else {
+          this._reloadSingleTab(selTab, { skipCache: true });
+        }
+        return true;
+      }
+
+      if (actionId === "empty-cache-reload") {
+        this.triggerReloadAnimation({ mode: "hard" });
+        const services = this.getServices?.();
+        const clearData = services?.clearData || null;
+        const CLEAR_NETWORK_CACHE = clearData?.CLEAR_NETWORK_CACHE || 0x20;
+        const host = (() => {
+          try {
+            const spec = selTab?.linkedBrowser?.currentURI?.spec || "";
+            if (!spec || spec.startsWith("about:") || spec.startsWith("chrome:")) return "";
+            const UrlCtor = this.win?.URL || (typeof URL === "function" ? URL : null);
+            if (UrlCtor) return new UrlCtor(spec).hostname || "";
+            const m = spec.match(/^https?:\/\/([^/:?#]+)/i);
+            return m ? m[1] : "";
+          } catch (_) {
+            return "";
+          }
+        })();
+        const finishHardReload = () => {
+          if (typeof this.win.BrowserReloadSkipCache === "function") {
+            this.win.BrowserReloadSkipCache();
+          } else {
+            this._reloadSingleTab(selTab, { skipCache: true });
+          }
+        };
+        const clearCb = {
+          onDataDeleted: () => {
+            if (!this._isDestroyed) finishHardReload();
+          },
+        };
+        try {
+          if (host && typeof clearData?.deleteDataFromHost === "function") {
+            clearData.deleteDataFromHost(host, true, CLEAR_NETWORK_CACHE, clearCb);
+            this.showStatusToast?.("Cache cleared · Hard reloading");
+            return true;
+          }
+          const principal = selTab?.linkedBrowser?.contentPrincipal;
+          if (principal && typeof clearData?.deleteDataFromPrincipal === "function") {
+            clearData.deleteDataFromPrincipal(principal, true, CLEAR_NETWORK_CACHE, clearCb);
+            this.showStatusToast?.("Cache cleared · Hard reloading");
+            return true;
+          }
+        } catch (_) {}
+        finishHardReload();
+        this.showStatusToast?.("Cache cleared · Hard reloading");
+        return true;
+      }
+
+      if (actionId === "reload-split") {
+        const activeSess = this.getActiveSession?.();
+        const splitTabs = Array.isArray(activeSess?.tabs) ? activeSess.tabs : [];
+        let count = 0;
+        this.triggerReloadAnimation({ mode: "normal" });
+        for (const t of splitTabs) {
+          const real = t?._mozaikaPinnedTab || t;
+          if (real && !real.closing && this._reloadSingleTab(real, { skipCache: false })) {
+            count++;
+          }
+        }
+        this.showStatusToast?.(`Reloading ${count} split pane${count === 1 ? "" : "s"}`);
+        return count > 0;
+      }
+
+      if (actionId === "reload-space") {
+        const allTabs = Array.from(gBrowser?.tabs || []);
+        const wsEnabled = this.isWorkspacesEnabled?.();
+        let count = 0;
+        this.triggerReloadAnimation({ mode: "normal" });
+        for (const t of allTabs) {
+          if (!t || t.closing) continue;
+          if (t.getAttribute?.("mozaika-split-mirror") === "true") continue;
+          if (wsEnabled && !this.isTabVisibleInActiveWorkspace?.(t)) continue;
+          if (this.isTabUnloaded?.(t) || t.hasAttribute?.("pending") || t.hasAttribute?.("discarded")) continue;
+          if (this._reloadSingleTab(t, { skipCache: false })) {
+            count++;
+          }
+        }
+        this.showStatusToast?.(`Reloading ${count} tab${count === 1 ? "" : "s"} in Space`);
+        return count > 0;
+      }
+
+      if (actionId === "reset-pinned") {
+        const drifted = this._getDriftedEssentialForTab(selTab);
+        if (!drifted) return false;
+        this.triggerReloadAnimation({ mode: "normal" });
+        const ess = this.win?.gMozaikaEssentials || this.win?.gMozaikaPinPeek;
+        if (drifted.app && typeof ess?.resetAppToHome === "function") {
+          ess.resetAppToHome(drifted.app.id);
+          return true;
+        }
+        if (drifted.lockedUrl && selTab?.linkedBrowser) {
+          try {
+            if (typeof gBrowser?.loadURI === "function") {
+              gBrowser.loadURI(drifted.lockedUrl, {});
+            } else if (typeof selTab.linkedBrowser.loadURI === "function") {
+              selTab.linkedBrowser.loadURI(drifted.lockedUrl, {});
+            }
+          } catch (_) {}
+          return true;
+        }
+        return false;
+      }
+
+      if (actionId === "duplicate") {
+        if (!selTab) return false;
+        if (typeof gBrowser?.duplicateTab === "function") {
+          gBrowser.duplicateTab(selTab);
+          return true;
+        }
+        if (typeof this.win.BrowserCommands?.reloadOrDuplicate === "function") {
+          this.win.BrowserCommands.reloadOrDuplicate({ button: 1 });
+          return true;
+        }
+        return false;
+      }
+
+      return false;
     }
 
     measureUrlbarMargin(useFlushless = false) {
@@ -11022,6 +12051,9 @@
           this.railScale = this.getRailScale();
           this.horizontalTabbarScale = this.getHorizontalTabbarScale();
           this.verticalTabbarScale = this.getVerticalTabbarScale();
+          this.contentBezelSize = this.getContentBezelSize();
+          this.contentCornerRadius = this.getContentCornerRadius();
+          this.applyContentFrameCSS?.();
           try {
             this.win.SidebarController?.setPosition?.();
           } catch (_) {}
@@ -11804,6 +12836,16 @@
       }
     }
 
+    _isGenericFaviconSrc(src) {
+      if (!src) return true;
+      return (
+        src.startsWith("about:") ||
+        src.startsWith("chrome://global/skin/icons/defaultFavicon") ||
+        src.startsWith("chrome://browser/skin/home.svg") ||
+        src.startsWith("chrome://branding/")
+      );
+    }
+
     _resolveTabFaviconSource(tab) {
       if (!tab) return "";
       let src = String(
@@ -11812,6 +12854,9 @@
           tab.querySelector?.(".tab-icon-image")?.getAttribute?.("src") ||
           ""
       ).trim();
+      if (this._isGenericFaviconSrc(src)) {
+        src = "";
+      }
       const ess = this.win?.gMozaikaEssentials || this.win?.gMozaikaPinPeek;
       const isEssTab = Boolean(
         tab.getAttribute?.("mozaika-essential") === "true" ||
@@ -11819,27 +12864,31 @@
           tab._mozaikaPinnedTab ||
           tab.pinned
       );
-      if ((!src || isEssTab) && ess?.findAppForTab) {
+      if (isEssTab && ess?.findAppForTab) {
         try {
           const app = ess.findAppForTab(tab._mozaikaPinnedTab || tab);
-          if (app?.icon && typeof app.icon === "string" && !ess.isEmojiIcon?.(app.icon)) {
-            src = app.icon.trim();
+          const appIcon =
+            app?.icon && typeof app.icon === "string" && !ess.isEmojiIcon?.(app.icon)
+              ? app.icon.trim()
+              : "";
+          if (appIcon && !this._isGenericFaviconSrc(appIcon)) {
+            const srcIsLocal = src.startsWith("page-icon:") || src.startsWith("data:");
+            const appIsData = appIcon.startsWith("data:");
+            // Prefer working page-icon:/data: tab.image over remote http(s) app.icon,
+            // while allowing data: app.icon to replace remote http(s) or empty src.
+            if (!src || (!srcIsLocal && appIsData)) {
+              src = appIcon;
+            }
           }
         } catch (_) {}
       }
-      if (!src) return "";
-      if (
-        src.startsWith("about:") ||
-        src.startsWith("chrome://global/skin/icons/defaultFavicon") ||
-        src.startsWith("chrome://browser/skin/home.svg") ||
-        src.startsWith("chrome://branding/")
-      ) {
+      if (!src || this._isGenericFaviconSrc(src)) {
         return "";
       }
       return src;
     }
 
-    _sampleFaviconColor(iconSrc, onResult) {
+    _sampleFaviconColor(iconSrc, onResult, sourceImg = null) {
       if (!iconSrc || typeof onResult !== "function") {
         onResult?.(null);
         return null;
@@ -11852,12 +12901,7 @@
         onResult(cached);
         return cached;
       }
-      const ImageCtor = this.win?.Image || (typeof Image === "function" ? Image : null);
-      if (!ImageCtor || !this.doc) {
-        onResult(null);
-        return null;
-      }
-      if (!this._faviconGlowCanvas) {
+      if (!this._faviconGlowCanvas && this.doc) {
         const canvas = this.doc.createElementNS
           ? this.doc.createElementNS("http://www.w3.org/1999/xhtml", "canvas")
           : this.doc.createElement?.("canvas");
@@ -11873,40 +12917,71 @@
         onResult(null);
         return null;
       }
-      try {
-        const img = new ImageCtor();
-        if (iconSrc.startsWith("http:") || iconSrc.startsWith("https:")) {
-          img.crossOrigin = "anonymous";
+      const setCache = (val) => {
+        if (this._faviconGlowColorCache.size >= 128) {
+          const oldestKey = this._faviconGlowColorCache.keys().next().value;
+          if (oldestKey !== undefined) this._faviconGlowColorCache.delete(oldestKey);
         }
-        const setCache = (val) => {
-          if (this._faviconGlowColorCache.size >= 128) {
-            const oldestKey = this._faviconGlowColorCache.keys().next().value;
-            if (oldestKey !== undefined) this._faviconGlowColorCache.delete(oldestKey);
-          }
-          this._faviconGlowColorCache.set(iconSrc, val);
-        };
-        img.onload = () => {
-          if (this._isDestroyed) return;
-          let picked = null;
-          try {
-            ctx.clearRect(0, 0, 16, 16);
-            ctx.drawImage(img, 0, 0, 16, 16);
-            const data = ctx.getImageData(0, 0, 16, 16).data;
-            picked = this._pickVibrantColorFromPixels(data);
-          } catch (_) {
-            picked = null;
-          }
+        this._faviconGlowColorCache.set(iconSrc, val);
+      };
+      const trySampleImageElement = (imgEl) => {
+        ctx.clearRect(0, 0, 16, 16);
+        ctx.drawImage(imgEl, 0, 0, 16, 16);
+        const data = ctx.getImageData(0, 0, 16, 16).data;
+        return this._pickVibrantColorFromPixels(data);
+      };
+
+      // Fast path: sample directly from an already-loaded DOM <img> without creating a network load
+      if (sourceImg && sourceImg.complete && sourceImg.naturalWidth > 0) {
+        try {
+          const picked = trySampleImageElement(sourceImg);
           setCache(picked);
           onResult(picked);
-        };
-        img.onerror = () => {
-          setCache(null);
-          onResult(null);
-        };
-        img.src = iconSrc;
-      } catch (_) {
-        onResult(null);
+          return picked;
+        } catch (_) {}
       }
+
+      const ImageCtor = this.win?.Image || (typeof Image === "function" ? Image : null);
+      if (!ImageCtor || !this.doc) {
+        onResult(null);
+        return null;
+      }
+
+      const isHttp = iconSrc.startsWith("http:") || iconSrc.startsWith("https:");
+      const loadAttempt = (useCors) => {
+        try {
+          const img = new ImageCtor();
+          if (useCors && isHttp) {
+            img.crossOrigin = "anonymous";
+          }
+          img.onload = () => {
+            if (this._isDestroyed) return;
+            let picked = null;
+            try {
+              picked = trySampleImageElement(img);
+            } catch (_) {
+              if (!useCors && isHttp) {
+                loadAttempt(true);
+                return;
+              }
+              picked = null;
+            }
+            setCache(picked);
+            onResult(picked);
+          };
+          img.onerror = () => {
+            setCache(null);
+            onResult(null);
+          };
+          img.src = iconSrc;
+        } catch (_) {
+          onResult(null);
+        }
+      };
+
+      // Do NOT force crossOrigin="anonymous" first: chrome:// / SystemPrincipal reads
+      // <canvas> pixels without CORS taint, and most remote favicons lack CORS headers.
+      loadAttempt(false);
       return null;
     }
 
@@ -11927,15 +13002,46 @@
         this._applyActiveTabGlowColorVar(null);
         return null;
       }
-      return this._sampleFaviconColor(iconSrc, (picked) => {
-        if (
-          !this._isDestroyed &&
-          this._activeGlowSourceTab === tab &&
-          this.getActiveTabGlowStyle() === "favicon"
-        ) {
-          this._applyActiveTabGlowColorVar(picked);
-        }
-      });
+      const sourceImg =
+        tab?.querySelector?.(".tab-icon-image") ||
+        null;
+      return this._sampleFaviconColor(
+        iconSrc,
+        (picked) => {
+          if (
+            !this._isDestroyed &&
+            this._activeGlowSourceTab === tab &&
+            this.getActiveTabGlowStyle() === "favicon"
+          ) {
+            this._applyActiveTabGlowColorVar(picked);
+          }
+        },
+        sourceImg?.getAttribute?.("src") === iconSrc || sourceImg?.src === iconSrc
+          ? sourceImg
+          : null
+      );
+    }
+
+    ensureGlowHoverHost(host) {
+      if (!host || typeof host.addEventListener !== "function") return false;
+      if (!Array.isArray(this._glowHoverHosts)) {
+        this._glowHoverHosts = [];
+      }
+      if (!this._boundGlowMouseMove) {
+        this._boundGlowMouseMove = (e) => this.onTabStripGlowMouseMove(e);
+      }
+      if (!this._boundGlowMouseLeave) {
+        this._boundGlowMouseLeave = () => this.onTabStripGlowMouseLeave();
+      }
+      let cur = host;
+      while (cur) {
+        if (this._glowHoverHosts.includes(cur)) return false;
+        cur = cur.parentElement || null;
+      }
+      host.addEventListener("mousemove", this._boundGlowMouseMove, { passive: true });
+      host.addEventListener("mouseleave", this._boundGlowMouseLeave, { passive: true });
+      this._glowHoverHosts.push(host);
+      return true;
     }
 
     _ensureAmbientGlowOrb(host, id) {
@@ -11966,18 +13072,186 @@
     }
 
     clearActiveTabGlowNeighbors() {
+      const clearAttrs = (el) => {
+        if (!el) return;
+        el.removeAttribute?.("mozaika-glow-neighbor");
+        el.removeAttribute?.("data-glow-reflect-left");
+        el.removeAttribute?.("data-glow-reflect-right");
+        el.removeAttribute?.("data-glow-reflect-top");
+        el.removeAttribute?.("data-glow-reflect-bottom");
+      };
       const list = this._glowNeighborEls;
       if (Array.isArray(list)) {
         for (const el of list) {
-          if (!el) continue;
-          el.removeAttribute?.("mozaika-glow-neighbor");
-          el.removeAttribute?.("data-glow-reflect-left");
-          el.removeAttribute?.("data-glow-reflect-right");
-          el.removeAttribute?.("data-glow-reflect-top");
-          el.removeAttribute?.("data-glow-reflect-bottom");
+          clearAttrs(el);
         }
       }
+      const sweepSelector =
+        "[mozaika-glow-neighbor], [data-glow-reflect-left], [data-glow-reflect-right], [data-glow-reflect-top], [data-glow-reflect-bottom]";
+      const sweepRoots = [
+        this.win.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs"),
+        this.doc?.getElementById?.("mozaika-essentials-dock"),
+      ];
+      for (const root of sweepRoots) {
+        if (!root?.querySelectorAll) continue;
+        try {
+          for (const el of Array.from(root.querySelectorAll(sweepSelector))) {
+            clearAttrs(el);
+          }
+        } catch (_) {}
+      }
       this._glowNeighborEls = [];
+    }
+
+    _getVisibleTabStripGlowNeighbors(activeEl) {
+      if (!activeEl || activeEl.localName !== "tab") {
+        return { prev: null, next: null };
+      }
+      const tc = this.win.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
+      const asb = tc?.arrowScrollbox || this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      const isSelectedLike = (t) =>
+        Boolean(
+          t === activeEl ||
+            t.hasAttribute?.("selected") ||
+            t.hasAttribute?.("visuallyselected") ||
+            t.selected
+        );
+      const isVisibleTab = (t) => {
+        if (!t || t.localName !== "tab") return false;
+        if (t.closing || t.hidden) return false;
+        if (t.pinned && t.getAttribute?.("mozaika-split-mirror") !== "true") return false;
+        if (t.getAttribute?.("mozaika-workspace-hidden") === "true") return false;
+        if (t.getAttribute?.("mozaika-folder-rail-hidden") === "true") return false;
+        if (this.isHomeTab?.(t)) return false;
+        if (!isSelectedLike(t)) {
+          if (t.getAttribute?.("mozaika-folder-collapsed") === "true") return false;
+          if (
+            t.group?.collapsed &&
+            !t.hasAttribute?.("mozaika-tg-peek-tab") &&
+            !t.splitview?.hasAttribute?.("mozaika-tg-peek-tab")
+          ) {
+            return false;
+          }
+        }
+        return true;
+      };
+      const isContainerHidden = (node) =>
+        Boolean(
+          !node ||
+            node.hidden ||
+            node.getAttribute?.("mozaika-workspace-hidden") === "true" ||
+            node.getAttribute?.("mozaika-folder-rail-hidden") === "true"
+        );
+      const containerHasActive = (node) =>
+        Boolean(node && (node === activeEl || node.contains?.(activeEl) || Array.from(node.children || []).includes(activeEl) || activeEl.parentElement === node));
+
+      const asbChildren = Array.isArray(asb?.children) || (asb?.children && typeof asb.children.length === "number")
+        ? Array.from(asb.children)
+        : [];
+      const activeInAsb = Boolean(
+        asb &&
+          (asb.contains?.(activeEl) ||
+            activeEl.parentElement === asb ||
+            asbChildren.some(
+              (ch) =>
+                ch === activeEl ||
+                ch?.contains?.(activeEl) ||
+                ch === activeEl.parentElement ||
+                ch === activeEl.parentElement?.parentElement
+            ))
+      );
+
+      const stripContainer = activeInAsb ? asb : activeEl.parentElement || null;
+      const rawChildren = stripContainer?.children ? Array.from(stripContainer.children) : [];
+
+      if (rawChildren.length > 0) {
+        const parseOrder = (el) => {
+          const val = parseInt(el?.style?.order || "0", 10);
+          return Number.isFinite(val) ? val : 0;
+        };
+        const orderedChildren = rawChildren
+          .map((el, idx) => ({ el, idx, order: parseOrder(el) }))
+          .sort((a, b) => a.order - b.order || a.idx - b.idx)
+          .map((item) => item.el);
+
+        const slots = [];
+        const pushSplitWrapper = (wrap) => {
+          if (isContainerHidden(wrap) && !containerHasActive(wrap)) return;
+          for (const ch of Array.from(wrap.children || [])) {
+            if (ch?.localName === "tab" && (ch === activeEl || isVisibleTab(ch))) {
+              slots.push({ kind: "tab", el: ch });
+            }
+          }
+        };
+        for (const ch of orderedChildren) {
+          if (!ch) continue;
+          const tag = String(ch.localName || ch.tagName || "").toLowerCase();
+          if (tag === "tab") {
+            if (ch === activeEl || isVisibleTab(ch)) {
+              slots.push({ kind: "tab", el: ch });
+            }
+          } else if (tag === "tab-split-view-wrapper") {
+            pushSplitWrapper(ch);
+          } else if (tag === "tab-group") {
+            if (isContainerHidden(ch) && !containerHasActive(ch)) continue;
+            const groupKids = Array.from(ch.children || []);
+            const hasVisibleMember = groupKids.some((gk) => {
+              const gt = String(gk?.localName || gk?.tagName || "").toLowerCase();
+              if (gt === "tab") return gk === activeEl || isVisibleTab(gk);
+              if (gt === "tab-split-view-wrapper") {
+                return Array.from(gk.children || []).some(
+                  (ct) => ct?.localName === "tab" && (ct === activeEl || isVisibleTab(ct))
+                );
+              }
+              return false;
+            });
+            if (!hasVisibleMember && !containerHasActive(ch)) continue;
+            slots.push({ kind: "barrier" });
+            for (const gk of groupKids) {
+              const gt = String(gk?.localName || gk?.tagName || "").toLowerCase();
+              if (gt === "tab") {
+                if (gk === activeEl || isVisibleTab(gk)) {
+                  slots.push({ kind: "tab", el: gk });
+                }
+              } else if (gt === "tab-split-view-wrapper") {
+                pushSplitWrapper(gk);
+              }
+            }
+          } else if (tag === "mozaika-folder") {
+            if (!isContainerHidden(ch)) {
+              slots.push({ kind: "barrier" });
+            }
+          }
+        }
+
+        const activeIdx = slots.findIndex((s) => s.kind === "tab" && s.el === activeEl);
+        if (activeIdx !== -1) {
+          return {
+            prev: slots[activeIdx - 1]?.kind === "tab" ? slots[activeIdx - 1].el : null,
+            next: slots[activeIdx + 1]?.kind === "tab" ? slots[activeIdx + 1].el : null,
+          };
+        }
+      }
+
+      // Fallback for sibling-linked mock nodes without parent.children
+      const shouldSkip = (node) =>
+        Boolean(
+          node &&
+            node.localName === "tab" &&
+            !isVisibleTab(node)
+        );
+      let prev = activeEl.previousElementSibling;
+      while (prev && shouldSkip(prev)) {
+        prev = prev.previousElementSibling;
+      }
+      let next = activeEl.nextElementSibling;
+      while (next && shouldSkip(next)) {
+        next = next.nextElementSibling;
+      }
+      return {
+        prev: isVisibleTab(prev) ? prev : null,
+        next: isVisibleTab(next) ? next : null,
+      };
     }
 
     syncActiveTabGlowNeighbors(activeEl, { inDock = false, dock = null } = {}) {
@@ -11997,18 +13271,36 @@
 
       if (inDock && dock?.querySelectorAll) {
         const allTiles = Array.from(dock.querySelectorAll(".mozaika-essential-tile"));
-        const permanentTiles = allTiles.filter(
-          (t) =>
-            !t.classList?.contains?.("mozaika-essential-overflow-open-tile") &&
-            t.getAttribute?.("data-overflow-open") !== "true"
+        const isOverflowTile = (t) =>
+          t.classList?.contains?.("mozaika-essential-overflow-open-tile") ||
+          t.getAttribute?.("data-overflow-open") === "true";
+        let permanentTiles = allTiles.filter((t) => !isOverflowTile(t));
+        let overflowTiles = allTiles.filter((t) => isOverflowTile(t));
+        const moreBtn =
+          dock.querySelector?.("#mozaika-essentials-more-btn") ||
+          this.doc?.getElementById?.("mozaika-essentials-more-btn");
+        const pinBtn =
+          dock.querySelector?.("#mozaika-essentials-pin-current-btn") ||
+          this.doc?.getElementById?.("mozaika-essentials-pin-current-btn");
+
+        const isHorizDock = Boolean(
+          dock.getAttribute?.("data-axis") === "horizontal" || !this.isVerticalTabsEnabled()
         );
-        const overflowTiles = allTiles.filter(
-          (t) =>
-            t.classList?.contains?.("mozaika-essential-overflow-open-tile") ||
-            t.getAttribute?.("data-overflow-open") === "true"
-        );
-        const moreBtn = dock.querySelector?.("#mozaika-essentials-more-btn") || this.doc?.getElementById?.("mozaika-essentials-more-btn");
-        const pinBtn = dock.querySelector?.("#mozaika-essentials-pin-current-btn") || this.doc?.getElementById?.("mozaika-essentials-pin-current-btn");
+        if (isHorizDock) {
+          const rowTiles = permanentTiles.concat(overflowTiles);
+          const rIdx = rowTiles.indexOf(activeEl);
+          if (rIdx !== -1) {
+            if (rIdx > 0) {
+              markReflect(rowTiles[rIdx - 1], "right");
+            }
+            if (rIdx + 1 < rowTiles.length) {
+              markReflect(rowTiles[rIdx + 1], "left");
+            } else {
+              markReflect(moreBtn, "left");
+            }
+          }
+          return;
+        }
 
         const tc = this.win.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
         const isRailCollapsed = Boolean(
@@ -12016,6 +13308,14 @@
             !this.compactSidebar &&
             (this.sidebarCollapsedRail || (tc && !tc.hasAttribute?.("expanded")))
         );
+        if (isRailCollapsed) {
+          const isRailVisible = (t) =>
+            t.getAttribute?.("data-state") !== "dormant" ||
+            t.getAttribute?.("data-in-split") === "true";
+          permanentTiles = permanentTiles.filter(isRailVisible);
+          overflowTiles = overflowTiles.filter(isRailVisible);
+        }
+
         const rawCols = parseInt(
           dock.getAttribute?.("data-cols") ||
             this.doc?.documentElement?.getAttribute?.("mozaika-essentials-cols") ||
@@ -12076,39 +13376,12 @@
       }
 
       if (activeEl.localName === "tab") {
-        const isVisibleSiblingTab = (node) =>
-          Boolean(
-            node &&
-              node.localName === "tab" &&
-              !node.closing &&
-              !node.hidden &&
-              node.getAttribute?.("mozaika-workspace-hidden") !== "true" &&
-              !this.isHomeTab?.(node)
-          );
-        const shouldSkipHidden = (node) =>
-          Boolean(
-            node &&
-              node.localName === "tab" &&
-              (node.hidden ||
-                node.closing ||
-                node.getAttribute?.("mozaika-workspace-hidden") === "true" ||
-                this.isHomeTab?.(node))
-          );
-
-        let prev = activeEl.previousElementSibling;
-        while (prev && shouldSkipHidden(prev)) {
-          prev = prev.previousElementSibling;
-        }
-        if (isVisibleSiblingTab(prev)) {
+        const { prev, next } = this._getVisibleTabStripGlowNeighbors(activeEl);
+        if (prev) {
           prev.setAttribute?.("mozaika-glow-neighbor", "before");
           trackEl(prev);
         }
-
-        let next = activeEl.nextElementSibling;
-        while (next && shouldSkipHidden(next)) {
-          next = next.nextElementSibling;
-        }
-        if (isVisibleSiblingTab(next)) {
+        if (next) {
           next.setAttribute?.("mozaika-glow-neighbor", "after");
           trackEl(next);
         }
@@ -12120,6 +13393,7 @@
       const verticalTabs = this.doc?.getElementById?.("vertical-tabs");
       const tabsToolbar = this.doc?.getElementById?.("TabsToolbar");
       const dock = this.doc?.getElementById?.("mozaika-essentials-dock");
+      const tc = this.win.gBrowser?.tabContainer || this.doc?.getElementById?.("tabbrowser-tabs");
       const hideOrb = (el) => {
         if (!el) return;
         el.removeAttribute?.("data-active");
@@ -12137,6 +13411,13 @@
         verticalTabs?.removeAttribute?.("mozaika-glow-has-origin");
         tabsToolbar?.removeAttribute?.("mozaika-glow-has-origin");
         dock?.removeAttribute?.("mozaika-glow-has-origin");
+        this.clearActiveTabGlowNeighbors();
+        return false;
+      }
+
+      if (tc?.hasAttribute?.("movingtab")) {
+        hideOrb(vOrbExisting);
+        hideOrb(hOrbExisting);
         this.clearActiveTabGlowNeighbors();
         return false;
       }
@@ -12162,13 +13443,20 @@
         }
       }
       if (!activeEl && dock?.querySelectorAll) {
+        const dockTiles = Array.from(dock.querySelectorAll(".mozaika-essential-tile"));
         activeEl =
-          Array.from(dock.querySelectorAll(".mozaika-essential-tile")).find(
+          dockTiles.find(
             (tile) =>
-              tile.getAttribute?.("data-state") === "active" ||
-              (tile.getAttribute?.("data-in-split") === "true" &&
-                tile.getAttribute?.("data-split-focused") === "true")
-          ) || null;
+              tile.getAttribute?.("data-in-split") === "true" &&
+              tile.getAttribute?.("data-split-focused") === "true"
+          ) ||
+          dockTiles.find(
+            (tile) =>
+              tile.getAttribute?.("data-state") === "active" &&
+              tile.getAttribute?.("data-in-split") !== "true"
+          ) ||
+          dockTiles.find((tile) => tile.getAttribute?.("data-state") === "active") ||
+          null;
       }
       const inDock = Boolean(
         activeEl && dock && (dock.contains?.(activeEl) || activeEl.parentElement === dock)
@@ -12189,6 +13477,7 @@
       // Tight containment for Essentials Bento Dock: never spill orb light down onto tabs below
       if (inDock) {
         hideOrb(vOrbExisting);
+        hideOrb(hOrbExisting);
         return true;
       }
 
@@ -12232,12 +13521,34 @@
         return;
       }
       if (this._glowPosRaf) return;
-      this._glowPosRaf = this.win.requestAnimationFrame(() => {
+      let ranSync = false;
+      const id = this.win.requestAnimationFrame(() => {
+        ranSync = true;
         this._glowPosRaf = null;
         if (!this._isDestroyed) {
           this.syncActiveTabGlowPosition();
         }
       });
+      if (!ranSync) {
+        this._glowPosRaf = id;
+      }
+    }
+
+    schedulePostMoveGlowRefresh() {
+      if (this._isDestroyed) return;
+      this.scheduleActiveTabGlowPosition();
+      if (typeof this.win?.setTimeout !== "function") return;
+      if (this._glowMoveSettleTimer && typeof this.win?.clearTimeout === "function") {
+        try {
+          this.win.clearTimeout(this._glowMoveSettleTimer);
+        } catch (_) {}
+      }
+      this._glowMoveSettleTimer = this.win.setTimeout(() => {
+        this._glowMoveSettleTimer = null;
+        if (!this._isDestroyed) {
+          this.scheduleActiveTabGlowPosition();
+        }
+      }, 50);
     }
 
     _closestHoverGlowTarget(target) {
@@ -12278,24 +13589,44 @@
       }
       if (el.classList?.contains?.("mozaika-essential-tile")) {
         const ess = this.win?.gMozaikaEssentials || this.win?.gMozaikaPinPeek;
-        let src = String(
+        let domSrc = String(
           el.querySelector?.(".mozaika-essential-icon")?.getAttribute?.("src") || ""
         ).trim();
-        if (!src) {
-          const appId = el.getAttribute?.("data-app-id");
-          if (appId && Array.isArray(ess?.apps)) {
-            const app = ess.apps.find((a) => a?.id === appId);
-            if (app?.icon && typeof app.icon === "string" && !ess.isEmojiIcon?.(app.icon)) {
-              src = app.icon.trim();
+        if (this._isGenericFaviconSrc(domSrc)) domSrc = "";
+        let tabSrc = "";
+        let appSrc = "";
+        const appId = el.getAttribute?.("data-app-id");
+        if (appId && Array.isArray(ess?.apps)) {
+          const app = ess.apps.find((a) => a?.id === appId);
+          if (app) {
+            if (app.icon && typeof app.icon === "string" && !ess.isEmojiIcon?.(app.icon)) {
+              const cand = app.icon.trim();
+              if (!this._isGenericFaviconSrc(cand)) appSrc = cand;
             }
+            try {
+              const liveTab = ess.findTabForApp?.(app);
+              if (liveTab) {
+                const cand = String(
+                  liveTab.getAttribute?.("image") ||
+                    liveTab.image ||
+                    liveTab.querySelector?.(".tab-icon-image")?.getAttribute?.("src") ||
+                    ""
+                ).trim();
+                if (!this._isGenericFaviconSrc(cand)) tabSrc = cand;
+              }
+            } catch (_) {}
           }
         }
-        if (
-          !src ||
-          src.startsWith("about:") ||
-          src.startsWith("chrome://global/skin/icons/defaultFavicon") ||
-          src.startsWith("chrome://branding/")
-        ) {
+        const isLocal = (s) => s.startsWith("page-icon:") || s.startsWith("data:");
+        const src =
+          (tabSrc && isLocal(tabSrc) ? tabSrc : "") ||
+          (domSrc && isLocal(domSrc) ? domSrc : "") ||
+          (appSrc && appSrc.startsWith("data:") ? appSrc : "") ||
+          domSrc ||
+          tabSrc ||
+          appSrc ||
+          "";
+        if (!src || this._isGenericFaviconSrc(src)) {
           return "";
         }
         return src;
@@ -12315,20 +13646,32 @@
         targetEl.style.removeProperty?.("--mozaika-tab-hover-glow");
         return;
       }
-      this._sampleFaviconColor(iconSrc, (picked) => {
-        if (
-          this._isDestroyed ||
-          this._hoverGlowSourceEl !== targetEl ||
-          this.getActiveTabGlowStyle() !== "favicon"
-        ) {
-          return;
-        }
-        if (picked) {
-          targetEl.style.setProperty?.("--mozaika-tab-hover-glow", String(picked));
-        } else {
-          targetEl.style.removeProperty?.("--mozaika-tab-hover-glow");
-        }
-      });
+      const candidateImg = targetEl.classList?.contains?.("mozaika-essential-tile")
+        ? targetEl.querySelector?.(".mozaika-essential-icon")
+        : targetEl.querySelector?.(".tab-icon-image");
+      const sourceImg =
+        candidateImg &&
+        (candidateImg.getAttribute?.("src") === iconSrc || candidateImg.src === iconSrc)
+          ? candidateImg
+          : null;
+      this._sampleFaviconColor(
+        iconSrc,
+        (picked) => {
+          if (
+            this._isDestroyed ||
+            this._hoverGlowSourceEl !== targetEl ||
+            this.getActiveTabGlowStyle() !== "favicon"
+          ) {
+            return;
+          }
+          if (picked) {
+            targetEl.style.setProperty?.("--mozaika-tab-hover-glow", String(picked));
+          } else {
+            targetEl.style.removeProperty?.("--mozaika-tab-hover-glow");
+          }
+        },
+        sourceImg
+      );
     }
 
     _clearTabHoverSpotlight() {
@@ -12363,12 +13706,17 @@
         return this._flushTabHoverSpotlight();
       }
       if (!this._hoverGlowRaf) {
-        this._hoverGlowRaf = this.win.requestAnimationFrame(() => {
+        let ranSync = false;
+        const id = this.win.requestAnimationFrame(() => {
+          ranSync = true;
           this._hoverGlowRaf = null;
           if (!this._isDestroyed) {
             this._flushTabHoverSpotlight();
           }
         });
+        if (!ranSync) {
+          this._hoverGlowRaf = id;
+        }
       }
       return true;
     }
@@ -12507,6 +13855,85 @@
       return this.getVerticalTabbarScale() / 100;
     }
 
+    clampContentBezelSize(value) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return 6;
+      return Math.max(0, Math.min(12, Math.round(n)));
+    }
+
+    getContentBezelSize() {
+      return this.clampContentBezelSize(this.getPrefInt("mozaika.tabbar.bezelSize", 6));
+    }
+
+    setContentBezelSize(value, { silent = false } = {}) {
+      const clamped = this.clampContentBezelSize(value);
+      this.contentBezelSize = clamped;
+      this._suppressCompactObserver++;
+      try {
+        this.setPrefInt("mozaika.tabbar.bezelSize", clamped);
+      } finally {
+        this._suppressCompactObserver--;
+      }
+      this.applyContentFrameCSS();
+      if (!silent) {
+        this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+      }
+      return clamped;
+    }
+
+    clampContentCornerRadius(value) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return 6;
+      return Math.max(0, Math.min(14, Math.round(n)));
+    }
+
+    getContentCornerRadius() {
+      return this.clampContentCornerRadius(this.getPrefInt("mozaika.tabbar.cornerRadius", 6));
+    }
+
+    setContentCornerRadius(value, { silent = false } = {}) {
+      const clamped = this.clampContentCornerRadius(value);
+      this.contentCornerRadius = clamped;
+      this._suppressCompactObserver++;
+      try {
+        this.setPrefInt("mozaika.tabbar.cornerRadius", clamped);
+      } finally {
+        this._suppressCompactObserver--;
+      }
+      this.applyContentFrameCSS();
+      if (!silent) {
+        this.win.gMozaikaPreferences?.syncThemeToOpenPreferences?.();
+      }
+      return clamped;
+    }
+
+    applyContentFrameCSS() {
+      const root = this.doc?.documentElement;
+      if (!root?.style?.setProperty) return;
+      const bezelPx = this.getContentBezelSize();
+      const radiusPx = this.getContentCornerRadius();
+      const innerRadiusPx = Math.max(0, radiusPx - 1);
+      this.contentBezelSize = bezelPx;
+      this.contentCornerRadius = radiusPx;
+      root.style.setProperty("--mozaika-content-bezel", `${bezelPx}px`);
+      root.style.setProperty("--mozaika-content-radius", `${radiusPx}px`);
+      root.style.setProperty("--mozaika-content-inner-radius", `${innerRadiusPx}px`);
+      this.updateSidebarLiveWidthCSS?.();
+      try {
+        const sess = this.getActiveSession?.();
+        const targetTabs = sess?.tabs?.length ? sess.tabs : [];
+        for (const t of targetTabs) {
+          const container = this.getTabPanelContainer?.(t);
+          if (!container) continue;
+          const svg = container.querySelector?.(".mozaika-split-frame");
+          if (svg) svg._mozaikaLastGeomKey = null;
+          if (this.getSplitBadgeMode?.() !== "off") {
+            this.updateSplitFrameSVG?.(container);
+          }
+        }
+      } catch (_) {}
+    }
+
     setVerticalTabbarScale(value, { silent = false } = {}) {
       const clamped = this.clampVerticalTabbarScale(value);
       this.verticalTabbarScale = clamped;
@@ -12579,6 +14006,7 @@
       this.railScale = railPct;
       this.horizontalTabbarScale = horizPct;
       this.verticalTabbarScale = vertPct;
+      this.applyContentFrameCSS?.();
       const isHorizRail = !this.isVerticalTabsEnabled() && this.getHorizontalTabbarMode() === "rail";
       const rScale = railPct / 100;
       const vScale = vertPct / 100;
@@ -15191,14 +16619,14 @@
       }, ms + 25);
     }
 
-    dismissCompactOverlays({ force = false, hideTopbar = true, allowDuringDrag = false } = {}) {
+    dismissCompactOverlays({ force = false, hideTopbar = true, allowDuringDrag = false, keepSidebar = false, keepTabbar = false } = {}) {
       const root = this.doc?.documentElement;
       if (!root) return;
       if (!allowDuringDrag && this.isTabDragActive?.() && !this._dropOverlayActive) {
         return;
       }
 
-      if (this.compactSidebar || this.sidebarCollapsedRail) {
+      if (!keepSidebar && (this.compactSidebar || this.sidebarCollapsedRail)) {
         this._sidebarHoveredByMouse = false;
         this.resetSidebarRailGesture?.();
         if (force) {
@@ -15248,7 +16676,7 @@
         }
       }
 
-      if (!this.isVerticalTabsEnabled() && !root.hasAttribute("customizing")) {
+      if (!keepTabbar && !this.isVerticalTabsEnabled() && !root.hasAttribute("customizing")) {
         const hMode = this.getHorizontalTabbarMode();
         const hAutoHide = this.isHorizontalTabbarAutoHide();
         if (hAutoHide && !this.isAnyHorizontalPopupOpen()) {
@@ -17523,7 +18951,7 @@
       const rect = this.getRectWithoutFlushing(sc);
       const styleW = parseFloat(sc.style?.width || "") || 0;
       const rawW = Math.round(styleW || this._sidebarCustomWidth || rect?.width || sc.offsetWidth || fallbackW);
-      const effectiveW = (rawW > 60 ? rawW : fallbackW) + (this.compactSidebar ? 6 : 0);
+      const effectiveW = (rawW > 60 ? rawW : fallbackW) + (this.compactSidebar ? this.getContentBezelSize() : 0);
       root.style.setProperty("--mozaika-sidebar-live-width", `${effectiveW}px`);
     }
 
@@ -19505,7 +20933,8 @@
           event.clientX <= winW &&
           event.clientY >= 0 &&
           event.clientY <= winH;
-        const sideThreshold = this.isWindowedMode() ? 6 : 14;
+        const bezelPx = this.getContentBezelSize();
+        const sideThreshold = this.isWindowedMode() ? Math.max(6, bezelPx + 2) : 14;
         const inCollapsedSidebarZone = Boolean(
           this.dragState ||
             this.isOverCollapsedEdgeHandleZone?.(event.clientX, event.clientY, {
@@ -19698,12 +21127,13 @@
           Math.round(ntRect?.height || 0),
           this._topbarHeight || (isTopAttached ? 106 : 46)
         );
+        const bezelPx = this.getContentBezelSize();
         const topThreshold = isSeparateTopHoriz
           ? this.isWindowedMode()
-            ? 13
+            ? Math.max(13, bezelPx + 7)
             : 4
           : this.isWindowedMode()
-            ? 12
+            ? Math.max(12, bezelPx + 6)
             : 4;
         const nearTop = event.clientY >= 0 && event.clientY <= topThreshold;
         const urlbarActive = this.isUrlbarActive();
@@ -19953,12 +21383,13 @@
         return;
       }
 
-      if (!this._panelsVirtualScreenRO && typeof this.win?.ResizeObserver === "function") {
+      const panelsEl = this.doc?.getElementById?.("tabbrowser-tabpanels");
+      if (panelsEl && !this._panelsVirtualScreenRO && typeof this.win?.ResizeObserver === "function") {
         try {
           this._panelsVirtualScreenRO = new this.win.ResizeObserver(() => {
             this.scheduleVirtualScreenSync();
           });
-          this._panelsVirtualScreenRO.observe(panels);
+          this._panelsVirtualScreenRO.observe(panelsEl);
         } catch (_) {
           this._panelsVirtualScreenRO = null;
         }
@@ -19983,7 +21414,10 @@
       const isSplitFs = Boolean(session.isSplitFullscreen);
       const visibleBrowsers = new Set();
 
+      const realVisibleTabs = [];
+      const seenRealVisible = new Set();
       for (const sTab of session.tabs) {
+        if (!sTab || sTab.closing) continue;
         const sRect =
           rects.get(sTab) ||
           (sTab._mozaikaMirrorTab ? rects.get(sTab._mozaikaMirrorTab) : null) ||
@@ -19993,33 +21427,18 @@
           sTab._mozaikaMirrorTab === focusedTab ||
           sTab._mozaikaPinnedTab === focusedTab;
         if (sRect && !sRect.hidden && (!isSplitFs || sFocused)) {
-          if (!sTab.linkedPanel && typeof this.win.gBrowser?.insertBrowser === "function") {
-            try {
-              this.win.gBrowser.insertBrowser(sTab);
-            } catch (_) {}
+          const realTab = sTab._mozaikaPinnedTab || sTab;
+          if (realTab && !realTab.closing && !seenRealVisible.has(realTab)) {
+            seenRealVisible.add(realTab);
+            realVisibleTabs.push(realTab);
           }
-          if (sTab.linkedBrowser) visibleBrowsers.add(sTab.linkedBrowser);
-          if (sTab._mozaikaMirrorTab?.linkedBrowser) visibleBrowsers.add(sTab._mozaikaMirrorTab.linkedBrowser);
         }
       }
 
-      // Activate Firefox's native multi-panel rendering & <split-view-footer> for all visible tabs in this split
-      const visibleSplitTabs = session.tabs
-        .filter((t) => {
-          const r = rects.get(t) || (t._mozaikaMirrorTab ? rects.get(t._mozaikaMirrorTab) : null);
-          return r && !r.hidden;
-        })
-        .map((t) => t._mozaikaMirrorTab || t);
-      if (typeof this.win.gBrowser?.showSplitViewPanels === "function") {
-        try {
-          this.win.gBrowser.showSplitViewPanels(visibleSplitTabs);
-        } catch (_) {}
-      }
-
-      // Wake any pending/unloaded visible tabs in this Split View so SessionStore restores
-      // all visible split panes immediately instead of leaving non-selected panes blank until clicked.
+      // Detect pending/unloaded visible REAL tabs BEFORE calling insertBrowser / showSplitViewPanels
+      // so SessionStore restores all visible split panes instead of leaving non-selected panes blank.
       const nowWake = Date.now();
-      const pendingSplitTabs = visibleSplitTabs.filter(
+      const pendingSplitTabs = realVisibleTabs.filter(
         (t) =>
           t &&
           !t.closing &&
@@ -20030,6 +21449,31 @@
         for (const pt of pendingSplitTabs) {
           pt._mozaikaSplitWakeAt = nowWake;
         }
+      }
+
+      // Activate Firefox's native multi-panel rendering & <split-view-footer> using REAL tabs (never mirrors)
+      if (typeof this.win.gBrowser?.showSplitViewPanels === "function" && realVisibleTabs.length > 0) {
+        try {
+          this.win.gBrowser.showSplitViewPanels(realVisibleTabs);
+        } catch (_) {}
+      }
+
+      for (const realTab of realVisibleTabs) {
+        if (!realTab.linkedPanel && typeof this.win.gBrowser?.insertBrowser === "function") {
+          try {
+            this.win.gBrowser.insertBrowser(realTab);
+          } catch (_) {}
+        }
+        if (realTab._mozaikaMirrorTab) {
+          this.syncMirrorTabMetadata(realTab, realTab._mozaikaMirrorTab);
+        }
+        if (realTab.linkedBrowser) visibleBrowsers.add(realTab.linkedBrowser);
+        if (realTab._mozaikaMirrorTab?.linkedBrowser) {
+          visibleBrowsers.add(realTab._mozaikaMirrorTab.linkedBrowser);
+        }
+      }
+
+      if (pendingSplitTabs.length > 0) {
         try {
           const tc = this.win.gBrowser?.tabContainer || this.doc.getElementById("tabbrowser-tabs");
           const Ctor = this.win.CustomEvent || CustomEvent;
@@ -20038,7 +21482,11 @@
               new Ctor("TabSplitViewActivate", {
                 detail: {
                   tabs: pendingSplitTabs,
-                  splitview: session.nativeSv || pendingSplitTabs[0]?.splitview || null,
+                  splitview:
+                    session.nativeSplitView ||
+                    pendingSplitTabs[0]?.splitview ||
+                    pendingSplitTabs[0]?._mozaikaMirrorTab?.splitview ||
+                    null,
                 },
                 bubbles: true,
               })
@@ -20780,7 +22228,7 @@
 
       const W = snap(Number.isFinite(hostWidth) && hostWidth > 40 ? hostWidth : 600);
       const H = snap(Number.isFinite(hostHeight) && hostHeight > 40 ? hostHeight : 400);
-      const R = 8;
+      const R = this.getContentCornerRadius();
       const Bh = 26;
       let Bw;
       if (badgeMode === "compact") {
@@ -20799,7 +22247,7 @@
         Bw = snap(Math.min(Math.max(rawBw, minBw), Math.max(minBw, W - 3 * R - 8)));
       }
 
-      const geomKey = `${W}|${H}|${Bw}|${badgeMode}|${dpr}`;
+      const geomKey = `${W}|${H}|${Bw}|${R}|${badgeMode}|${dpr}`;
       if (svg._mozaikaLastGeomKey === geomKey) {
         return;
       }
@@ -20811,7 +22259,7 @@
       const yBot = H - half;
       const yTop = snap(H - Bh) + half;
 
-      // Snap xMid to a device-pixel center so both R=8 arcs have exact |dx|=8, |dy|=8
+      // Snap xMid to a device-pixel center so both R-px arcs have exact |dx|=R, |dy|=R
       const xMid = snap(W - Bw - R) + half;
       const xB = xMid + R;
       const xL = xMid - R;
@@ -21327,8 +22775,9 @@
           Array.from(panels.children || []).find((c) => c?.classList?.contains?.("deck-selected")) ||
           panels.querySelector?.(".browserSidebarContainer.deck-selected") ||
           null;
-        const preservedPanel =
-          selectedPanel || switcherVisiblePanel || curDeckSelected || panels.selectedPanel || null;
+        const preservedPanel = switcher
+          ? switcherVisiblePanel || selectedPanel || curDeckSelected || panels.selectedPanel || null
+          : selectedPanel || switcherVisiblePanel || curDeckSelected || panels.selectedPanel || null;
 
         const allContainers = new Set(panels.querySelectorAll(".browserSidebarContainer"));
         const splitBrowsersToDeactivate = new Set();
@@ -21464,10 +22913,14 @@
       }
       if (alreadyExact) return false;
 
-      // Update panels.selectedPanel BEFORE updateSelectedIndex(idx) so MozDeck's internal
-      // _selectedPanel does not re-add .deck-selected to a stale previously-visited tab panel.
+      // Update panels._selectedPanel directly on real MozDeck (avoiding selectedPanel setter's
+      // bubbling "select" event that can fight AsyncTabSwitcher) before updateSelectedIndex(idx).
       try {
-        if (panels.selectedPanel !== targetPanel) {
+        if ("_selectedPanel" in panels) {
+          if (panels._selectedPanel !== targetPanel) {
+            panels._selectedPanel = targetPanel;
+          }
+        } else if (panels.selectedPanel !== targetPanel) {
           panels.selectedPanel = targetPanel;
         }
       } catch (_) {}
@@ -21671,12 +23124,13 @@
         this.closeSplitSwitcher();
         return;
       }
-      if (!this._panelsVirtualScreenRO && typeof this.win?.ResizeObserver === "function") {
+      const panelsEl = this.doc?.getElementById?.("tabbrowser-tabpanels");
+      if (panelsEl && !this._panelsVirtualScreenRO && typeof this.win?.ResizeObserver === "function") {
         try {
           this._panelsVirtualScreenRO = new this.win.ResizeObserver(() => {
             this.scheduleVirtualScreenSync();
           });
-          this._panelsVirtualScreenRO.observe(panels);
+          this._panelsVirtualScreenRO.observe(panelsEl);
         } catch (_) {
           this._panelsVirtualScreenRO = null;
         }
@@ -22785,6 +24239,9 @@
 
       if (wasDeferredSingleTabSelect) {
         this.syncWithActiveBrowserState({ animate: true, fromTabBarClick: true });
+        if (!this.getActiveSession()) {
+          this._scheduleSelectedTabVisibilityCheck?.();
+        }
       } else if (pendingAlreadySelectedTab && !didDragOccur) {
         const activeSess = this.getActiveSession();
         if (
@@ -23250,6 +24707,59 @@
       }
     }
 
+    _shouldKeepCompactOnWindowEdgeExit(kind, clientX, clientY) {
+      if (!this.isWindowedMode()) return false;
+      const winW = this.win?.innerWidth || 1600;
+      const winH = this.win?.innerHeight || 900;
+      const bezelPx = this.getContentBezelSize();
+      const sideThreshold = Math.max(6, bezelPx + 2);
+      const topThreshold = Math.max(12, bezelPx + 6);
+      const cx = typeof clientX === "number" ? clientX : this._lastMouseClientX;
+      const cy = typeof clientY === "number" ? clientY : this._lastMouseClientY;
+      if (kind === "sidebar") {
+        const onRight =
+          this.isSidebarOnRight() ||
+          this.doc?.documentElement?.getAttribute?.("mozaika-sidebar-right") === "true";
+        const sc = this.doc?.getElementById?.("sidebar-container");
+        const scRect = this.getRectWithoutFlushing?.(sc);
+        const sbTop = scRect ? scRect.top - 16 : -24;
+        const sbBot = scRect ? scRect.bottom + 16 : winH + 24;
+        const inY = typeof cy !== "number" || (cy >= sbTop && cy <= sbBot);
+        if (!inY) return false;
+        if (onRight) {
+          return typeof cx === "number" && cx >= winW - Math.max(24, sideThreshold + 18);
+        }
+        return typeof cx === "number" && cx <= Math.max(24, sideThreshold + 18);
+      }
+      if (kind === "topbar") {
+        const isTopAttached = this.isTopAttachedHidden();
+        const nt = this.doc?.getElementById?.("navigator-toolbox");
+        const ntBottom = Math.round(this.getRectWithoutFlushing?.(nt)?.bottom || 0);
+        const tbH = Math.max(46, ntBottom, this._topbarHeight || (isTopAttached ? 106 : 46));
+        return (
+          typeof cy === "number" &&
+          cy <= Math.max(tbH + 2, topThreshold + 18) &&
+          (typeof cx !== "number" || (cx >= -24 && cx <= winW + 24))
+        );
+      }
+      if (kind === "bottom-tabbar") {
+        const bd =
+          this.doc?.getElementById?.("mozaika-bottom-dock") ||
+          this.doc?.getElementById?.("TabsToolbar");
+        const dockH = Math.max(
+          54,
+          Math.round(this.getRectWithoutFlushing?.(bd)?.height || 0),
+          this._bottomDockHeight || 66
+        );
+        return (
+          typeof cy === "number" &&
+          cy >= winH - Math.max(dockH + 2, 24) &&
+          (typeof cx !== "number" || (cx >= -24 && cx <= winW + 24))
+        );
+      }
+      return false;
+    }
+
     onDocumentMouseLeave(event) {
       if (this._sidebarResizeState?.active) return;
       if (this.isTabDragActive?.() && !this._dropOverlayActive) return;
@@ -23266,7 +24776,33 @@
         return;
       }
       this._windowPointerOutside = true;
-      this.dismissCompactOverlays({ force: false, hideTopbar: true });
+      const keepTopbar = Boolean(
+        this.compactTopbar &&
+          this._topbarHovered &&
+          this._shouldKeepCompactOnWindowEdgeExit("topbar", event?.clientX, event?.clientY)
+      );
+      const keepSidebar = Boolean(
+        this.isVerticalTabsEnabled() &&
+          this.compactSidebar &&
+          this._sidebarHovered &&
+          this._shouldKeepCompactOnWindowEdgeExit("sidebar", event?.clientX, event?.clientY)
+      );
+      const keepTabbar = Boolean(
+        !this.isVerticalTabsEnabled() &&
+          this.isHorizontalTabbarAutoHide() &&
+          this._horizTabbarHovered &&
+          this._shouldKeepCompactOnWindowEdgeExit(
+            this.getHorizontalTabbarPosition() === "bottom" ? "bottom-tabbar" : "topbar",
+            event?.clientX,
+            event?.clientY
+          )
+      );
+      this.dismissCompactOverlays({
+        force: false,
+        hideTopbar: !keepTopbar,
+        keepSidebar,
+        keepTabbar,
+      });
     }
 
     _resolveDeepActiveElement(node) {
@@ -23955,6 +25491,7 @@
       if (hasFolders) {
         this.syncAllFolders?.({ restoreSplits: false });
       }
+      this.scheduleActiveTabGlowPosition?.();
 
       const pending = this._pendingCtrlMiddleLinkSplit;
       if (!pending || Date.now() - pending.time >= 650) return;
@@ -26869,6 +28406,7 @@
         }
         this.syncAllFolders?.();
         this.syncWithActiveBrowserState({ animate: true });
+        this.scheduleActiveTabGlowPosition?.();
         if (!this._isDestroyed && !this._isClosingWindow && !this.win?.closed) {
           this.persistLastActiveTabSnapshot?.({ force: true });
           this.scheduleSessionFlush?.();
@@ -27176,6 +28714,18 @@
       this._isDroppingTab = false;
       this._pendingFolderDropAction = null;
       this._lastDragNearTabBarEdge = false;
+      this.clearActiveTabGlowNeighbors?.();
+      this._clearTabHoverSpotlight?.();
+      const vOrbDrag = this.doc?.getElementById?.("mozaika-vertical-ambient-orb");
+      const hOrbDrag = this.doc?.getElementById?.("mozaika-horizontal-ambient-orb");
+      if (vOrbDrag) {
+        vOrbDrag.removeAttribute?.("data-active");
+        if (vOrbDrag.style) vOrbDrag.style.opacity = "0";
+      }
+      if (hOrbDrag) {
+        hOrbDrag.removeAttribute?.("data-active");
+        if (hOrbDrag.style) hOrbDrag.style.opacity = "0";
+      }
       this.prepareRailForTabDrag();
       if (this.isVerticalTabsEnabled?.()) {
         if (this.compactSidebar) {
@@ -27302,7 +28852,7 @@
         baseTab.getAttribute?.("mozaika-workspace-hidden") !== "true" &&
         this.win.gBrowser
       ) {
-        const selectTarget = baseTab._mozaikaMirrorTab || baseTab;
+        const selectTarget = baseTab._mozaikaPinnedTab || baseTab;
         this._isInternalTabSelect = true;
         this.win.gBrowser.selectedTab = selectTarget;
         this._isInternalTabSelect = false;
@@ -28285,6 +29835,7 @@
         this.cleanupNativeTabDragState?.(dragState.wrapper || dragState.tab);
         this.resetTabDragState();
         this.repairVerticalTabStripOrder();
+        this.schedulePostMoveGlowRefresh?.();
         return;
       }
 
@@ -28331,6 +29882,7 @@
         }
         this.resetTabDragState();
         this.repairVerticalTabStripOrder();
+        this.schedulePostMoveGlowRefresh?.();
         return;
       }
 
@@ -28356,6 +29908,7 @@
         }
         this.resetTabDragState();
         this.repairVerticalTabStripOrder();
+        this.schedulePostMoveGlowRefresh?.();
         return;
       }
 
@@ -28414,6 +29967,7 @@
         this.cleanupNativeTabDragState?.(this._draggedTab);
         this.resetTabDragState();
         this.repairVerticalTabStripOrder();
+        this.schedulePostMoveGlowRefresh?.();
         return;
       }
       const draggedTab = this._draggedTab;
@@ -28485,6 +30039,7 @@
       }
       this.syncTabCloseButtonState?.(draggedTab);
       this.syncAllFolders?.();
+      this.schedulePostMoveGlowRefresh?.();
     }
 
     hideSplitDropOverlay(immediate = false, options = {}) {
@@ -28514,7 +30069,7 @@
         !baseTab.closing &&
         this.win.gBrowser
       ) {
-        const selectTarget = baseTab._mozaikaMirrorTab || baseTab;
+        const selectTarget = baseTab._mozaikaPinnedTab || baseTab;
         if (this.win.gBrowser.selectedTab !== selectTarget) {
           this._isInternalTabSelect = true;
           this.win.gBrowser.selectedTab = selectTarget;
@@ -30492,6 +32047,7 @@
         String(activeWs?.userContextId || 0)
       );
       this.syncFolderPlacementAboveHome?.();
+      this.scheduleActiveTabGlowPosition?.();
     }
 
     resolveWorkspaceLinkOpenParams(where, aParams = {}) {
@@ -33130,9 +34686,15 @@
             this.customSession.tabs.length >= 2
           ) {
             const sessTabs = this.customSession.tabs.filter((t) => t && !t.closing);
-            const allUnpinned = sessTabs.every(
-              (t) => this.isRealNormalTab(t) && !t._mozaikaPinnedTab
+            const hasPinnedOrMirror = sessTabs.some(
+              (t) =>
+                t?.pinned ||
+                t?._mozaikaPinnedTab ||
+                t?.getAttribute?.("mozaika-split-mirror") === "true"
             );
+            const allUnpinned =
+              !hasPinnedOrMirror &&
+              sessTabs.every((t) => this.isRealNormalTab(t) && !t._mozaikaPinnedTab);
             if (allUnpinned) {
               this._savedSessionsByWorkspace.set(prevWsId, {
                 tabs: [...sessTabs],
@@ -33143,8 +34705,10 @@
                 rowSplit: this.customSession.rowSplit ?? 50,
                 isEqualized: Boolean(this.customSession.isEqualized),
               });
+              this.cleanupSplitMirrorTabs?.(this.customSession);
             }
-            this.cleanupSplitMirrorTabs?.(this.customSession);
+            // Keep Essential/mixed split sessions and their mirrors intact in `this.sessions`
+            // so switching spaces never destroys an Essential+Essential or Essential+Normal split!
             this.customSession = null;
             this.deactivateCanvasDOM?.();
           }
@@ -33207,9 +34771,6 @@
           }
 
           if (nextTab && gBrowser.selectedTab !== nextTab) {
-            try {
-              gBrowser.warmupTab?.(nextTab);
-            } catch (_) {}
             this._isInternalTabSelect = true;
             try {
               gBrowser.selectedTab = nextTab;
@@ -33239,12 +34800,20 @@
             }
           }
           if (!restoredSavedSplit) {
+            const nextSv =
+              nextTab?.splitview && !nextTab.splitview._mozaikaRemoved
+                ? nextTab.splitview
+                : nextTab?._mozaikaMirrorTab?.splitview &&
+                    !nextTab._mozaikaMirrorTab.splitview._mozaikaRemoved
+                  ? nextTab._mozaikaMirrorTab.splitview
+                  : null;
+            const nextIsPinnedOrEssential = Boolean(
+              nextTab && this.isRealPinnedOrEssentialTab?.(nextTab)
+            );
             const activeTargetSess =
-              nextTab?.splitview &&
-              !nextTab.splitview._mozaikaRemoved &&
-              nextTab.splitview.tabs?.length >= 2 &&
-              this.getTabWorkspaceId(nextTab) === wsId
-                ? this.sessions.get(nextTab.splitview) || null
+              nextSv &&
+              (nextIsPinnedOrEssential || this.getTabWorkspaceId(nextTab) === wsId)
+                ? this.sessions.get(nextSv) || this.getSessionForTab(nextTab) || null
                 : null;
             if (activeTargetSess && activeTargetSess.tabs.length >= 2) {
               this.customSession = activeTargetSess;
@@ -33253,6 +34822,7 @@
               this.customSession = null;
               this.deactivateCanvasDOM?.({ force: true });
               this.ensureSelectedTabPanelVisible?.({ allowLayerReactivate: false });
+              this._scheduleSelectedTabVisibilityCheck?.();
             }
           }
         }
@@ -36426,6 +37996,10 @@
         tab.removeAttribute?.("mozaika-workspace-hidden");
         return;
       }
+      if (!tab._mozaikaPinnedTab && this._getCustomTabValue?.(tab, "mozaika-split-mirror") === "1") {
+        // Leave leaked synthetic split mirror tab unassigned; scrubLeakedSplitMirrorTabsOnStartup removes it.
+        return;
+      }
 
       this.reconcileRestoredFolderTabs(tab);
 
@@ -36465,6 +38039,7 @@
         this._boundFolderTabMove = (e) => {
           const tabContainer = this.win.gBrowser?.tabContainer;
           if (!tabContainer || tabContainer.hasAttribute?.("movingtab") || this._isOrderingFolders) {
+            this.schedulePostMoveGlowRefresh?.();
             return;
           }
           const movedTab = e?.target;
@@ -36494,6 +38069,7 @@
           }
           this.syncFolderPlacementAboveHome();
           this.invalidateDragElementsCache?.();
+          this.schedulePostMoveGlowRefresh?.();
         };
         this._boundFolderGroupChange = (e) => {
           const isRestoring = Boolean(
@@ -36595,6 +38171,9 @@
             this.reconcileRestoredWorkspaceAssignments?.(
               event?.type === "SSTabRestored" ? event.target : null
             );
+          }
+          if (event?.type !== "SSTabRestored") {
+            this.scrubLeakedSplitMirrorTabsOnStartup?.();
           }
           this.restoreFolderSplitViewsFromPersistence?.();
           this.recoverExistingSplitPanelsOnInit();
@@ -37709,6 +39288,7 @@
       }
 
       newTab._mozaikaUnloadedPositioned = true;
+      this.scheduleActiveTabGlowPosition?.();
       return true;
     }
 
@@ -38113,9 +39693,6 @@
         }
         const fallback = this._pickFallbackTabBeforeUnload(exclude);
         if (fallback && !targetSet.has(fallback)) {
-          try {
-            gBrowser.warmupTab?.(fallback);
-          } catch (_) {}
           gBrowser.selectedTab = fallback;
           this._currentActiveTab = fallback;
           this.syncWithActiveBrowserState?.({ animate: false });
@@ -38488,13 +40065,248 @@
       return session;
     }
 
-    syncFolderSplitPersistence({ skipPrefIfNoGroups = false } = {}) {
+    scrubLeakedSplitMirrorTabsOnStartup() {
+      const gBrowser = this.win?.gBrowser;
+      if (!gBrowser?.tabs || this._isDestroyed || this._isClosingWindow) return 0;
+
+      const normalizeUrl = (raw) => {
+        const s = String(raw || "").trim();
+        if (!s || s === "about:blank") return "";
+        return s.endsWith("/") && s.length > 8 ? s.slice(0, -1) : s;
+      };
+
+      const allTabs = Array.from(gBrowser.tabs || []).filter((t) => t && !t.closing);
+      const pinnedTabs = allTabs.filter(
+        (t) => t.pinned || t.getAttribute?.("pinned") === "true"
+      );
+
+      const getTabEssentialId = (t) =>
+        t?.getAttribute?.("mozaika-essential-id") ||
+        this._getCustomTabValue?.(t, "mozaika-essential-id") ||
+        "";
+
+      const getEssentialMatchUrls = (t) => {
+        const urls = new Set();
+        const u1 = normalizeUrl(this.getTabPersistenceUrl(t));
+        const u2 = normalizeUrl(t?.getAttribute?.("mozaika-locked-url"));
+        const u3 = normalizeUrl(this._getCustomTabValue?.(t, "mozaika-locked-url"));
+        if (u1) urls.add(u1);
+        if (u2) urls.add(u2);
+        if (u3) urls.add(u3);
+        return urls;
+      };
+
+      const resolveRealPinnedEssential = (essentialId, fallbackUrl) => {
+        if (essentialId) {
+          const byId = pinnedTabs.find((pt) => getTabEssentialId(pt) === essentialId);
+          if (byId) return byId;
+        }
+        const normFallback = normalizeUrl(fallbackUrl);
+        if (normFallback) {
+          const byUrl = pinnedTabs.find((pt) => getEssentialMatchUrls(pt).has(normFallback));
+          if (byUrl) return byUrl;
+        }
+        return null;
+      };
+
+      const pinnedUrlSet = new Set();
+      for (const pt of pinnedTabs) {
+        for (const u of getEssentialMatchUrls(pt)) pinnedUrlSet.add(u);
+      }
+
+      const toScrub = new Set();
+      const redirectMap = new Map();
+
+      // Pass 1: Guaranteed leaked synthetic mirror tabs persisted by SessionStore
+      for (const t of allTabs) {
+        if (t.pinned || t.getAttribute?.("pinned") === "true") continue;
+        if (t._mozaikaPinnedTab) continue;
+        const isMirrorVal = this._getCustomTabValue?.(t, "mozaika-split-mirror") === "1";
+        const isMirrorAttr = t.getAttribute?.("mozaika-split-mirror") === "true";
+        const hasEssentialIdOnUnpinned = Boolean(this._getCustomTabValue?.(t, "mozaika-essential-id"));
+        if (isMirrorVal || isMirrorAttr || hasEssentialIdOnUnpinned) {
+          toScrub.add(t);
+          const eid =
+            this._getCustomTabValue?.(t, "mozaika-split-mirror-essential-id") ||
+            this._getCustomTabValue?.(t, "mozaika-essential-id") ||
+            t.getAttribute?.("mozaika-essential-id") ||
+            "";
+          const target = resolveRealPinnedEssential(eid, this.getTabPersistenceUrl(t));
+          if (target) redirectMap.set(t, target);
+        }
+      }
+
+      // Pass 2: Legacy pre-fix duplicate ghost split wrappers matching pinned Essential URLs
+      const cachedEssentialSigs = new Set();
+      const allCachedEntries = [];
+      for (const prefKey of ["mozaika.splitView.sessionCache", "mozaika.folders.splitCache"]) {
+        try {
+          const parsed = JSON.parse(this.getPrefString(prefKey, "[]"));
+          if (Array.isArray(parsed)) allCachedEntries.push(...parsed);
+        } catch (_) {}
+      }
+      if (Array.isArray(this._bootSplitCacheSnapshot)) {
+        allCachedEntries.push(...this._bootSplitCacheSnapshot);
+      }
+      for (const entry of allCachedEntries) {
+        if (
+          Array.isArray(entry?.participants) &&
+          entry.participants.some((p) => p?.kind === "essential")
+        ) {
+          const sigUrls = entry.participants
+            .map((p) => normalizeUrl(p?.url))
+            .filter(Boolean)
+            .sort();
+          if (sigUrls.length >= 2) cachedEssentialSigs.add(sigUrls.join("|"));
+        }
+      }
+
+      const arrowScrollbox =
+        gBrowser.tabContainer?.arrowScrollbox ||
+        this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
+      const wrapperNodes = new Set();
+      if (arrowScrollbox?.querySelectorAll) {
+        for (const w of Array.from(arrowScrollbox.querySelectorAll("tab-split-view-wrapper"))) {
+          if (w && !w._mozaikaRemoved) wrapperNodes.add(w);
+        }
+      }
+      for (const t of allTabs) {
+        if (t.splitview && !t.splitview._mozaikaRemoved) wrapperNodes.add(t.splitview);
+      }
+
+      const ghostGroupsBySig = new Map();
+      if (pinnedUrlSet.size > 0) {
+        for (const w of wrapperNodes) {
+          const wTabs = Array.from(w.children?.length ? w.children : w.tabs || []).filter(
+            (c) => c?.localName === "tab" && !c.closing && !toScrub.has(c)
+          );
+          if (wTabs.length < 2) continue;
+          const allMatchEssentials = wTabs.every((wt) => {
+            if (wt.pinned || wt.getAttribute?.("pinned") === "true") return false;
+            if (wt._mozaikaPinnedTab) return false;
+            if (this._getCustomTabValue?.(wt, "mozaika-folder-split")) return false;
+            const normUrl = normalizeUrl(this.getTabPersistenceUrl(wt));
+            return Boolean(normUrl && pinnedUrlSet.has(normUrl));
+          });
+          if (!allMatchEssentials) continue;
+          const sig = wTabs
+            .map((wt) => normalizeUrl(this.getTabPersistenceUrl(wt)))
+            .sort()
+            .join("|");
+          if (!ghostGroupsBySig.has(sig)) ghostGroupsBySig.set(sig, []);
+          ghostGroupsBySig.get(sig).push({ wrapper: w, tabs: wTabs });
+        }
+      }
+
+      for (const [sig, groupList] of ghostGroupsBySig.entries()) {
+        if (groupList.length >= 2 || cachedEssentialSigs.has(sig)) {
+          for (const { tabs: wTabs } of groupList) {
+            for (const wt of wTabs) {
+              toScrub.add(wt);
+              const target = resolveRealPinnedEssential("", this.getTabPersistenceUrl(wt));
+              if (target) redirectMap.set(wt, target);
+            }
+          }
+        }
+      }
+
+      if (toScrub.size === 0) return 0;
+
+      const prevCleaning = this._isCleaningUpMirrors;
+      this._isCleaningUpMirrors = true;
+      let removedCount = 0;
+      try {
+        const curSel = gBrowser.selectedTab;
+        if (curSel && toScrub.has(curSel)) {
+          const fallback =
+            redirectMap.get(curSel) ||
+            allTabs.find((t) => !toScrub.has(t) && !t.closing) ||
+            null;
+          if (fallback && fallback !== curSel) {
+            const prevInternal = this._isInternalTabSelect;
+            this._isInternalTabSelect = true;
+            try {
+              gBrowser.selectedTab = fallback;
+              this._currentActiveTab = fallback;
+            } catch (_) {
+            } finally {
+              this._isInternalTabSelect = prevInternal;
+            }
+          }
+        }
+
+        const affectedWrappers = new Set();
+        for (const tab of toScrub) {
+          const w =
+            tab.parentElement?.localName === "tab-split-view-wrapper"
+              ? tab.parentElement
+              : tab.splitview?.localName === "tab-split-view-wrapper"
+                ? tab.splitview
+                : null;
+          if (w) affectedWrappers.add(w);
+          try {
+            delete tab.splitview;
+          } catch (_) {}
+          try {
+            if (typeof gBrowser.removeTab === "function") {
+              gBrowser.removeTab(tab, {
+                animate: false,
+                mozaikaForceRemove: true,
+                skipSessionStore: true,
+              });
+            } else {
+              tab.remove?.();
+            }
+          } catch (_) {
+            try { tab.remove?.(); } catch (__) {}
+          }
+          removedCount += 1;
+        }
+
+        for (const w of affectedWrappers) {
+          if (!w || w._mozaikaRemoved) continue;
+          const surviving = Array.from(w.children?.length ? w.children : w.tabs || []).filter(
+            (c) => c?.localName === "tab" && !c.closing && !toScrub.has(c)
+          );
+          if (surviving.length < 2) {
+            this.sessions.delete(w);
+            if (this.customSession?.nativeSplitView === w) {
+              this.customSession = null;
+            }
+            for (const st of surviving) {
+              try {
+                if (w.parentElement && typeof w.before === "function") {
+                  w.before(st);
+                } else if (w.parentElement && typeof w.parentElement.insertBefore === "function") {
+                  w.parentElement.insertBefore(st, w);
+                }
+              } catch (_) {}
+              try {
+                delete st.splitview;
+              } catch (_) {
+                try { st.splitview = null; } catch (__) {}
+              }
+            }
+            try {
+              w._mozaikaRemoved = true;
+              w.remove?.();
+            } catch (_) {}
+          }
+        }
+        gBrowser.tabContainer?._invalidateCachedTabs?.();
+      } finally {
+        this._isCleaningUpMirrors = prevCleaning;
+      }
+      return removedCount;
+    }
+
+    syncFolderSplitPersistence({ skipPrefIfNoGroups = false, force = false } = {}) {
       if (
+        this._isStrippingMirrorsForShutdown ||
         this._isRestoringFolderSplits ||
-        this._awaitingSessionRestore ||
         this._isDestroyed ||
-        this._isClosingWindow ||
-        this.win?.closed
+        this.win?.closed ||
+        (!force && (this._awaitingSessionRestore || this._isClosingWindow))
       ) {
         return;
       }
@@ -38508,32 +40320,66 @@
       const topWrappers = Array.from(arrowScrollbox.children || []).filter(
         (c) => c?.localName === "tab-split-view-wrapper" && !c._mozaikaRemoved
       );
-      if (skipPrefIfNoGroups && folders.length === 0 && groups.length === 0 && topWrappers.length === 0) {
+      const hasLiveSessions =
+        (this.sessions?.size || 0) > 0 || (this.customSession?.tabs?.length || 0) >= 2;
+      if (
+        skipPrefIfNoGroups &&
+        folders.length === 0 &&
+        groups.length === 0 &&
+        topWrappers.length === 0 &&
+        !hasLiveSessions
+      ) {
         return;
       }
 
       const seenTabs = new Set();
+      const visitedWrappers = new Set();
+      const visitedKeys = new Set();
       const openGroupIds = new Set(folders.map((f) => f.id).filter(Boolean));
       const freshFolderEntries = [];
       const freshTopEntries = [];
 
-      const recordWrapper = (sv, gid, wIdx) => {
+      const recordWrapper = (sv, gid, wIdx, sessionOverride = null) => {
+        if (sv && visitedWrappers.has(sv)) return;
         const rawChildren = Array.from(
-          sv.children?.length ? sv.children : sv.tabs || []
+          sv
+            ? sv.children?.length
+              ? sv.children
+              : sv.tabs || []
+            : sessionOverride?.tabs || []
         );
-        const realTabs = rawChildren.filter(
-          (t) =>
-            t?.localName === "tab" &&
-            !t.closing &&
-            !t.pinned &&
-            t.getAttribute?.("mozaika-split-mirror") !== "true" &&
-            !t.linkedBrowser?.currentURI?.spec?.startsWith?.("about:opentabs")
-        );
+        const realTabs = [];
+        const realSeen = new Set();
+        for (const t of rawChildren) {
+          if (!t || t.closing) continue;
+          if (t.localName && t.localName !== "tab") continue;
+          if (t.linkedBrowser?.currentURI?.spec?.startsWith?.("about:opentabs")) continue;
+          const canonical = t._mozaikaPinnedTab || t;
+          if (
+            !canonical ||
+            canonical.closing ||
+            realSeen.has(canonical) ||
+            canonical.linkedBrowser?.currentURI?.spec?.startsWith?.("about:opentabs")
+          ) {
+            continue;
+          }
+          // Skip orphaned leaked mirror tabs that have no pinnedTab backing
+          if (
+            canonical.getAttribute?.("mozaika-split-mirror") === "true" &&
+            !canonical._mozaikaPinnedTab
+          ) {
+            continue;
+          }
+          realSeen.add(canonical);
+          realTabs.push(canonical);
+        }
         if (realTabs.length < 2) return;
+        if (sv) visitedWrappers.add(sv);
 
-        let splitKey = sv._mozaikaFolderSplitKey || "";
+        let splitKey = sv?._mozaikaFolderSplitKey || "";
         if (!splitKey) {
           for (const rt of realTabs) {
+            if (rt.pinned || rt.getAttribute?.("pinned") === "true") continue;
             const raw = this._getCustomTabValue(rt, "mozaika-folder-split");
             if (raw) {
               try {
@@ -38547,16 +40393,22 @@
           }
         }
         if (!splitKey) {
-          splitKey = `fsv-${gid || "root"}-${sv.splitViewId || Date.now()}-${wIdx}`;
+          const allEss = realTabs.every(
+            (rt) => rt.pinned || rt.getAttribute?.("pinned") === "true"
+          );
+          splitKey = `${allEss ? "esv" : "fsv"}-${gid || "root"}-${sv?.splitViewId || Date.now()}-${wIdx}`;
         }
-        sv._mozaikaFolderSplitKey = splitKey;
+        if (visitedKeys.has(splitKey)) return;
+        visitedKeys.add(splitKey);
+        if (sv) sv._mozaikaFolderSplitKey = splitKey;
 
         const sess =
-          this.sessions.get(sv) ||
-          (this.customSession?.nativeSplitView === sv ? this.customSession : null) ||
+          sessionOverride ||
+          (sv ? this.sessions.get(sv) : null) ||
+          (sv && this.customSession?.nativeSplitView === sv ? this.customSession : null) ||
           null;
         const savedLayout =
-          sv._mozaikaSavedLayout ||
+          sv?._mozaikaSavedLayout ||
           (!sess ? this._findPersistedSplitLayout(realTabs, splitKey, gid) : null) ||
           null;
         const defaultTopo =
@@ -38597,27 +40449,55 @@
               ? savedLayout.focusedIndex
               : 0,
         };
-        sv._mozaikaSavedLayout = layoutMeta;
+        if (sv) sv._mozaikaSavedLayout = layoutMeta;
+
+        const participants = realTabs.map((rt) => {
+          const isEssential = Boolean(
+            rt.pinned ||
+              rt.getAttribute?.("pinned") === "true" ||
+              rt.hasAttribute?.("mozaika-essential-id") ||
+              this._getCustomTabValue(rt, "mozaika-essential-id")
+          );
+          const url = this.getTabPersistenceUrl(rt);
+          if (isEssential) {
+            return {
+              kind: "essential",
+              essentialId:
+                rt.getAttribute?.("mozaika-essential-id") ||
+                this._getCustomTabValue(rt, "mozaika-essential-id") ||
+                "",
+              url,
+            };
+          }
+          return {
+            kind: "normal",
+            url,
+            workspaceId: this.getTabWorkspaceId?.(rt) || "",
+          };
+        });
 
         realTabs.forEach((rt, idx) => {
           seenTabs.add(rt);
-          rt._mozaikaFolderSplitKey = splitKey;
-          this._setCustomTabValue(
-            rt,
-            "mozaika-folder-split",
-            JSON.stringify({
-              key: splitKey,
-              groupId: gid,
-              index: idx,
-              ...layoutMeta,
-            })
-          );
+          if (!rt.pinned && rt.getAttribute?.("mozaika-split-mirror") !== "true") {
+            rt._mozaikaFolderSplitKey = splitKey;
+            this._setCustomTabValue(
+              rt,
+              "mozaika-folder-split",
+              JSON.stringify({
+                key: splitKey,
+                groupId: gid,
+                index: idx,
+                ...layoutMeta,
+              })
+            );
+          }
         });
 
         const entry = {
           groupId: gid,
           key: splitKey,
-          urls: realTabs.map((rt) => this.getTabPersistenceUrl(rt)),
+          urls: participants.map((p) => p.url),
+          participants,
           ...layoutMeta,
         };
         if (gid) {
@@ -38640,6 +40520,37 @@
         const fid = this.getTabFolderId(sv);
         recordWrapper(sv, fid || "", wIdx);
       });
+
+      // Also persist any live sessions whose wrapper wasn't yet attached to arrowScrollbox
+      // (skipping stale/detached wrappers already removed from the DOM).
+      const extraSessions = new Set();
+      if (this.customSession?.tabs?.length >= 2) extraSessions.add(this.customSession);
+      if (this.sessions && typeof this.sessions.values === "function") {
+        for (const [w, s] of Array.from(this.sessions.entries())) {
+          if (!w || w._mozaikaRemoved || w.isConnected === false || !w.parentElement) {
+            if (w && (w._mozaikaRemoved || !w.parentElement)) {
+              this.sessions.delete(w);
+            }
+            continue;
+          }
+          if (s?.tabs?.length >= 2) extraSessions.add(s);
+        }
+      }
+      let extraIdx = 0;
+      for (const sess of extraSessions) {
+        const sv = sess.nativeSplitView || null;
+        if (
+          sv &&
+          (sv._mozaikaRemoved ||
+            sv.isConnected === false ||
+            !sv.parentElement ||
+            visitedWrappers.has(sv))
+        ) {
+          continue;
+        }
+        const fid = sv ? this.getTabFolderId(sv) || "" : "";
+        recordWrapper(sv, fid, topWrappers.length + extraIdx++, sess);
+      }
 
       if (!this._awaitingSessionRestore) {
         for (const tab of Array.from(this.win.gBrowser?.tabs || [])) {
@@ -38667,12 +40578,12 @@
         ...freshFolderEntries,
       ].slice(-40);
 
-      if (!this._awaitingSessionRestore || freshFolderEntries.length > 0) {
+      if (!this._awaitingSessionRestore || freshFolderEntries.length > 0 || force) {
         try {
           this.setPrefString("mozaika.folders.splitCache", JSON.stringify(merged));
         } catch (_) {}
       }
-      if (!this._awaitingSessionRestore || freshTopEntries.length > 0) {
+      if (!this._awaitingSessionRestore || freshTopEntries.length > 0 || force) {
         try {
           this.setPrefString(
             "mozaika.splitView.sessionCache",
@@ -38680,7 +40591,9 @@
           );
         } catch (_) {}
       }
-      this.scheduleSessionFlush?.();
+      if (!force) {
+        this.scheduleSessionFlush?.();
+      }
     }
 
     restoreFolderSplitViewsFromPersistence() {
@@ -38688,6 +40601,7 @@
       if (!gBrowser || this._isRestoringFolderSplits || this._isDestroyed || this._isClosingWindow) {
         return 0;
       }
+      this.scrubLeakedSplitMirrorTabsOnStartup?.();
       const arrowScrollbox =
         gBrowser.tabContainer?.arrowScrollbox ||
         this.doc?.getElementById?.("tabbrowser-arrowscrollbox");
@@ -38947,6 +40861,187 @@
           }
         }
 
+        // Pass C: Restore Essential + Essential and Essential + Normal Split Views
+        try {
+          this.win.gMozaikaEssentials?.hydrateRestoredEssentialTabs?.();
+        } catch (_) {}
+        const normalizeSplitUrl = (raw) => {
+          const s = String(raw || "").trim();
+          if (!s || s === "about:blank") return "";
+          return s.endsWith("/") && s.length > 8 ? s.slice(0, -1) : s;
+        };
+        const essentialEntries = [];
+        const seenEntrySigs = new Set();
+        for (const e of [
+          ...topCachedEntries,
+          ...(Array.isArray(this._bootSplitCacheSnapshot) ? this._bootSplitCacheSnapshot : []),
+        ]) {
+          if (
+            !e ||
+            e.groupId ||
+            !Array.isArray(e.participants) ||
+            e.participants.length < 2 ||
+            !e.participants.some((p) => p?.kind === "essential")
+          ) {
+            continue;
+          }
+          const sig =
+            e.key ||
+            e.participants
+              .map((p) => `${p?.kind}:${p?.essentialId || ""}:${normalizeSplitUrl(p?.url)}`)
+              .join("|");
+          if (seenEntrySigs.has(sig)) continue;
+          seenEntrySigs.add(sig);
+          essentialEntries.push(e);
+        }
+
+        if (essentialEntries.length > 0) {
+          const liveRealTabs = Array.from(gBrowser.tabs || []).filter(
+            (t) =>
+              t &&
+              !t.closing &&
+              !t._mozaikaPinnedTab &&
+              t.getAttribute?.("mozaika-split-mirror") !== "true"
+          );
+          const consumedReal = new Set();
+          for (const entry of essentialEntries) {
+            const resolvedRealTabs = [];
+            const entryMatched = new Set();
+            for (const p of entry.participants) {
+              let match = null;
+              if (p?.kind === "essential") {
+                const pinnedCandidates = liveRealTabs.filter(
+                  (t) =>
+                    !consumedReal.has(t) &&
+                    !entryMatched.has(t) &&
+                    (t.pinned || t.getAttribute?.("pinned") === "true")
+                );
+                if (p.essentialId) {
+                  match =
+                    pinnedCandidates.find(
+                      (t) =>
+                        (t.getAttribute?.("mozaika-essential-id") ||
+                          this._getCustomTabValue?.(t, "mozaika-essential-id") ||
+                          "") === p.essentialId
+                    ) || null;
+                }
+                if (!match && p.url) {
+                  const wantNorm = normalizeSplitUrl(p.url);
+                  if (wantNorm) {
+                    match =
+                      pinnedCandidates.find((t) => {
+                        const locked = normalizeSplitUrl(
+                          t.getAttribute?.("mozaika-locked-url") ||
+                            this._getCustomTabValue?.(t, "mozaika-locked-url") ||
+                            ""
+                        );
+                        const cur = normalizeSplitUrl(this.getTabPersistenceUrl(t));
+                        return locked === wantNorm || cur === wantNorm;
+                      }) || null;
+                  }
+                }
+              } else if (p?.kind === "normal" && p.url) {
+                const wantNorm = normalizeSplitUrl(p.url);
+                if (wantNorm) {
+                  const normalCandidates = liveRealTabs.filter(
+                    (t) =>
+                      !consumedReal.has(t) &&
+                      !entryMatched.has(t) &&
+                      !t.pinned &&
+                      t.getAttribute?.("pinned") !== "true" &&
+                      !t.splitview &&
+                      !this.getSessionForTab?.(t) &&
+                      normalizeSplitUrl(this.getTabPersistenceUrl(t)) === wantNorm
+                  );
+                  if (p.workspaceId) {
+                    match =
+                      normalCandidates.find(
+                        (t) => this.getTabWorkspaceId?.(t) === p.workspaceId
+                      ) || normalCandidates[0] || null;
+                  } else {
+                    match = normalCandidates[0] || null;
+                  }
+                }
+              }
+              if (match) {
+                resolvedRealTabs.push(match);
+                entryMatched.add(match);
+              }
+            }
+
+            if (resolvedRealTabs.length !== entry.participants.length || resolvedRealTabs.length < 2) {
+              continue;
+            }
+            if (resolvedRealTabs.some((rt) => Boolean(this.getSessionForTab?.(rt)))) {
+              continue;
+            }
+
+            const bootEssId = this._bootLastActiveTabSnapshot?.essentialId || "";
+            const isSelectedSplit = Boolean(
+              resolvedRealTabs.includes(prevSelected) ||
+                resolvedRealTabs.includes(prevSelected?._mozaikaPinnedTab) ||
+                (bootEssId &&
+                  resolvedRealTabs.some(
+                    (rt) =>
+                      (rt.getAttribute?.("mozaika-essential-id") ||
+                        this._getCustomTabValue?.(rt, "mozaika-essential-id") ||
+                        "") === bootEssId
+                  ))
+            );
+
+            const wrapperTabs = resolvedRealTabs
+              .map((rt) =>
+                rt.pinned || rt.getAttribute?.("pinned") === "true"
+                  ? this.getOrCreateSplitMirrorTab(rt, { wakeLazy: isSelectedSplit })
+                  : rt
+              )
+              .filter(Boolean);
+            if (wrapperTabs.length < 2) continue;
+
+            for (const rt of resolvedRealTabs) consumedReal.add(rt);
+
+            let nativeSv = null;
+            const prevInternal = this._isInternalTabSelect;
+            this._isInternalTabSelect = true;
+            try {
+              if (typeof gBrowser.addTabSplitView === "function") {
+                const safeAnchor = this.resolveSafeSplitInsertBefore(wrapperTabs, wrapperTabs[0]);
+                nativeSv = gBrowser.addTabSplitView(wrapperTabs, { insertBefore: safeAnchor });
+              }
+            } catch (_) {
+            } finally {
+              this._isInternalTabSelect = prevInternal;
+            }
+
+            if (nativeSv) {
+              this.ensureSplitWrapperConnected(nativeSv, wrapperTabs);
+              for (const wt of wrapperTabs) {
+                if (wt.parentElement !== nativeSv) {
+                  nativeSv.appendChild?.(wt);
+                }
+                try {
+                  wt.splitview = nativeSv;
+                } catch (_) {}
+              }
+              try {
+                if (Array.isArray(nativeSv.tabs)) {
+                  nativeSv.tabs = [...wrapperTabs];
+                }
+              } catch (_) {}
+              if (entry.key) nativeSv._mozaikaFolderSplitKey = entry.key;
+              this.hookNativeWrapperInstance(nativeSv);
+              const session = this.createSessionState(wrapperTabs, nativeSv);
+              this.hydrateRestoredSplitSession(session, nativeSv, entry);
+              this.sessions.set(nativeSv, session);
+              if (isSelectedSplit && !this._isSwitchingWorkspace) {
+                this.customSession = session;
+                touchedSelectedSplit = true;
+              }
+              restoredCount += 1;
+            }
+          }
+        }
+
         if (
           !this._isSwitchingWorkspace &&
           prevSelected &&
@@ -39139,6 +41234,7 @@
       } finally {
         this._isOrderingFolders = false;
       }
+      this.scheduleActiveTabGlowPosition?.();
     }
 
     /**
@@ -39644,7 +41740,53 @@
   };
 
   MozaikaOpenCanvasSplitManager.prototype.syncWindowTitleBranding = function () {
-    if (!this.doc || typeof this.doc.title !== "string") return;
+    if (!this.doc) return;
+    const root = this.doc.documentElement;
+    const isPrivate =
+      root?.getAttribute?.("privatebrowsingmode") === "temporary" ||
+      Boolean(this.win?.PrivateBrowsingUtils?.isWindowPrivate?.(this.win));
+
+    if (isPrivate) {
+      root?.setAttribute?.("mozaika-private-window", "true");
+      for (const attr of ["titlemodifier", "data-title-private", "data-content-title-private"]) {
+        const cur = root?.getAttribute?.(attr);
+        if (cur && /firefox/i.test(cur)) {
+          root.setAttribute(
+            attr,
+            cur
+              .replace(/(?:Mozilla\s+)?Firefox(?:\s+Developer\s+Edition|\s+Nightly)?\s+Private\s+Browsing/gi, "Mozaika Private")
+              .replace(/(?:Mozilla\s+)?Firefox(?:\s+Developer\s+Edition|\s+Nightly)?/gi, "Mozaika")
+          );
+        }
+      }
+      const pbLabel =
+        this.doc.getElementById?.("private-browsing-indicator-with-label")?.querySelector?.("label") ||
+        this.doc.querySelector?.("#private-browsing-indicator-with-label .private-browsing-indicator-label");
+      if (pbLabel) {
+        if (pbLabel.hasAttribute?.("data-l10n-id")) {
+          pbLabel.removeAttribute("data-l10n-id");
+        }
+        const labelTxt = pbLabel.getAttribute?.("value") ?? pbLabel.textContent ?? "";
+        if (labelTxt.trim() !== "Private") {
+          if (typeof pbLabel.setAttribute === "function" && pbLabel.hasAttribute?.("value")) {
+            pbLabel.setAttribute("value", "Private");
+          }
+          pbLabel.textContent = "Private";
+        }
+      }
+      const pbPanel = this.doc.getElementById?.("private-browsing-info-panel");
+      if (pbPanel && typeof pbPanel.querySelectorAll === "function") {
+        for (const el of pbPanel.querySelectorAll("label, description, span, p, h1, h2")) {
+          const txt = el.textContent;
+          if (txt && /firefox/i.test(txt)) {
+            if (el.hasAttribute?.("data-l10n-id")) el.removeAttribute("data-l10n-id");
+            el.textContent = txt.replace(/(?:Mozilla\s+)?Firefox(?:\s+Developer\s+Edition|\s+Nightly)?/gi, "Mozaika");
+          }
+        }
+      }
+    }
+
+    if (typeof this.doc.title !== "string") return;
     const raw = this.doc.title;
     if (!raw || !/firefox/i.test(raw)) return;
     const next = raw

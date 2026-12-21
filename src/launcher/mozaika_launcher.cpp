@@ -28,8 +28,9 @@
 #include <string>
 #include <vector>
 
-// Explicit Windows Taskbar Application User Model ID
+// Explicit Windows Taskbar Application User Model IDs
 static const wchar_t* kMozaikaAppUserModelID = L"Mozaika.Browser.App.0.1.0";
+static const wchar_t* kMozaikaPrivateAppUserModelID = L"Mozaika.Browser.Private.0.1.0";
 
 // Bind Gecko's WinTaskbar registry lookup to Mozaika's own AUMID before launch
 // so Taskbar grouping & icons resolve to Mozaika.lnk instead of stock Firefox.
@@ -387,11 +388,17 @@ static std::wstring StripOsIntFlag(const std::wstring& args) {
 
 static const GUID kPkeyAppUserModelFmtId =
     { 0x9F4C2855, 0x9F79, 0x4B39, { 0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3 } };
+static const GUID kPkeyTitleFmtId =
+    { 0xF29F85E0, 0x4FF9, 0x1068, { 0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3, 0xD9 } };
+static const GUID kClsidDestinationList =
+    { 0x77F10CF0, 0x3DB5, 0x4966, { 0xB5, 0x20, 0xB7, 0xC5, 0x4F, 0xD3, 0x5E, 0xD6 } };
+static const GUID kClsidEnumerableObjectCollection =
+    { 0x2D3468C1, 0x36A7, 0x43B6, { 0xAC, 0x24, 0xD3, 0xF0, 0x2F, 0xD9, 0x60, 0x7A } };
 
-static void SetStoreString(IPropertyStore* store, DWORD pid, const std::wstring& val) {
+static void SetStoreStringKey(IPropertyStore* store, const GUID& fmtid, DWORD pid, const std::wstring& val) {
     if (!store) return;
     PROPERTYKEY key;
-    key.fmtid = kPkeyAppUserModelFmtId;
+    key.fmtid = fmtid;
     key.pid = pid;
     PROPVARIANT pv;
     PropVariantInit(&pv);
@@ -402,6 +409,10 @@ static void SetStoreString(IPropertyStore* store, DWORD pid, const std::wstring&
     memcpy(pv.pwszVal, val.c_str(), bytes);
     store->SetValue(key, pv);
     PropVariantClear(&pv);
+}
+
+static void SetStoreString(IPropertyStore* store, DWORD pid, const std::wstring& val) {
+    SetStoreStringKey(store, kPkeyAppUserModelFmtId, pid, val);
 }
 
 static std::wstring GetStoreString(IPropertyStore* store, DWORD pid) {
@@ -421,30 +432,188 @@ static std::wstring GetStoreString(IPropertyStore* store, DWORD pid) {
     return out;
 }
 
-static void StampPropertyStore(IPropertyStore* store, const std::wstring& selfExe) {
+static std::wstring GetPrivateIconResource(const std::wstring& rootDir, const std::wstring& selfExe) {
+    if (!rootDir.empty()) {
+        std::wstring privIco = rootDir + L"\\branding\\mozaika-private.ico";
+        if (FileExists(privIco)) {
+            return privIco + L",0";
+        }
+    }
+    return selfExe + L",0";
+}
+
+static void StampPropertyStore(
+    IPropertyStore* store,
+    const std::wstring& selfExe,
+    const std::wstring& rootDir = L"",
+    bool isPrivate = false
+) {
     if (!store || selfExe.empty()) return;
-    std::wstring relaunchCmd = L"\"" + selfExe + L"\"";
-    std::wstring iconRes = selfExe + L",0";
-    SetStoreString(store, 2, relaunchCmd);              // PKEY_AppUserModel_RelaunchCommand
-    SetStoreString(store, 3, iconRes);                  // PKEY_AppUserModel_RelaunchIconResource
-    SetStoreString(store, 4, L"Mozaika Browser");       // PKEY_AppUserModel_RelaunchDisplayNameResource
-    SetStoreString(store, 5, kMozaikaAppUserModelID);   // PKEY_AppUserModel_ID
+    if (isPrivate) {
+        std::wstring relaunchCmd = L"\"" + selfExe + L"\" -private-window";
+        std::wstring iconRes = GetPrivateIconResource(rootDir, selfExe);
+        SetStoreString(store, 2, relaunchCmd);                    // PKEY_AppUserModel_RelaunchCommand
+        SetStoreString(store, 3, iconRes);                        // PKEY_AppUserModel_RelaunchIconResource
+        SetStoreString(store, 4, L"Mozaika Private");             // PKEY_AppUserModel_RelaunchDisplayNameResource
+        SetStoreString(store, 5, kMozaikaPrivateAppUserModelID);  // PKEY_AppUserModel_ID
+    } else {
+        std::wstring relaunchCmd = L"\"" + selfExe + L"\"";
+        std::wstring iconRes = selfExe + L",0";
+        SetStoreString(store, 2, relaunchCmd);                    // PKEY_AppUserModel_RelaunchCommand
+        SetStoreString(store, 3, iconRes);                        // PKEY_AppUserModel_RelaunchIconResource
+        SetStoreString(store, 4, L"Mozaika Browser");             // PKEY_AppUserModel_RelaunchDisplayNameResource
+        SetStoreString(store, 5, kMozaikaAppUserModelID);         // PKEY_AppUserModel_ID
+    }
     store->Commit();
 }
 
-static bool StampWindowTaskbarProperties(HWND hwnd, const std::wstring& selfExe) {
+static bool StampWindowTaskbarProperties(
+    HWND hwnd,
+    const std::wstring& selfExe,
+    const std::wstring& rootDir = L"",
+    bool isPrivate = false
+) {
     if (!hwnd || !IsWindow(hwnd) || selfExe.empty()) return false;
     HRESULT hrInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     IPropertyStore* store = NULL;
     HRESULT hr = SHGetPropertyStoreForWindow(hwnd, IID_PPV_ARGS(&store));
     bool ok = false;
     if (SUCCEEDED(hr) && store) {
-        StampPropertyStore(store, selfExe);
+        StampPropertyStore(store, selfExe, rootDir, isPrivate);
         store->Release();
         ok = true;
     }
     if (SUCCEEDED(hrInit)) CoUninitialize();
     return ok;
+}
+
+static IShellLinkW* CreateTaskLink(
+    const std::wstring& exePath,
+    const std::wstring& args,
+    const std::wstring& workDir,
+    const std::wstring& iconPath,
+    const std::wstring& title
+) {
+    IShellLinkW* psl = NULL;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&psl))) || !psl) {
+        return NULL;
+    }
+    psl->SetPath(exePath.c_str());
+    psl->SetArguments(args.c_str());
+    psl->SetWorkingDirectory(workDir.c_str());
+    psl->SetIconLocation(iconPath.c_str(), 0);
+    psl->SetDescription(title.c_str());
+
+    IPropertyStore* store = NULL;
+    if (SUCCEEDED(psl->QueryInterface(IID_PPV_ARGS(&store))) && store) {
+        SetStoreStringKey(store, kPkeyTitleFmtId, 2, title); // PKEY_Title
+        store->Commit();
+        store->Release();
+    }
+    return psl;
+}
+
+static void UpdateMozaikaJumpList(const std::wstring& rootDir, const std::wstring& selfExe) {
+    if (rootDir.empty() || selfExe.empty()) return;
+    HRESULT hrInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ICustomDestinationList* pcdl = NULL;
+    if (SUCCEEDED(CoCreateInstance(kClsidDestinationList, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pcdl))) && pcdl) {
+        pcdl->SetAppID(kMozaikaAppUserModelID);
+        UINT minSlots = 0;
+        IObjectArray* removed = NULL;
+        if (SUCCEEDED(pcdl->BeginList(&minSlots, IID_PPV_ARGS(&removed)))) {
+            if (removed) removed->Release();
+            IObjectCollection* poc = NULL;
+            if (SUCCEEDED(CoCreateInstance(kClsidEnumerableObjectCollection, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&poc))) && poc) {
+                std::wstring normalIco = rootDir + L"\\branding\\mozaika.ico";
+                if (!FileExists(normalIco)) normalIco = selfExe;
+                std::wstring privIco = rootDir + L"\\branding\\mozaika-private.ico";
+                if (!FileExists(privIco)) privIco = normalIco;
+
+                IShellLinkW* linkNewWin = CreateTaskLink(selfExe, L"", rootDir, normalIco, L"New Window");
+                IShellLinkW* linkPrivWin = CreateTaskLink(selfExe, L"-private-window", rootDir, privIco, L"New Private Window");
+                if (linkNewWin) {
+                    poc->AddObject(linkNewWin);
+                    linkNewWin->Release();
+                }
+                if (linkPrivWin) {
+                    poc->AddObject(linkPrivWin);
+                    linkPrivWin->Release();
+                }
+                IObjectArray* poa = NULL;
+                if (SUCCEEDED(poc->QueryInterface(IID_PPV_ARGS(&poa))) && poa) {
+                    pcdl->AddUserTasks(poa);
+                    poa->Release();
+                }
+                poc->Release();
+            }
+            pcdl->CommitList();
+        }
+        pcdl->Release();
+    }
+    if (SUCCEEDED(hrInit)) CoUninitialize();
+}
+
+static void DeleteStaleRuntimeShortcut(const std::wstring& lnkPath, const std::wstring& rootDir) {
+    if (!FileExists(lnkPath) || rootDir.empty()) return;
+    bool shouldDelete = false;
+    IShellLinkW* psl = NULL;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&psl))) && psl) {
+        IPersistFile* ppf = NULL;
+        if (SUCCEEDED(psl->QueryInterface(IID_PPV_ARGS(&ppf))) && ppf) {
+            if (SUCCEEDED(ppf->Load(lnkPath.c_str(), STGM_READ))) {
+                wchar_t targetBuf[MAX_PATH * 2] = {};
+                psl->GetPath(targetBuf, MAX_PATH * 2, NULL, 0);
+                if (wcslen(targetBuf) == 0) {
+                    psl->GetPath(targetBuf, MAX_PATH * 2, NULL, SLGP_RAWPATH);
+                }
+                std::wstring lowerTarget = ToLowerASCII(targetBuf);
+                std::wstring lowerDev = ToLowerASCII(rootDir + L"\\.runtime\\firefox-dev\\");
+                std::wstring lowerCore = ToLowerASCII(rootDir + L"\\mozaika-core\\");
+                if ((!lowerDev.empty() && lowerTarget.rfind(lowerDev, 0) == 0) ||
+                    (!lowerCore.empty() && lowerTarget.rfind(lowerCore, 0) == 0)) {
+                    shouldDelete = true;
+                }
+            }
+            ppf->Release();
+        }
+        psl->Release();
+    }
+    if (shouldDelete) {
+        DeleteFileW(lnkPath.c_str());
+    }
+}
+
+static void EnsurePrivateShortcut(
+    const std::wstring& startMenuDir,
+    const std::wstring& rootDir,
+    const std::wstring& selfExe
+) {
+    if (startMenuDir.empty() || rootDir.empty() || selfExe.empty()) return;
+    std::wstring lnkPath = startMenuDir + L"\\Mozaika Private.lnk";
+    std::wstring privIco = rootDir + L"\\branding\\mozaika-private.ico";
+    if (!FileExists(privIco)) privIco = selfExe;
+
+    IShellLinkW* psl = NULL;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&psl))) && psl) {
+        psl->SetPath(selfExe.c_str());
+        psl->SetArguments(L"-private-window");
+        psl->SetWorkingDirectory(rootDir.c_str());
+        psl->SetIconLocation(privIco.c_str(), 0);
+        psl->SetDescription(L"Mozaika Private — Private Browsing Session");
+
+        IPropertyStore* store = NULL;
+        if (SUCCEEDED(psl->QueryInterface(IID_PPV_ARGS(&store))) && store) {
+            StampPropertyStore(store, selfExe, rootDir, true);
+            store->Release();
+        }
+        IPersistFile* ppf = NULL;
+        if (SUCCEEDED(psl->QueryInterface(IID_PPV_ARGS(&ppf))) && ppf) {
+            ppf->Save(lnkPath.c_str(), TRUE);
+            ppf->Release();
+        }
+        psl->Release();
+    }
 }
 
 static void RepairSingleShortcutIfNeeded(
@@ -469,10 +638,14 @@ static void RepairSingleShortcutIfNeeded(
             psl->GetArguments(argsBuf, MAX_PATH * 2);
 
             std::wstring lowerTarget = ToLowerASCII(targetBuf);
+            std::wstring lowerArgs = ToLowerASCII(argsBuf);
             std::wstring lowerSelf = ToLowerASCII(selfExe);
             std::wstring lowerDev = ToLowerASCII(rootDir + L"\\.runtime\\firefox-dev\\");
             std::wstring lowerCore = ToLowerASCII(rootDir + L"\\mozaika-core\\");
 
+            bool isPrivateShortcut =
+                lowerArgs.find(L"-private-window") != std::wstring::npos ||
+                lowerTarget.find(L"private_browsing.exe") != std::wstring::npos;
             bool pointsToRawRuntime =
                 (!lowerDev.empty() && lowerTarget.rfind(lowerDev, 0) == 0) ||
                 (!lowerCore.empty() && lowerTarget.rfind(lowerCore, 0) == 0);
@@ -483,9 +656,15 @@ static void RepairSingleShortcutIfNeeded(
                 if (pointsToRawRuntime) {
                     psl->SetPath(selfExe.c_str());
                     psl->SetWorkingDirectory(rootDir.c_str());
-                    psl->SetIconLocation(selfExe.c_str(), 0);
-                    if (wcslen(argsBuf) == 0) {
-                        psl->SetArguments(L"");
+                    if (isPrivateShortcut) {
+                        std::wstring privIco = rootDir + L"\\branding\\mozaika-private.ico";
+                        psl->SetIconLocation(FileExists(privIco) ? privIco.c_str() : selfExe.c_str(), 0);
+                        psl->SetArguments(L"-private-window");
+                    } else {
+                        psl->SetIconLocation(selfExe.c_str(), 0);
+                        if (wcslen(argsBuf) == 0) {
+                            psl->SetArguments(L"");
+                        }
                     }
                     changed = true;
                 }
@@ -493,9 +672,12 @@ static void RepairSingleShortcutIfNeeded(
                 if (SUCCEEDED(psl->QueryInterface(IID_PPV_ARGS(&store))) && store) {
                     std::wstring curId = GetStoreString(store, 5);
                     std::wstring curCmd = GetStoreString(store, 2);
-                    std::wstring wantCmd = L"\"" + selfExe + L"\"";
-                    if (curId != kMozaikaAppUserModelID || curCmd != wantCmd) {
-                        StampPropertyStore(store, selfExe);
+                    std::wstring wantId = isPrivateShortcut ? kMozaikaPrivateAppUserModelID : kMozaikaAppUserModelID;
+                    std::wstring wantCmd = isPrivateShortcut
+                        ? (L"\"" + selfExe + L"\" -private-window")
+                        : (L"\"" + selfExe + L"\"");
+                    if (curId != wantId || curCmd != wantCmd) {
+                        StampPropertyStore(store, selfExe, rootDir, isPrivateShortcut);
                         changed = true;
                     }
                     store->Release();
@@ -545,7 +727,11 @@ static void RepairMozaikaShortcuts(const std::wstring& rootDir, const std::wstri
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, NULL, &roaming)) && roaming) {
         std::wstring appData(roaming);
         CoTaskMemFree(roaming);
-        RepairSingleShortcutIfNeeded(appData + L"\\Microsoft\\Windows\\Start Menu\\Programs\\Mozaika.lnk", rootDir, selfExe);
+        std::wstring startMenuPrograms = appData + L"\\Microsoft\\Windows\\Start Menu\\Programs";
+        DeleteStaleRuntimeShortcut(startMenuPrograms + L"\\Firefox Developer Edition.lnk", rootDir);
+        DeleteStaleRuntimeShortcut(startMenuPrograms + L"\\Firefox Developer Edition Private Browsing.lnk", rootDir);
+        RepairSingleShortcutIfNeeded(startMenuPrograms + L"\\Mozaika.lnk", rootDir, selfExe);
+        EnsurePrivateShortcut(startMenuPrograms, rootDir, selfExe);
         RepairShortcutsInDir(appData + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar", rootDir, selfExe, false);
         RepairShortcutsInDir(appData + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\ImplicitAppShortcuts", rootDir, selfExe, true);
     }
@@ -590,8 +776,14 @@ static std::wstring ExtractFlagValue(const std::wstring& rawArgs, const wchar_t*
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR pCmdLine, int) {
-    // 1. Isolate Taskbar Identity to Mozaika Browser
-    SetCurrentProcessExplicitAppUserModelID(kMozaikaAppUserModelID);
+    std::wstring earlyArgs = (pCmdLine && wcslen(pCmdLine) > 0) ? pCmdLine : L"";
+    std::wstring earlyLower = ToLowerASCII(earlyArgs);
+    bool launchedPrivate =
+        HasArgFlag(earlyLower, L"-private-window") ||
+        HasArgFlag(earlyLower, L"--private-window");
+
+    // 1. Isolate Taskbar Identity to Mozaika Browser (or Mozaika Private)
+    SetCurrentProcessExplicitAppUserModelID(launchedPrivate ? kMozaikaPrivateAppUserModelID : kMozaikaAppUserModelID);
 
     // 2. Resolve Portable Root Directory relative to mozaika.exe
     std::wstring rootDir = GetExecutableDirectory();
@@ -599,14 +791,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR pCmdLine, int) {
         return 1;
     }
 
-    std::wstring earlyArgs = (pCmdLine && wcslen(pCmdLine) > 0) ? pCmdLine : L"";
-    std::wstring earlyLower = ToLowerASCII(earlyArgs);
     if (HasArgFlag(earlyLower, L"--stamp-window")) {
         std::wstring hwndStr = ExtractFlagValue(earlyArgs, L"--stamp-window");
+        bool stampPrivate = HasArgFlag(earlyLower, L"--private");
         if (!hwndStr.empty()) {
             unsigned long long rawVal = std::wcstoull(hwndStr.c_str(), NULL, 0);
             if (rawVal != 0) {
-                StampWindowTaskbarProperties(reinterpret_cast<HWND>(static_cast<uintptr_t>(rawVal)), GetSelfExePath());
+                StampWindowTaskbarProperties(
+                    reinterpret_cast<HWND>(static_cast<uintptr_t>(rawVal)),
+                    GetSelfExePath(),
+                    rootDir,
+                    stampPrivate
+                );
             }
         }
         return 0;
@@ -618,6 +814,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR pCmdLine, int) {
     if (HasArgFlag(earlyLower, L"--register-default-browser")) {
         EnsureDefaultBrowserRegistration(rootDir);
         RepairMozaikaShortcuts(rootDir, GetSelfExePath());
+        UpdateMozaikaJumpList(rootDir, GetSelfExePath());
         return 0;
     }
 
@@ -759,6 +956,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR pCmdLine, int) {
     if (!skipReg) {
         EnsureDefaultBrowserRegistration(rootDir);
         RepairMozaikaShortcuts(rootDir, GetSelfExePath());
+        UpdateMozaikaJumpList(rootDir, GetSelfExePath());
     }
 
     std::wstring launchArgs = StripOsIntFlag(rawArgs);

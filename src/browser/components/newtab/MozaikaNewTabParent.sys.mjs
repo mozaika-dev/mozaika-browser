@@ -119,6 +119,8 @@ const KNOWN_THEME_CSS_VARS = [
 const gActiveParents = new Set();
 const gIconCache = new Map();
 const gWallpaperDataUriCache = new Map();
+const gSearchEnginesCache = { normal: null, private: null };
+let gCachedHomeStore = { path: "", data: null, source: "", stat: null };
 let gGlobalObserversInit = false;
 let gThemeBroadcastTimer = null;
 let gEssentialsBroadcastTimer = null;
@@ -126,6 +128,55 @@ let gEnginesBroadcastTimer = null;
 let gHomeStoreLock = Promise.resolve();
 let gHomeWriteSeq = 0;
 let gSuppressLayoutPrefBroadcast = false;
+
+function cloneStoreData(data) {
+  if (!data || typeof data !== "object") return data;
+  try {
+    return typeof structuredClone === "function"
+      ? structuredClone(data)
+      : JSON.parse(JSON.stringify(data));
+  } catch (_) {
+    return JSON.parse(JSON.stringify(data));
+  }
+}
+
+export function clearHomeStoreCache() {
+  gCachedHomeStore = { path: "", data: null, source: "", stat: null };
+}
+
+export async function prewarmHomeStore() {
+  try {
+    await readRawHomeStoreDetailed();
+    return Boolean(gCachedHomeStore.data);
+  } catch (_) {
+    return false;
+  }
+}
+
+function raceWithDeadline(promise, ms) {
+  let timer = null;
+  const timeout = new Promise((resolve) => {
+    const done = () => resolve({ settled: false });
+    if (typeof setTimeout === "function") {
+      timer = setTimeout(done, ms);
+    } else {
+      Promise.resolve().then(done);
+    }
+  });
+  return Promise.race([
+    Promise.resolve(promise).then(
+      (value) => {
+        if (timer !== null && typeof clearTimeout === "function") clearTimeout(timer);
+        return { settled: true, value };
+      },
+      (error) => {
+        if (timer !== null && typeof clearTimeout === "function") clearTimeout(timer);
+        return { settled: true, error };
+      }
+    ),
+    timeout,
+  ]);
+}
 
 function withHomeStoreLock(fn) {
   const run = gHomeStoreLock.then(() => fn());
@@ -218,6 +269,13 @@ async function resolveContentWallpaperUrl(rawUrl) {
   if (gWallpaperDataUriCache.has(rawUrl)) {
     return gWallpaperDataUriCache.get(rawUrl);
   }
+  try {
+    const sharedUri = globalThis.MozaikaBrowserManager?.getCachedWallpaperDataUri?.(rawUrl);
+    if (sharedUri) {
+      gWallpaperDataUriCache.set(rawUrl, sharedUri);
+      return sharedUri;
+    }
+  } catch (_) {}
   const filePath = fileUrlToLocalPath(rawUrl);
   if (!filePath || typeof IOUtils === "undefined" || typeof IOUtils.read !== "function") {
     return rawUrl;
@@ -845,6 +903,11 @@ async function resolveIconToDataUri(iconUrl) {
 }
 
 async function getSearchEnginesPayload(isPrivate = false, searchService = lazy.SearchService) {
+  const cacheKey = isPrivate ? "private" : "normal";
+  const canCache = Boolean(searchService && searchService === lazy.SearchService);
+  if (canCache && gSearchEnginesCache[cacheKey]) {
+    return gSearchEnginesCache[cacheKey];
+  }
   try {
     if (!searchService) return { engines: [], currentEngine: null };
     await searchService.init();
@@ -882,7 +945,11 @@ async function getSearchEnginesPayload(isPrivate = false, searchService = lazy.S
           }
         : engines[0] || null);
 
-    return { engines, currentEngine };
+    const payload = { engines, currentEngine };
+    if (canCache) {
+      gSearchEnginesCache[cacheKey] = payload;
+    }
+    return payload;
   } catch (err) {
     console.warn("[MozaikaNewTabParent] getSearchEnginesPayload failed:", err);
     return { engines: [], currentEngine: null };
@@ -1124,12 +1191,55 @@ async function readJsonFileWithRetry(filePath, attempts = 3) {
   return { status: "error", error: lastError };
 }
 
+async function statHomeStoreFile(filePath) {
+  if (!filePath || typeof IOUtils === "undefined" || typeof IOUtils.stat !== "function") {
+    return null;
+  }
+  try {
+    const info = await IOUtils.stat(filePath);
+    if (!info) return null;
+    return {
+      size: Number(info.size ?? -1),
+      lastModified: Number(info.lastModified ?? -1),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 async function readRawHomeStoreDetailed() {
   const filePath = getHomeStatePath();
   const backupPath = getHomeStateBackupPath();
   const prevPath = getHomeStatePrevPath();
+
+  const currentStat = await statHomeStoreFile(filePath);
+  if (
+    filePath &&
+    currentStat &&
+    gCachedHomeStore.path === filePath &&
+    gCachedHomeStore.data &&
+    gCachedHomeStore.stat &&
+    gCachedHomeStore.stat.size === currentStat.size &&
+    gCachedHomeStore.stat.lastModified === currentStat.lastModified
+  ) {
+    return {
+      status: "ok",
+      data: cloneStoreData(gCachedHomeStore.data),
+      source: gCachedHomeStore.source || "cache",
+      recovered: false,
+      readError: false,
+    };
+  }
+
   const primary = await readJsonFileWithRetry(filePath, 3);
   if (primary.status === "ok") {
+    const postStat = currentStat || (await statHomeStoreFile(filePath));
+    gCachedHomeStore = {
+      path: filePath || "",
+      data: cloneStoreData(primary.data),
+      source: "primary",
+      stat: postStat,
+    };
     return { status: "ok", data: primary.data, source: "primary", recovered: false, readError: false };
   }
 
@@ -1180,9 +1290,17 @@ async function readRawHomeStoreDetailed() {
         await safeWriteJsonFile(filePath, JSON.stringify(recovered));
       }
     } catch (_) {}
+    const healedStat = await statHomeStoreFile(filePath);
+    gCachedHomeStore = {
+      path: filePath || "",
+      data: cloneStoreData(recovered),
+      source,
+      stat: healedStat,
+    };
     return { status: "ok", data: recovered, source, recovered: true, readError: false };
   }
 
+  clearHomeStoreCache();
   if (sawDiskError) {
     return { status: "error", data: null, source: "none", recovered: false, readError: true };
   }
@@ -1323,6 +1441,13 @@ export async function writePersistedHomeState(homeState, wsId = "ws-default", op
     }
     if (filePath && typeof IOUtils !== "undefined") {
       await safeWriteJsonFile(filePath, json);
+      const writtenStat = await statHomeStoreFile(filePath);
+      gCachedHomeStore = {
+        path: filePath,
+        data: cloneStoreData(fullStore),
+        source: "primary",
+        stat: writtenStat,
+      };
     }
     try {
       const backupPath = getHomeStateBackupPath();
@@ -1426,6 +1551,13 @@ export async function prunePersistedWorkspaceHomeStates(validWorkspaceIds = []) 
     await rotateHomeStateBackupsBeforeWrite(existingRaw);
     if (filePath && typeof IOUtils !== "undefined") {
       await safeWriteJsonFile(filePath, json);
+      const writtenStat = await statHomeStoreFile(filePath);
+      gCachedHomeStore = {
+        path: filePath,
+        data: cloneStoreData(fullStore),
+        source: "primary",
+        stat: writtenStat,
+      };
     }
     try {
       if (typeof Services !== "undefined" && Services.prefs) {
@@ -1570,6 +1702,8 @@ function scheduleBroadcastEssentialsUpdated() {
 }
 
 function scheduleBroadcastEnginesUpdated() {
+  gSearchEnginesCache.normal = null;
+  gSearchEnginesCache.private = null;
   if (gEnginesBroadcastTimer || typeof Services === "undefined") return;
   const run = async () => {
     gEnginesBroadcastTimer = null;
@@ -1591,6 +1725,8 @@ const gGlobalObserver = {
       return;
     }
     if (topic === "browser-search-engine-modified") {
+      gSearchEnginesCache.normal = null;
+      gSearchEnginesCache.private = null;
       scheduleBroadcastEnginesUpdated();
       return;
     }
@@ -1740,12 +1876,51 @@ export class MozaikaNewTabParent extends ActorParentBase {
     switch (action) {
       case "GetInitialState": {
         const wsId = String(data?.workspaceId || resolveWorkspaceIdForBrowser(browser, win));
-        const [{ engines, currentEngine }, homeStateRes, widgets] = await Promise.all([
-          getSearchEnginesPayload(isPrivate, deps.SearchService),
-          readPersistedHomeStateDetailed(wsId),
-          deps.WidgetHost?.listWidgets?.().catch(() => []) || [],
+        const homeStatePromise = readPersistedHomeStateDetailed(wsId);
+        const themePromise = collectContentThemePayload(win, wsId);
+        const enginesPromise = getSearchEnginesPayload(isPrivate, deps.SearchService);
+        const widgetsPromise =
+          deps.WidgetHost?.listWidgets?.().catch(() => []) || Promise.resolve([]);
+
+        const [homeStateRes, theme, enginesRace, widgetsRace] = await Promise.all([
+          homeStatePromise,
+          themePromise,
+          raceWithDeadline(enginesPromise, 120),
+          raceWithDeadline(widgetsPromise, 120),
         ]);
-        const theme = await collectContentThemePayload(win, wsId);
+
+        let engines = [];
+        let currentEngine = null;
+        if (enginesRace.settled && !enginesRace.error && enginesRace.value) {
+          engines = enginesRace.value.engines || [];
+          currentEngine = enginesRace.value.currentEngine ?? null;
+        } else if (!enginesRace.settled) {
+          enginesPromise
+            .then((payload) => {
+              if (gActiveParents.has(this) && payload) {
+                try {
+                  this.sendAsyncMessage("EnginesUpdated", payload);
+                } catch (_) {}
+              }
+            })
+            .catch(() => {});
+        }
+
+        let widgets = [];
+        if (widgetsRace.settled && !widgetsRace.error && Array.isArray(widgetsRace.value)) {
+          widgets = widgetsRace.value;
+        } else if (!widgetsRace.settled) {
+          widgetsPromise
+            .then((list) => {
+              if (gActiveParents.has(this) && Array.isArray(list)) {
+                try {
+                  this.sendAsyncMessage("WidgetsUpdated", { widgets: list });
+                } catch (_) {}
+              }
+            })
+            .catch(() => {});
+        }
+
         const gridPreset = getGridPreset();
         const iconSize = getIconSize();
         const searchPosition = getSearchPosition();

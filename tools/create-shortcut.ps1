@@ -12,7 +12,9 @@ $repoRoot = (Resolve-Path "$PSScriptRoot\..").Path
 $targetExe = Join-Path $repoRoot "mozaika.exe"
 $runtimeDir = Join-Path $repoRoot ".runtime\firefox-dev"
 $iconPath = Join-Path $repoRoot "branding\mozaika.ico"
+$privateIconPath = Join-Path $repoRoot "branding\mozaika-private.ico"
 $appUserModelId = "Mozaika.Browser.App.0.1.0"
+$privateAppUserModelId = "Mozaika.Browser.Private.0.1.0"
 
 if (-not (Test-Path $targetExe)) {
     Write-Error "mozaika.exe not found at: $targetExe. Please run 'npm run build:exe' first."
@@ -30,17 +32,19 @@ foreach ($regPath in @(
     Set-ItemProperty -Path $regPath -Name $runtimeDir -Value $appUserModelId
 }
 
-# Remove any per-user Start Menu shortcut created by Firefox CustomIconManager pointing into our runtime
+# Remove any per-user Start Menu shortcuts created by Firefox pointing into our runtime
 $WshShell = New-Object -ComObject WScript.Shell
-$perUserFxLnk = Join-Path ([Environment]::GetFolderPath("Programs")) "Firefox Developer Edition.lnk"
-if (Test-Path $perUserFxLnk) {
-    try {
-        $existing = $WshShell.CreateShortcut($perUserFxLnk)
-        if ($existing.TargetPath -and $existing.TargetPath.StartsWith($runtimeDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-            Remove-Item -Path $perUserFxLnk -Force
-            Write-Host "[OK] Removed conflicting Firefox Start Menu shortcut: $perUserFxLnk"
-        }
-    } catch {}
+foreach ($staleName in @("Firefox Developer Edition.lnk", "Firefox Developer Edition Private Browsing.lnk")) {
+    $perUserFxLnk = Join-Path ([Environment]::GetFolderPath("Programs")) $staleName
+    if (Test-Path $perUserFxLnk) {
+        try {
+            $existing = $WshShell.CreateShortcut($perUserFxLnk)
+            if ($existing.TargetPath -and $existing.TargetPath.StartsWith($runtimeDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                Remove-Item -Path $perUserFxLnk -Force
+                Write-Host "[OK] Removed conflicting Firefox Start Menu shortcut: $perUserFxLnk"
+            }
+        } catch {}
+    }
 }
 
 Add-Type -TypeDefinition @"
@@ -119,24 +123,31 @@ public static class MozaikaShortcutProps {
 function Create-Shortcut {
     param(
         [string]$DestinationPath,
-        [string]$Name
+        [string]$Name,
+        [string]$Arguments = "",
+        [string]$UseIconPath = $iconPath,
+        [string]$UseAppId = $appUserModelId,
+        [string]$DisplayName = "Mozaika",
+        [string]$Description = "Mozaika — Spatial, Tiling & Privacy-First Browser"
     )
     $shortcutPath = Join-Path $DestinationPath "$Name.lnk"
-    $iconRes = if (Test-Path $iconPath) { "$iconPath,0" } else { "$targetExe,0" }
+    $iconRes = if (Test-Path $UseIconPath) { "$UseIconPath,0" } else { "$targetExe,0" }
+    $relaunchCmd = if ($Arguments) { "`"$targetExe`" $Arguments" } else { "`"$targetExe`"" }
     $shortcut = $WshShell.CreateShortcut($shortcutPath)
     $shortcut.TargetPath = $targetExe
     $shortcut.WorkingDirectory = $repoRoot
+    $shortcut.Arguments = $Arguments
     $shortcut.IconLocation = $iconRes
-    $shortcut.Description = "Mozaika — Spatial, Tiling & Privacy-First Browser"
+    $shortcut.Description = $Description
     $shortcut.Save()
     [MozaikaShortcutProps]::ApplyAppUserModelMetadata(
         $shortcutPath,
-        $appUserModelId,
-        "`"$targetExe`"",
+        $UseAppId,
+        $relaunchCmd,
         $iconRes,
-        "Mozaika"
+        $DisplayName
     )
-    Write-Host "[OK] Created shortcut (AUMID=$appUserModelId): $shortcutPath"
+    Write-Host "[OK] Created shortcut (AUMID=$UseAppId): $shortcutPath"
 }
 
 # 1. Desktop Shortcut
@@ -147,11 +158,19 @@ if (-not $StartMenuOnly) {
     }
 }
 
-# 2. Start Menu Programs Shortcut
+# 2. Start Menu Programs Shortcuts (Mozaika + Mozaika Private)
 if (-not $DesktopOnly) {
     $startMenuDir = [Environment]::GetFolderPath("Programs")
     if (Test-Path $startMenuDir) {
         Create-Shortcut -DestinationPath $startMenuDir -Name "Mozaika"
+        Create-Shortcut `
+            -DestinationPath $startMenuDir `
+            -Name "Mozaika Private" `
+            -Arguments "-private-window" `
+            -UseIconPath $privateIconPath `
+            -UseAppId $privateAppUserModelId `
+            -DisplayName "Mozaika Private" `
+            -Description "Mozaika Private — Private Browsing Session"
     }
 }
 

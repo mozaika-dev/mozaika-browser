@@ -48,7 +48,8 @@ Get-Process -Name "mozaika","firefox" -ErrorAction SilentlyContinue | ForEach-Ob
 # Remove shortcuts
 foreach ($lnk in @(
     (Join-Path ([Environment]::GetFolderPath("Desktop")) "Mozaika.lnk"),
-    (Join-Path ([Environment]::GetFolderPath("Programs")) "Mozaika.lnk")
+    (Join-Path ([Environment]::GetFolderPath("Programs")) "Mozaika.lnk"),
+    (Join-Path ([Environment]::GetFolderPath("Programs")) "Mozaika Private.lnk")
 )) {
     if (Test-Path $lnk) { Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue }
 }

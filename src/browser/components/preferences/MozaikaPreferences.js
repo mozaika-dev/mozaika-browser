@@ -6695,6 +6695,46 @@ ${m3VarDecls}
                   </div>
                 </div>
 
+                <div class="mozaika-pref-segmented-item mozaika-theme-stack" id="mozaika-pref-bezel-size-row">
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title">Bezel size</div>
+                      <div class="mozaika-pref-item-subtitle">Frame gap around the page viewport and compact sidebar across all modes</div>
+                    </div>
+                    <div class="mozaika-pref-item-trailing">
+                      <div class="mozaika-pref-blur-intensity-tabs" id="mozaika-pref-bezel-size-presets" role="group" aria-label="Bezel size presets">
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-bezel-preset-btn" data-bezel-preset="3">Thin</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-bezel-preset-btn" data-bezel-preset="6">Default</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-bezel-preset-btn" data-bezel-preset="9">Wide</button>
+                      </div>
+                      <span id="mozaika-pref-bezel-size-badge" class="mozaika-slider-badge">6px</span>
+                    </div>
+                  </div>
+                  <div class="mozaika-theme-row-header">
+                    <input type="range" id="mozaika-pref-bezel-size-slider" class="mozaika-m3-slider" min="0" max="12" step="1" value="6" />
+                  </div>
+                </div>
+
+                <div class="mozaika-pref-segmented-item mozaika-theme-stack" id="mozaika-pref-corner-radius-row">
+                  <div class="mozaika-theme-row-header">
+                    <div class="mozaika-pref-item-center">
+                      <div class="mozaika-pref-item-title">Corner radius</div>
+                      <div class="mozaika-pref-item-subtitle">Rounding on the page frame, split view tiles, and compact sidebar</div>
+                    </div>
+                    <div class="mozaika-pref-item-trailing">
+                      <div class="mozaika-pref-blur-intensity-tabs" id="mozaika-pref-corner-radius-presets" role="group" aria-label="Corner radius presets">
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-radius-preset-btn" data-radius-preset="2">Sharp</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-radius-preset-btn" data-radius-preset="6">Default</button>
+                        <button type="button" class="mozaika-pref-blur-intensity-btn mozaika-pref-radius-preset-btn" data-radius-preset="10">Round</button>
+                      </div>
+                      <span id="mozaika-pref-corner-radius-badge" class="mozaika-slider-badge">6px</span>
+                    </div>
+                  </div>
+                  <div class="mozaika-theme-row-header">
+                    <input type="range" id="mozaika-pref-corner-radius-slider" class="mozaika-m3-slider" min="0" max="14" step="1" value="6" />
+                  </div>
+                </div>
+
                 <div class="mozaika-pref-segmented-item" id="mozaika-pref-horiz-autohide-row" hidden>
                   <div class="mozaika-pref-item-center">
                     <div class="mozaika-pref-item-title">Auto-hide tab bar</div>
@@ -8596,6 +8636,56 @@ ${m3VarDecls}
         });
       });
 
+      const bezelSlider = prefDoc.getElementById("mozaika-pref-bezel-size-slider");
+      const bezelBadge = prefDoc.getElementById("mozaika-pref-bezel-size-badge");
+      const applyBezelSizeVal = (rawVal) => {
+        const spatial = this.getSpatial();
+        const clamped = spatial?.setContentBezelSize
+          ? spatial.setContentBezelSize(rawVal)
+          : Math.max(0, Math.min(12, Math.round(Number(rawVal) || 0)));
+        if (!spatial?.setContentBezelSize) {
+          this.setPrefInt("mozaika.tabbar.bezelSize", clamped);
+        }
+        if (bezelBadge) bezelBadge.textContent = `${clamped}px`;
+        this.syncPaneControls(prefDoc);
+      };
+      bindEvt(bezelSlider, "input", (e) => {
+        applyBezelSizeVal(parseInt(e.target.value, 10));
+      });
+      prefDoc.querySelectorAll?.(".mozaika-pref-bezel-preset-btn")?.forEach((btn) => {
+        bindEvt(btn, "click", () => {
+          const preset = parseInt(btn.getAttribute("data-bezel-preset"), 10);
+          if (Number.isFinite(preset)) {
+            applyBezelSizeVal(preset);
+          }
+        });
+      });
+
+      const radiusSlider = prefDoc.getElementById("mozaika-pref-corner-radius-slider");
+      const radiusBadge = prefDoc.getElementById("mozaika-pref-corner-radius-badge");
+      const applyCornerRadiusVal = (rawVal) => {
+        const spatial = this.getSpatial();
+        const clamped = spatial?.setContentCornerRadius
+          ? spatial.setContentCornerRadius(rawVal)
+          : Math.max(0, Math.min(14, Math.round(Number(rawVal) || 0)));
+        if (!spatial?.setContentCornerRadius) {
+          this.setPrefInt("mozaika.tabbar.cornerRadius", clamped);
+        }
+        if (radiusBadge) radiusBadge.textContent = `${clamped}px`;
+        this.syncPaneControls(prefDoc);
+      };
+      bindEvt(radiusSlider, "input", (e) => {
+        applyCornerRadiusVal(parseInt(e.target.value, 10));
+      });
+      prefDoc.querySelectorAll?.(".mozaika-pref-radius-preset-btn")?.forEach((btn) => {
+        bindEvt(btn, "click", () => {
+          const preset = parseInt(btn.getAttribute("data-radius-preset"), 10);
+          if (Number.isFinite(preset)) {
+            applyCornerRadiusVal(preset);
+          }
+        });
+      });
+
       // Pinned Essential Apps & URL Lock Controls
       const setEssBool = (pref, val) => {
         const spatial = this.getSpatial();
@@ -9957,6 +10047,35 @@ ${m3VarDecls}
           btn.setAttribute?.("aria-pressed", isAct ? "true" : "false");
         });
       }
+
+      // Sync Bezel size & Corner radius sliders
+      const curBezel = spatial?.getContentBezelSize
+        ? spatial.getContentBezelSize()
+        : Math.max(0, Math.min(12, Math.round(this.getPrefInt("mozaika.tabbar.bezelSize", 6))));
+      const bezelSlider = prefDoc.getElementById("mozaika-pref-bezel-size-slider");
+      const bezelBadge = prefDoc.getElementById("mozaika-pref-bezel-size-badge");
+      if (bezelSlider) bezelSlider.value = String(curBezel);
+      if (bezelBadge) bezelBadge.textContent = `${curBezel}px`;
+      prefDoc.querySelectorAll?.(".mozaika-pref-bezel-preset-btn")?.forEach((btn) => {
+        const p = parseInt(btn.getAttribute("data-bezel-preset"), 10);
+        const isAct = p === curBezel;
+        btn.classList?.toggle?.("active", isAct);
+        btn.setAttribute?.("aria-pressed", isAct ? "true" : "false");
+      });
+
+      const curRadius = spatial?.getContentCornerRadius
+        ? spatial.getContentCornerRadius()
+        : Math.max(0, Math.min(14, Math.round(this.getPrefInt("mozaika.tabbar.cornerRadius", 6))));
+      const radiusSlider = prefDoc.getElementById("mozaika-pref-corner-radius-slider");
+      const radiusBadge = prefDoc.getElementById("mozaika-pref-corner-radius-badge");
+      if (radiusSlider) radiusSlider.value = String(curRadius);
+      if (radiusBadge) radiusBadge.textContent = `${curRadius}px`;
+      prefDoc.querySelectorAll?.(".mozaika-pref-radius-preset-btn")?.forEach((btn) => {
+        const p = parseInt(btn.getAttribute("data-radius-preset"), 10);
+        const isAct = p === curRadius;
+        btn.classList?.toggle?.("active", isAct);
+        btn.setAttribute?.("aria-pressed", isAct ? "true" : "false");
+      });
 
       // Sync Pinned Essential Apps & URL Lock state
       const essentials = this.win.gMozaikaEssentials || this.win.gMozaikaPinPeek;
